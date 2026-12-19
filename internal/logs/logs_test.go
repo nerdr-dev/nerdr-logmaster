@@ -188,3 +188,11 @@ func TestRedactNamesWithWordsBefore(t *testing.T) {
 		}
 	}
 }
+
+// A quoted secret with an escaped quote in it goes whole.
+func TestRedactQuotedWithEscapes(t *testing.T) {
+	out := Redact(`level=error db_password="abc\"sensitive-tail" user=kim`)
+	if strings.Contains(out, "sensitive") || strings.Contains(out, "abc") || !strings.Contains(out, "user=kim") {
+		t.Errorf("got %s", out)
+	}
+}

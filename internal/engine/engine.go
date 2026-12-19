@@ -348,7 +348,7 @@ func (e *Engine) triageOn() (bool, string, error) {
 func (e *Engine) triagePending(ctx context.Context) {
 	// More than a round judges are read: those the agent failed on wait
 	// their time, and must not stand in the way of the others.
-	incs, err := e.Store.Incidents([]string{store.StateNew}, 100, 0)
+	incs, err := e.Store.Incidents([]string{store.StateNew}, triagePage, 0)
 	if err != nil || len(incs) == 0 {
 		return
 	}
@@ -373,17 +373,28 @@ func (e *Engine) triagePending(ctx context.Context) {
 	y, m, d := time.Now().Date()
 	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 	// Those the agent has not failed on go first, so that the ones it
-	// fails on every time never stand in the way of the rest.
-	e.mu.Lock()
-	var due []store.Incident
-	for _, tried := range []bool{false, true} {
-		for _, inc := range incs {
-			if w, ok := e.triageLater[inc.ID]; ok == tried && !time.Now().Before(w.at) {
-				due = append(due, inc)
+	// fails on every time never stand in the way of the rest: the queue
+	// is read on, page by page, until a round's worth of them is found.
+	var fresh, again []store.Incident
+	for page, off := incs, 0; ; {
+		e.mu.Lock()
+		for _, inc := range page {
+			if w, tried := e.triageLater[inc.ID]; !tried {
+				fresh = append(fresh, inc)
+			} else if !time.Now().Before(w.at) {
+				again = append(again, inc)
 			}
 		}
+		e.mu.Unlock()
+		if len(fresh) >= triagePerRound || len(page) < triagePage {
+			break
+		}
+		off += len(page)
+		if page, err = e.Store.Incidents([]string{store.StateNew}, triagePage, off); err != nil {
+			return
+		}
 	}
-	e.mu.Unlock()
+	due := append(fresh, again...)
 	if len(due) > triagePerRound {
 		due = due[:triagePerRound]
 	}
@@ -436,6 +447,9 @@ func (e *Engine) triagePending(ctx context.Context) {
 		}
 	}
 }
+
+// triagePage is how many new errors are read at a time.
+var triagePage = 100
 
 // triageWait is when an error the agent failed on is tried again, and
 // how many times it has failed.
@@ -697,6 +711,11 @@ func (e *Engine) approve(incidentID int64, actor, task, asked string, auto *stor
 // covered by a rule; and it holds back while enough fixes are under way.
 // In shadow mode it only marks what it would have sent.
 func (e *Engine) autoSend() {
+	// What auto mode approved and nerdr has not been asked for goes back
+	// to a person when auto mode may no longer send it.
+	if err := e.Store.RecallAuto(); err != nil {
+		e.Log.Error("auto mode: recall", "err", err)
+	}
 	mode := e.Store.Setting(KeyAutoMode, store.DefaultAutoMode)
 	if mode != "on" && mode != "shadow" {
 		return
@@ -824,7 +843,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 		// sent again, only waited for. What auto mode approved waits
 		// here when auto mode has sent its share this hour.
 		if err := e.Store.Request(d.ID, autoPerHour); err != nil {
-			if !errors.Is(err, store.ErrAutoFull) && !errors.Is(err, store.ErrState) {
+			if !errors.Is(err, store.ErrAutoFull) && !errors.Is(err, store.ErrState) && !errors.Is(err, store.ErrRecalled) {
 				e.Log.Error("update dispatch", "err", err)
 			}
 			continue

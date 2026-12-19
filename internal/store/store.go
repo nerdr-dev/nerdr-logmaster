@@ -1000,6 +1000,13 @@ func (s *Store) Request(id int64, perHour int) error {
 			return err
 		}
 		if actor == "auto" {
+			// Auto mode turned off, or the source's leave taken away,
+			// since it was approved: it is not sent, and goes back.
+			if back, err := recallAuto(tx, id); err != nil {
+				return err
+			} else if back > 0 {
+				return ErrRecalled
+			}
 			limit, err := settingTx(tx, KeyAutoPerHour, perHour)
 			if err != nil {
 				return err
@@ -1015,6 +1022,62 @@ func (s *Store) Request(id int64, perHour int) error {
 		_, err := tx.Exec(`UPDATE dispatches SET state=?, requested_at=? WHERE id=?`, DispatchRequested, now(), id)
 		return err
 	})
+}
+
+// ErrRecalled is given for a dispatch auto mode approved and may no
+// longer send: it is gone, and its error waits for a person again.
+var ErrRecalled = errors.New("auto mode may no longer send this")
+
+// RecallAuto takes back what auto mode approved and nerdr has not yet
+// been asked for, when auto mode is no longer on or the error's source no
+// longer allows it: the errors wait for a person again.
+func (s *Store) RecallAuto() error {
+	return s.tx(func(tx *sql.Tx) error {
+		_, err := recallAuto(tx, 0)
+		return err
+	})
+}
+
+// recallAuto does RecallAuto for the dispatch id, or for all with id 0,
+// and says how many went back.
+func recallAuto(tx *sql.Tx, id int64) (int, error) {
+	var mode string
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key=?`, KeyAutoMode).Scan(&mode); errors.Is(err, sql.ErrNoRows) {
+		mode = DefaultAutoMode
+	} else if err != nil {
+		return 0, err
+	}
+	rows, err := tx.Query(`SELECT d.id, d.incident_id, d.created_at FROM dispatches d JOIN incidents i ON i.id=d.incident_id
+		WHERE d.state=? AND d.actor='auto' AND (?=0 OR d.id=?)
+		AND (?<>'on' OR NOT EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1))`, DispatchPending, id, id, mode)
+	if err != nil {
+		return 0, err
+	}
+	var back [][3]int64
+	for rows.Next() {
+		var b [3]int64
+		if err := rows.Scan(&b[0], &b[1], &b[2]); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		back = append(back, b)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	for _, b := range back {
+		// The approval still counts in the hour's quota.
+		if _, err := tx.Exec(`INSERT INTO spent(kind,at) VALUES(?,?)`, spentApproved, b[2]); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(`DELETE FROM dispatches WHERE id=?`, b[0]); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(`UPDATE incidents SET state=?, auto_would=0 WHERE id=? AND state=?`, StateProposed, b[1], StateApproved); err != nil {
+			return 0, err
+		}
+	}
+	return len(back), nil
 }
 
 // UpdateDispatch changes a dispatch, and moves its incident along with

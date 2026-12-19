@@ -242,7 +242,7 @@ var redactions = []struct {
 	{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}`), "${1} <redacted>"},
 	// A quoted value goes whole, spaces and all. The name may have words
 	// before it: access_token, refresh_token, db-password.
-	{regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key|session[_-]?id|cookie))(["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)`), "${1}${2}<redacted>"},
+	{regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key|session[_-]?id|cookie))(["']?\s*[:=]\s*)("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s"',;&]+)`), "${1}${2}<redacted>"},
 	{regexp.MustCompile(`\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}`), "<redacted-jwt>"},
 	{regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`), "<redacted-key>"},
 	{regexp.MustCompile(`\b(sk|pk|rk)[-_][A-Za-z0-9_-]{20,}`), "<redacted-key>"},

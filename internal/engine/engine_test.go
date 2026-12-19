@@ -1246,3 +1246,63 @@ func TestRepoMapStarFitsASlash(t *testing.T) {
 		t.Errorf("a map that does not fit gave %v", repos)
 	}
 }
+
+// More failing errors than are read at a time do not hide an older one
+// the agent has not tried.
+func TestUntriedBehindAPageOfFailing(t *testing.T) {
+	defer func(n int) { triagePage = n }(triagePage)
+	triagePage = 2
+	e, _, _, src := setup(t)
+	ctx := context.Background()
+	e.Triager = triagerFunc(func(in triage.Input) (triage.Result, error) {
+		if strings.Contains(in.Sample, "refused") {
+			return triage.Result{}, errors.New("the agent refuses this one")
+		}
+		return triage.Result{Verdict: triage.CodeBug, Title: "t", Reason: "r"}, nil
+	})
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR refused the first way"), entry("api", "ERROR refused in another manner entirely")})
+	e.Tick(ctx) // both fail, and wait
+	e.Ingest(src, []logs.Entry{{Time: time.Now().Add(-time.Hour), Line: "ERROR the older one broke", Service: "api", Stream: "api"}})
+	e.mu.Lock()
+	e.triageAfter = time.Time{}
+	e.mu.Unlock()
+	e.Tick(ctx)
+	if got := one(t, e, store.StateProposed); !strings.Contains(got.Template, "older") {
+		t.Fatalf("judged %q, want the older one", got.Template)
+	}
+}
+
+// What auto mode approved while nerdr was away is not sent once auto
+// mode is turned off or the source no longer allows it: it waits for a
+// person again.
+func TestAutoQueueIsRecalled(t *testing.T) {
+	for name, undo := range map[string]func(*Engine, store.Source){
+		"auto mode off":    func(e *Engine, _ store.Source) { e.Store.SetSetting(KeyAutoMode, "off") },
+		"shadow mode":      func(e *Engine, _ store.Source) { e.Store.SetSetting(KeyAutoMode, "shadow") },
+		"the source's own": func(e *Engine, src store.Source) { src.Auto = false; e.Store.SaveSource(src) },
+	} {
+		e, _, nd, src := setup(t)
+		ctx := context.Background()
+		src.Auto = true
+		e.Store.SaveSource(src)
+		src, _ = e.Store.Source(src.ID)
+		e.Store.SetSetting(KeyAutoMode, "on")
+		nd.down = true
+		e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke")})
+		e.Tick(ctx)
+		e.Tick(ctx)
+		one(t, e, store.StateApproved)
+		undo(e, src)
+		e.Tick(ctx) // nerdr is away still
+		got := one(t, e, store.StateProposed)
+		nd.down = false
+		e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
+		e.Tick(ctx)
+		if len(nd.newTabs) != 0 {
+			t.Errorf("%s: sent all the same", name)
+		}
+		if err := e.Store.Reject(got.ID, "no", false, 0); err != nil {
+			t.Errorf("%s: cannot be rejected: %v", name, err)
+		}
+	}
+}
