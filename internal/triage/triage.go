@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,8 +40,7 @@ const (
 // they can only answer. The agents of WithTools cannot be run so. codex
 // (0.178) still has its shell with every feature that can be turned off
 // turned off, and is held by its own sandbox: read only, no network.
-// opencode (1.19) is denied its shell, edits and fetching, and can still
-// read files. A log line that talks one of them round can have it read
+// opencode (1.19) is denied all but reading files. A log line that talks one of them round can have it read
 // what the user can read and put it in its answer. They are for those
 // who chose that, or who put a sandbox of their own round the agent with
 // CLI.Sandbox.
@@ -214,16 +214,19 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 		// codex takes no system prompt here: it leads the task.
 		cmd.Stdin = strings.NewReader(system + "\n\n---\n\n" + msg)
 	case "opencode":
-		// opencode takes its message as an argument only, so a NUL in a
-		// log line, which no argument can hold, is taken out; and it has
-		// neither a schema nor a system prompt to set.
-		extraEnv = append(extraEnv, `OPENCODE_CONFIG_CONTENT={"permission":{"bash":"deny","edit":"deny","webfetch":"deny"}}`)
+		// opencode has neither a schema nor a system prompt to set: both
+		// go into the message, which it reads from stdin. Its permissions
+		// are set here, in the variable it reads last: all denied but
+		// reading, without which it does not answer at all (1.19.6). What
+		// the user's environment says of permissions and configuration
+		// does not go with it (see the environment below).
+		extraEnv = append(extraEnv, "OPENCODE_PERMISSION="+opencodePermission)
 		args := []string{"run", "--pure", "--format", "json"}
 		if model != "" {
 			args = append(args, "-m", model)
 		}
-		text := system + "\n\nAnswer with one JSON object and nothing else, of this JSON schema:\n" + string(schemaJSON) + "\n\n" + msg
-		cmd = exec.CommandContext(ctx, c.bin(agent), append(args, strings.ReplaceAll(text, "\x00", "\uFFFD"))...)
+		cmd = exec.CommandContext(ctx, c.bin(agent), args...)
+		cmd.Stdin = strings.NewReader(system + "\n\nAnswer with one JSON object and nothing else, of this JSON schema:\n" + string(schemaJSON) + "\n\n" + msg)
 	default:
 		return Result{}, fmt.Errorf("no agent %q: triage runs %s", agent, strings.Join(Agents, " or "))
 	}
@@ -240,7 +243,9 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 		// copilot takes another provider, a command to get a key with,
 		// skills and more from its environment: of its own variables
 		// only the sign-in token goes with it.
-		if apiKeys[name] || (agent == "copilot" && strings.HasPrefix(name, "COPILOT_") && name != "COPILOT_GITHUB_TOKEN") {
+		// Nor do opencode's own, which can give permissions back.
+		if apiKeys[name] || (agent == "copilot" && strings.HasPrefix(name, "COPILOT_") && name != "COPILOT_GITHUB_TOKEN") ||
+			(agent == "opencode" && strings.HasPrefix(name, "OPENCODE_")) {
 			continue
 		}
 		cmd.Env = append(cmd.Env, kv)
@@ -303,6 +308,13 @@ func judgement(text string, shown []Rule) (verdict string, ruleID int64, title, 
 		}
 		return Unknown, 0, title, "The agent's answer was not valid (" + why + "). Look at the error yourself."
 	}
+	// Each of the four fields once, by its exact name: decoding into a
+	// struct takes a field given twice, the last one winning, and names
+	// in other letter case, and an answer must not be able to say two
+	// things of which a check sees one.
+	if !exactFields(text, "verdict", "matching_rule_id", "title", "reason") {
+		return bad("not the JSON asked for")
+	}
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&out); err != nil {
@@ -359,6 +371,9 @@ func copilotAnswer(stdout []byte) (string, error) {
 	}
 	return wholeAnswer(last), nil
 }
+
+// opencodePermission is what opencode may do while it triages.
+const opencodePermission = `{"*":"deny","read":"allow","grep":"allow","glob":"allow","list":"allow"}`
 
 // codexOff are the features of codex triage goes without.
 var codexOff = []string{"shell_tool", "unified_exec", "apps", "plugins", "browser_use", "browser_use_external",
@@ -455,6 +470,28 @@ func wholeAnswer(msg string) string {
 		msg = "(nothing)"
 	}
 	return msg
+}
+
+// exactFields says whether text starts with a JSON object whose fields
+// are those of names, each once.
+func exactFields(text string, names ...string) bool {
+	dec := json.NewDecoder(strings.NewReader(text))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		name, ok := t.(string)
+		if err != nil || !ok || seen[name] || !slices.Contains(names, name) {
+			return false
+		}
+		seen[name] = true
+		if dec.Decode(new(json.RawMessage)) != nil {
+			return false
+		}
+	}
+	return len(seen) == len(names)
 }
 
 // claudeAnswer reads what `claude -p --output-format json` printed: one

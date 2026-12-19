@@ -124,7 +124,7 @@ func TestLive(t *testing.T) {
 	if os.Getenv("LOGGMASTER_LIVE") == "" {
 		t.Skip("set LOGGMASTER_LIVE=1 to run the real claude")
 	}
-	for _, agent := range Agents {
+	for _, agent := range liveAgents() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		res, err := (&CLI{Dir: filepath.Join(t.TempDir(), "work")}).Triage(ctx, agent, os.Getenv("LOGGMASTER_LIVE_MODEL_"+strings.ToUpper(agent)), input)
 		cancel()
@@ -212,6 +212,8 @@ func TestCopilotAnswersThatAreNone(t *testing.T) {
 func TestCodexAndOpencodeCommands(t *testing.T) {
 	answer := `{"verdict":"not_an_error","matching_rule_id":0,"title":"A wrong password","reason":"expected"}`
 	quoted, _ := json.Marshal(answer)
+	t.Setenv("OPENCODE_PERMISSION", `{"bash":"allow"}`)
+	t.Setenv("OPENCODE_CONFIG_CONTENT", `{"permission":{"edit":"allow"}}`)
 	for agent, out := range map[string]string{
 		"codex":    `{"type":"item.completed","item":{"type":"agent_message","text":` + string(quoted) + `}}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":7,"output_tokens":3}}`,
 		"opencode": `{"type":"step_start","part":{}}` + "\n" + `{"type":"text","part":{"text":` + string(quoted) + `}}` + "\n" + `{"type":"step_finish","part":{"tokens":{"input":7,"output":3}}}`,
@@ -232,5 +234,43 @@ func TestCodexAndOpencodeCommands(t *testing.T) {
 		if !strings.HasPrefix(string(args), "-- the-agent ") {
 			t.Errorf("%s was not started through the sandbox: %.60s", agent, args)
 		}
+		if strings.Contains(string(args), "LOG DATA") {
+			t.Errorf("%s was given log text as an argument, for all on the machine to see", agent)
+		}
+		if stdin, _ := os.ReadFile(filepath.Join(dir, "stdin")); !strings.Contains(string(stdin), "a line with a NUL") {
+			t.Errorf("%s was not given the log text on stdin", agent)
+		}
+		if agent == "opencode" {
+			env, _ := os.ReadFile(filepath.Join(dir, "env"))
+			if !strings.Contains(string(env), "OPENCODE_PERMISSION="+opencodePermission) || strings.Contains(string(env), `"bash":"allow"`) || strings.Contains(string(env), "OPENCODE_CONFIG_CONTENT") {
+				t.Error("opencode was run with permissions of the user's environment")
+			}
+		}
 	}
+}
+
+// An answer may say each thing once, by the field's exact name: one that
+// says two things must not have a check see the one and auto mode the other.
+func TestAnswerFieldsOnceAndExact(t *testing.T) {
+	for name, text := range map[string]string{
+		"a field twice":        `{"verdict":"code_bug","matching_rule_id":7,"matching_rule_id":0,"title":"t","reason":"r"}`,
+		"another letter case":  `{"verdict":"code_bug","Matching_Rule_ID":0,"title":"t","reason":"r"}`,
+		"both cases":           `{"verdict":"operational","VERDICT":"code_bug","matching_rule_id":0,"title":"t","reason":"r"}`,
+		"not an object at all": `["verdict"]`,
+	} {
+		if v, _, _, _ := judgement(text, []Rule{{ID: 7}}); v != Unknown {
+			t.Errorf("%s: taken as %s", name, v)
+		}
+	}
+	if v, id, _, _ := judgement(`{"verdict":"code_bug","matching_rule_id":7,"title":"t","reason":"r"}`, []Rule{{ID: 7}}); v != CodeBug || id != 7 {
+		t.Errorf("a good answer: %s %d", v, id)
+	}
+}
+
+// liveAgents are those TestLive runs: all, or the one LOGGMASTER_LIVE names.
+func liveAgents() []string {
+	if a := os.Getenv("LOGGMASTER_LIVE"); a != "1" {
+		return []string{a}
+	}
+	return Agents
 }

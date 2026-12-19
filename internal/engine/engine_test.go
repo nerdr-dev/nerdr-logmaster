@@ -1003,3 +1003,29 @@ func TestAutoModePassesThoseWithNoRepo(t *testing.T) {
 		t.Fatalf("%d sent: the one with a repo stands behind %d with none", len(nd.newTabs), len(old))
 	}
 }
+
+// An older picture of nerdr's tabs does not open again a dispatch that
+// an event has closed since.
+func TestOldTabsDoNotReopen(t *testing.T) {
+	e, _, nd, src := setup(t)
+	ctx := context.Background()
+	inc := proposed(t, e, src)
+	e.Approve(inc.ID, "user", "", "")
+	e.Tick(ctx)
+	ds, _ := e.Store.Dispatches(inc.ID)
+	old := []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: ds[0].Branch}}}}
+	nd.tabs = old
+	e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
+	read, _ := e.Store.Dispatches(inc.ID) // read while the tab was open
+	if read[0].State != store.DispatchOpen {
+		t.Fatalf("the dispatch is %s, want open", read[0].State)
+	}
+	closed := store.DispatchClosed
+	e.Store.UpdateDispatch(read[0].ID, store.DispatchUpdate{State: &closed})
+	e.applyTabs(old, []store.Dispatch{{ID: read[0].ID, Branch: read[0].Branch, Repo: read[0].Repo, State: store.DispatchRequested}})
+	e.applyTabs(old, read)
+	if now, _ := e.Store.Dispatches(inc.ID); now[0].State != store.DispatchClosed {
+		t.Fatalf("an old picture of the tabs made the closed dispatch %s", now[0].State)
+	}
+	one(t, e, store.StateClosed)
+}

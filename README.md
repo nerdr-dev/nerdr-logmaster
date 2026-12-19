@@ -51,10 +51,10 @@ the triage agent has at hand while it reads matters:
   MCP servers, hooks or skills). Whatever a log line says, they can only
   answer.
 - `codex` and `opencode` cannot be run so. `codex` is held by its own
-  sandbox, read only and with no network. `opencode` is denied its shell,
-  edits and fetching, and gets the log text as a command argument, which
-  others on the machine can see. Both can read the files you can read, and
-  a log line that talks them round can get that into the answer.
+  sandbox, read only and with no network: it can read the files you can
+  read, and a log line that talks it round can get that into the answer.
+  `opencode` is denied all but reading files (`OPENCODE_PERMISSION`), gets
+  nothing of your own opencode environment, and the same goes for it.
 - `-triage-sandbox "my-sandbox --"` starts whichever agent you chose
   through your own sandbox, as `command` does for an agent in nerdr.
 

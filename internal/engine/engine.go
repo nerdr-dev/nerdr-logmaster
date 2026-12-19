@@ -788,7 +788,10 @@ func (e *Engine) applyTabs(tabs []nerdr.Tab, ds []store.Dispatch) (found bool) {
 			continue
 		}
 		found = true
-		u := store.DispatchUpdate{}
+		// Only while the dispatch is as it was read: the tabs may be an
+		// older picture than what an event has written since, and must
+		// not open again what was closed or merged meanwhile.
+		u := store.DispatchUpdate{OnlyIf: d.State}
 		state := store.DispatchOpen
 		if merged > 0 && open == 0 {
 			state = store.DispatchDone
