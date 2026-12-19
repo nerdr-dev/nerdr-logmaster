@@ -150,3 +150,7 @@ button.danger:hover { background: color-mix(in srgb, var(--bad) 20%, transparent
 form.inline { display: inline; }
 .lvl-error, .lvl-fatal { color: var(--bad); font-family: var(--mono); } .lvl-warn { color: var(--warn); font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.pager { display: flex; gap: 14px; align-items: center; justify-content: center; margin-top: 14px; font: 13px var(--mono); }
+.pager a, .pager span { padding: 6px 14px; border-radius: 9px; border: 1px solid var(--line2); background: var(--chip); }
+.pager span { color: var(--muted); opacity: .5; }
+.pager b { color: var(--muted); font-weight: 500; }

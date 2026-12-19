@@ -23,6 +23,13 @@
 </tr>
 {{end}}
 </table>
+{{if gt .D.Pages 1}}
+<div class="pager">
+  {{if gt .D.Page 1}}<a href="/?view={{.D.View}}&page={{.D.Prev}}">← Newer</a>{{else}}<span>← Newer</span>{{end}}
+  <b>Page {{.D.Page}} of {{.D.Pages}}</b>
+  {{if lt .D.Page .D.Pages}}<a href="/?view={{.D.View}}&page={{.D.Next}}">Older →</a>{{else}}<span>Older →</span>{{end}}
+</div>
+{{end}}
 {{else}}
 <div class="empty">
   {{if .D.NoSources}}No log sources yet. <a href="/sources/new">Add a source</a> to get started.

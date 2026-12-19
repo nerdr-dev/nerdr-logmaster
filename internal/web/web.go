@@ -179,6 +179,9 @@ var views = []struct {
 	{"suppressed", "Do not fix", []string{store.StateSuppressed}},
 }
 
+// pageSize is how many errors a page of a list shows.
+const pageSize = 100
+
 func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	type tab struct {
 		Key, Label string
@@ -200,13 +203,21 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		}
 		tabs = append(tabs, tab{v.Key, v.Label, n, v.Key == view.Key})
 	}
-	incs, err := s.Store.Incidents(view.States, 300)
+	total := 0
+	for _, st := range view.States {
+		total += counts[st]
+	}
+	pages := max(1, (total+pageSize-1)/pageSize)
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	page = min(max(page, 1), pages)
+	incs, err := s.Store.Incidents(view.States, pageSize, (page-1)*pageSize)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	sources, _ := s.Store.Sources()
-	s.render(w, r, "incidents", "errors", map[string]any{"Tabs": tabs, "View": view.Key, "Incidents": incs, "NoSources": len(sources) == 0})
+	s.render(w, r, "incidents", "errors", map[string]any{"Tabs": tabs, "View": view.Key, "Incidents": incs, "NoSources": len(sources) == 0,
+		"Page": page, "Pages": pages, "Prev": page - 1, "Next": page + 1})
 }
 
 func (s *Server) incident(w http.ResponseWriter, r *http.Request) {

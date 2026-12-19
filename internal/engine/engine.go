@@ -275,21 +275,39 @@ const autoPerHour = 3
 
 // TriageOn says whether new incidents are triaged, and if not, why.
 func (e *Engine) TriageOn() (bool, string) {
-	switch {
-	case e.Triager == nil:
-		return false, "triage is turned off with -no-triage"
-	case e.Store.Setting(KeyTriageEnabled, "1") != "1":
-		return false, "triage is turned off in the settings"
+	on, why, err := e.triageOn()
+	if err != nil {
+		return false, "the setting could not be read: " + err.Error()
 	}
-	return true, ""
+	return on, why
+}
+
+// triageOn is TriageOn with the error of reading the setting: one that
+// cannot be read is not known to be on, and nothing is sent on a guess.
+func (e *Engine) triageOn() (bool, string, error) {
+	if e.Triager == nil {
+		return false, "triage is turned off with -no-triage", nil
+	}
+	switch v, err := e.Store.SettingStrict(KeyTriageEnabled, "1"); {
+	case err != nil:
+		return false, "", err
+	case v != "1":
+		return false, "triage is turned off in the settings", nil
+	}
+	return true, "", nil
 }
 
 func (e *Engine) triagePending(ctx context.Context) {
-	incs, err := e.Store.Incidents([]string{store.StateNew}, 5)
+	incs, err := e.Store.Incidents([]string{store.StateNew}, 5, 0)
 	if err != nil || len(incs) == 0 {
 		return
 	}
-	if on, why := e.TriageOn(); !on {
+	on, why, err := e.triageOn()
+	if err != nil {
+		e.Log.Warn("triage: the setting could not be read; new errors wait", "err", err)
+		return
+	}
+	if !on {
 		// With no triage every new error goes to a person.
 		for _, inc := range incs {
 			e.Store.Triaged(inc.ID, store.StateProposed, "untriaged", "", "Not triaged: "+why+".", 0)
@@ -304,11 +322,16 @@ func (e *Engine) triagePending(ctx context.Context) {
 	}
 	y, m, d := time.Now().Date()
 	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
-	for i, inc := range incs {
-		// Read anew for each: a run takes minutes, and triage turned off
-		// meanwhile must send no more logs to the agent.
-		if on, _ := e.TriageOn(); i > 0 && !on {
+	for _, inc := range incs {
+		// Read anew for each: a run takes minutes, and neither triage
+		// turned off meanwhile nor an error deleted or decided meanwhile
+		// may send more to the agent.
+		if on, _, err := e.triageOn(); err != nil || !on {
 			return
+		}
+		inc, err := e.Store.Incident(inc.ID)
+		if err != nil || inc.State != store.StateNew {
+			continue
 		}
 		if runs, _, _, _, _ := e.Store.TriageStats(midnight); runs >= e.Store.SettingInt(KeyTriageDaily, 200) {
 			return // the day's budget is spent: they wait, visible as not yet judged

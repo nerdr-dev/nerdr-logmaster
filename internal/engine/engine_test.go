@@ -80,7 +80,7 @@ func entry(service, line string) logs.Entry {
 
 func one(t *testing.T, e *Engine, states ...string) store.Incident {
 	t.Helper()
-	incs, err := e.Store.Incidents(states, 10)
+	incs, err := e.Store.Incidents(states, 10, 0)
 	if err != nil || len(incs) != 1 {
 		t.Fatalf("want one incident in %v, got %d (%v); counts %v", states, len(incs), err, e.Store.StateCounts())
 	}
@@ -238,7 +238,7 @@ func TestAutoMode(t *testing.T) {
 	e.Store.SetSetting(KeyAutoMode, "shadow")
 	e.Tick(ctx)
 	would := 0
-	incs, _ := e.Store.Incidents([]string{store.StateProposed}, 10)
+	incs, _ := e.Store.Incidents([]string{store.StateProposed}, 10, 0)
 	for _, inc := range incs {
 		if inc.AutoWould {
 			would++
@@ -388,7 +388,7 @@ func TestDeleteSourceTakesItsOwnOnly(t *testing.T) {
 	ctx := context.Background()
 	e.Ingest(src, []logs.Entry{entry("api", "ERROR local noise"), entry("api", "ERROR global noise"), entry("api", "ERROR fixed thing")})
 	e.Tick(ctx)
-	incs, _ := e.Store.Incidents([]string{store.StateProposed}, 10)
+	incs, _ := e.Store.Incidents([]string{store.StateProposed}, 10, 0)
 	var fixed store.Incident
 	for _, inc := range incs {
 		switch {
@@ -418,7 +418,7 @@ func TestDeleteSourceTakesItsOwnOnly(t *testing.T) {
 	src2, _ := e.Store.Source(id)
 	e.Ingest(src2, []logs.Entry{entry("api", "ERROR local noise"), entry("api", "ERROR fixed thing")})
 	e.Tick(ctx)
-	incs, _ = e.Store.Incidents([]string{store.StateProposed}, 10)
+	incs, _ = e.Store.Incidents([]string{store.StateProposed}, 10, 0)
 	if len(incs) != 2 {
 		t.Fatalf("the deleted source's own rule still suppresses: %v", e.Store.StateCounts())
 	}
@@ -553,13 +553,13 @@ func TestAutoApprovalLooksAgain(t *testing.T) {
 			e.Store.SetSetting(KeyAutoMaxOpen, "0")
 		},
 		"a limit that cannot be read": func(e *Engine, _ store.Incident, _ store.Source) {
-			e.Store.SetSetting(KeyAutoPerHour, "mange")
+			e.Store.SetSetting(KeyAutoPerHour, "many")
 		},
 		"auto mode turned off": func(e *Engine, _ store.Incident, _ store.Source) {
 			e.Store.SetSetting(KeyAutoMode, "off")
 		},
 		"a rule made for it": func(e *Engine, inc store.Incident, _ store.Source) {
-			e.Store.Reject(inc.ID, "nei", false, 0)
+			e.Store.Reject(inc.ID, "no", false, 0)
 		},
 	} {
 		e, _, nd, src := setup(t)
@@ -772,5 +772,58 @@ func TestTriageTurnedOffMidway(t *testing.T) {
 	e.Tick(context.Background())
 	if tr.calls != 1 {
 		t.Fatalf("%d agent runs, want 1: triage was turned off in the first", tr.calls)
+	}
+}
+
+// A source deleted while an agent runs takes its other errors with it:
+// nothing of them goes to the agent afterwards.
+func TestSourceDeletedWhileTriageRuns(t *testing.T) {
+	e, tr, _, src := setup(t)
+	tr.fn = func(triage.Input) triage.Result {
+		if err := e.Store.DeleteSource(src.ID); err != nil {
+			t.Error(err)
+		}
+		return triage.Result{Verdict: triage.CodeBug}
+	}
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke"), entry("api", "ERROR beta broke"), entry("api", "ERROR gamma broke")})
+	e.Tick(context.Background())
+	if tr.calls != 1 {
+		t.Fatalf("%d agent runs, want 1: the source was deleted in the first", tr.calls)
+	}
+}
+
+// What a deleted source spent of the limits stays spent.
+func TestDeletedSourceFreesNoQuota(t *testing.T) {
+	e, tr, nd, src := setup(t)
+	ctx := context.Background()
+	other, err := e.Store.SaveSource(store.Source{Name: "other", Kind: "file", URL: "/nowhere", Repo: "api", MinLevel: "error", PollSeconds: 3600, Auto: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Auto = true
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	e.Store.SetSetting(KeyAutoMode, "on")
+	e.Store.SetSetting(KeyAutoPerHour, "1")
+	e.Store.SetSetting(KeyTriageDaily, "2")
+	nd.refuse = "no" // the send is spent, and the error is not left with nerdr
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke")})
+	e.Tick(ctx)
+	if ds, _ := e.Store.Dispatches(0, store.DispatchFailed); len(ds) != 1 {
+		t.Fatalf("%d refused sends, want 1", len(ds))
+	}
+	if err := e.Store.DeleteSource(src.ID); err != nil {
+		t.Fatal(err)
+	}
+	nd.refuse = ""
+	osrc, _ := e.Store.Source(other)
+	e.Ingest(osrc, []logs.Entry{entry("api", "ERROR beta broke"), entry("api", "ERROR gamma broke")})
+	e.Tick(ctx)
+	e.Tick(ctx)
+	if len(nd.newTabs) != 0 {
+		t.Fatalf("%d sent within the hour of a send whose source was deleted", len(nd.newTabs))
+	}
+	if tr.calls != 2 { // one before the delete, one after: the day's two
+		t.Fatalf("%d agent runs with 2 a day, one of them of a deleted source", tr.calls)
 	}
 }

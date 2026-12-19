@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS dispatches(
   agent_state TEXT NOT NULL DEFAULT '', review_sent INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, requested_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS spent(kind TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS triage_runs(
   id INTEGER PRIMARY KEY, incident_id INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL DEFAULT '',
   input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
@@ -202,6 +203,20 @@ func (s *Store) Setting(key, def string) string {
 		return def
 	}
 	return v
+}
+
+// SettingStrict is Setting for where a wrong answer does harm: def is
+// given only when the setting is not there, never when it could not be
+// read.
+func (s *Store) SettingStrict(key, def string) (string, error) {
+	var v string
+	switch err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v); {
+	case errors.Is(err, sql.ErrNoRows):
+		return def, nil
+	case err != nil:
+		return "", err
+	}
+	return v, nil
 }
 
 func (s *Store) SettingInt(key string, def int) int {
@@ -299,6 +314,21 @@ func (s *Store) DeleteSource(id int64) error {
 			return err
 		}
 		const own = ` WHERE incident_id IN (SELECT id FROM incidents WHERE source_id=?)`
+		// What the source's errors spent of the day's triage runs and the
+		// hour's sends stays spent, as times with nothing of the source
+		// in them: deleting a source must not make room for more.
+		for kind, q := range map[string]string{
+			spentTriage:    `SELECT ?, at FROM triage_runs` + own + ` AND at>?`,
+			spentApproved:  `SELECT ?, created_at FROM dispatches` + own + ` AND created_at>?`,
+			spentRequested: `SELECT ?, requested_at FROM dispatches` + own + ` AND actor='auto' AND requested_at>?`,
+		} {
+			if _, err := tx.Exec(`INSERT INTO spent(kind,at) `+q, kind, id, now()-spentKept); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM spent WHERE at<=?`, now()-spentKept); err != nil {
+			return err
+		}
 		for _, q := range []string{
 			`DELETE FROM samples` + own,
 			`DELETE FROM dispatches` + own,
@@ -313,6 +343,14 @@ func (s *Store) DeleteSource(id int64) error {
 		return nil
 	})
 }
+
+// The kinds of spent: what deleted sources used of the limits.
+const (
+	spentTriage    = "triage"    // a triage run
+	spentApproved  = "approved"  // a dispatch made
+	spentRequested = "requested" // nerdr asked for one auto mode approved
+	spentKept      = 2 * 86400   // seconds: longer than any limit looks back
+)
 
 // PollFailed records that a poll of src failed. The cursor stays.
 func (s *Store) PollFailed(src Source, pollErr error) error {
@@ -373,14 +411,14 @@ func (s *Store) Incident(id int64) (Incident, error) {
 }
 
 // Incidents lists those in any of states, last seen first.
-func (s *Store) Incidents(states []string, limit int) ([]Incident, error) {
-	args := make([]any, 0, len(states)+1)
+func (s *Store) Incidents(states []string, limit, offset int) ([]Incident, error) {
+	args := make([]any, 0, len(states)+2)
 	for _, st := range states {
 		args = append(args, st)
 	}
-	args = append(args, limit)
+	args = append(args, limit, offset)
 	rows, err := s.db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE i.state IN (?`+strings.Repeat(",?", len(states)-1)+`)
-		ORDER BY i.last_seen DESC, i.id DESC LIMIT ?`, args...)
+		ORDER BY i.last_seen DESC, i.id DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -850,7 +888,7 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 			if err := tx.QueryRow(`SELECT count(*) FROM incidents WHERE state IN (?,?)`, StateApproved, StateSent).Scan(&open); err != nil {
 				return err
 			}
-			if err := tx.QueryRow(`SELECT count(*) FROM dispatches WHERE created_at>?`, now()-3600).Scan(&hour); err != nil {
+			if err := tx.QueryRow(`SELECT (SELECT count(*) FROM dispatches WHERE created_at>?1) + (SELECT count(*) FROM spent WHERE kind=?2 AND at>?1)`, now()-3600, spentApproved).Scan(&hour); err != nil {
 				return err
 			}
 			if open >= maxOpen || hour >= perHour {
@@ -928,7 +966,7 @@ func (s *Store) Request(id int64, perHour int) error {
 				return err
 			}
 			var hour int
-			if err := tx.QueryRow(`SELECT count(*) FROM dispatches WHERE actor='auto' AND requested_at>?`, now()-3600).Scan(&hour); err != nil {
+			if err := tx.QueryRow(`SELECT (SELECT count(*) FROM dispatches WHERE actor='auto' AND requested_at>?1) + (SELECT count(*) FROM spent WHERE kind=?2 AND at>?1)`, now()-3600, spentRequested).Scan(&hour); err != nil {
 				return err
 			}
 			if hour >= limit {
@@ -1006,6 +1044,9 @@ func (s *Store) LogTriage(incidentID int64, model string, in, out int64, verdict
 // TriageStats gives the runs and tokens used since t, and the last error with its time.
 func (s *Store) TriageStats(t time.Time) (runs int, in, out int64, lastErr string, lastErrAt int64) {
 	s.db.QueryRow(`SELECT count(*), coalesce(sum(input_tokens),0), coalesce(sum(output_tokens),0) FROM triage_runs WHERE at>?`, t.Unix()).Scan(&runs, &in, &out)
+	var gone int
+	s.db.QueryRow(`SELECT count(*) FROM spent WHERE kind=? AND at>?`, spentTriage, t.Unix()).Scan(&gone)
+	runs += gone
 	s.db.QueryRow(`SELECT error, at FROM triage_runs WHERE id=(SELECT max(id) FROM triage_runs) AND error<>''`).Scan(&lastErr, &lastErrAt)
 	return
 }
