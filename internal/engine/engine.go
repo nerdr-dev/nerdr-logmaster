@@ -46,8 +46,8 @@ const (
 
 const DefaultTaskTemplate = `An error was found in the logs of {{source}} (service: {{service}}).
 
-Find its cause in the code and fix it. Write a test that covers the error where that is practical.
-When you are done: ask for a code review, fix what it finds, and open a pull request. Do not merge.
+Find its cause in the code and fix it. Check the logs if you need more information. Write a test that covers the error where that is practical.
+When you are done: ask for a code review, fix what it finds, and open a pull request. Assign the pull request to the person or people who know this part of the code best. Do not merge.
 
 Loggmaster error #{{id}} · seen {{count}} times · first seen {{first_seen}} · last seen {{last_seen}}`
 
