@@ -27,6 +27,8 @@ func TestMain(m *testing.M) {
 		id, _ := json.Marshal(req["id"])
 		fmt.Printf(`{"id":%s,"result":{}}`+"\n", id)
 		time.Sleep(time.Hour)
+	case "mute": // starts, and never says its first line
+		time.Sleep(time.Hour)
 	case "refuse":
 		fmt.Println(`{"error":"programs nerdr runs are refused"}`)
 		os.Exit(1)
@@ -160,5 +162,24 @@ func TestNerdrStopsReading(t *testing.T) {
 	}
 	if ok, _ := c.Status(); ok {
 		t.Fatal("still counted as connected")
+	}
+}
+
+// A nerdr that starts and never says its first line must not hold the
+// client for ever: the connection is given up, so that Run tries anew.
+func TestNerdrNeverWelcomes(t *testing.T) {
+	t.Setenv("FAKE_NERDR", "mute")
+	defer func(d time.Duration) { welcomeTimeout = d }(welcomeTimeout)
+	welcomeTimeout = 200 * time.Millisecond
+	c := New(os.Args[0], "/x")
+	done := make(chan error, 1)
+	go func() { done <- c.session(context.Background()) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("no error from a nerdr that said nothing")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the session waits for ever for the first line")
 	}
 }

@@ -730,3 +730,47 @@ func TestRegressionUnderALaterRule(t *testing.T) {
 		t.Fatalf("with the rule gone: %s, regression %v", got.State, got.Regression)
 	}
 }
+
+// Auto mode's sends per hour hold when nerdr is asked too: what it
+// approved while nerdr was away must not all go at once when nerdr is
+// back.
+func TestAutoQueueIsNotSentAtOnce(t *testing.T) {
+	e, _, nd, src := setup(t)
+	ctx := context.Background()
+	src.Auto = true
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	e.Store.SetSetting(KeyAutoMode, "on")
+	nd.down = true
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke"), entry("api", "ERROR beta broke"), entry("api", "ERROR gamma broke")})
+	e.Tick(ctx)
+	e.Tick(ctx)
+	if ds, _ := e.Store.Dispatches(0, store.DispatchPending); len(ds) != 3 {
+		t.Fatalf("%d wait for nerdr, want 3", len(ds))
+	}
+	e.Store.SetSetting(KeyAutoPerHour, "1")
+	nd.down = false
+	e.Tick(ctx)
+	e.Tick(ctx)
+	if len(nd.newTabs) != 1 {
+		t.Fatalf("%d sent at once with 1 an hour", len(nd.newTabs))
+	}
+	if ds, _ := e.Store.Dispatches(0, store.DispatchPending); len(ds) != 2 {
+		t.Fatalf("%d still wait, want 2", len(ds))
+	}
+}
+
+// Triage turned off while an agent runs sends no more logs to it.
+func TestTriageTurnedOffMidway(t *testing.T) {
+	e, tr, _, src := setup(t)
+	tr.fn = func(triage.Input) triage.Result {
+		e.Store.SetSetting(KeyTriageEnabled, "0")
+		return triage.Result{Verdict: triage.CodeBug}
+	}
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke"), entry("api", "ERROR beta broke"), entry("api", "ERROR gamma broke")})
+	e.Tick(context.Background())
+	e.Tick(context.Background())
+	if tr.calls != 1 {
+		t.Fatalf("%d agent runs, want 1: triage was turned off in the first", tr.calls)
+	}
+}

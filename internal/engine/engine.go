@@ -269,6 +269,10 @@ func (e *Engine) Search(ctx context.Context, src store.Source, q source.Query, m
 
 // ---- triage ----
 
+// autoPerHour is how many fixes auto mode sends an hour when the
+// settings do not say.
+const autoPerHour = 3
+
 // TriageOn says whether new incidents are triaged, and if not, why.
 func (e *Engine) TriageOn() (bool, string) {
 	switch {
@@ -300,7 +304,12 @@ func (e *Engine) triagePending(ctx context.Context) {
 	}
 	y, m, d := time.Now().Date()
 	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
-	for _, inc := range incs {
+	for i, inc := range incs {
+		// Read anew for each: a run takes minutes, and triage turned off
+		// meanwhile must send no more logs to the agent.
+		if on, _ := e.TriageOn(); i > 0 && !on {
+			return
+		}
 		if runs, _, _, _, _ := e.Store.TriageStats(midnight); runs >= e.Store.SettingInt(KeyTriageDaily, 200) {
 			return // the day's budget is spent: they wait, visible as not yet judged
 		}
@@ -473,7 +482,7 @@ func (e *Engine) autoSend() {
 		e.Log.Error("auto mode", "err", err)
 		return
 	}
-	limits := &store.Auto{MaxOpen: 3, PerHour: 3} // when the settings have none
+	limits := &store.Auto{MaxOpen: 3, PerHour: autoPerHour} // when the settings have none
 	for _, inc := range incs {
 		if mode == "shadow" {
 			e.Store.MarkAutoWould(inc.ID)
@@ -560,9 +569,12 @@ func (e *Engine) dispatch(ctx context.Context) {
 			continue
 		}
 		// Written down first: a request that may have been sent is never
-		// sent again, only waited for.
-		if err := e.Store.UpdateDispatch(d.ID, store.DispatchUpdate{State: str(store.DispatchRequested), Requested: true}); err != nil {
-			e.Log.Error("update dispatch", "err", err)
+		// sent again, only waited for. What auto mode approved waits
+		// here when auto mode has sent its share this hour.
+		if err := e.Store.Request(d.ID, autoPerHour); err != nil {
+			if !errors.Is(err, store.ErrAutoFull) && !errors.Is(err, store.ErrState) {
+				e.Log.Error("update dispatch", "err", err)
+			}
 			continue
 		}
 		params := map[string]any{"repos": []string{d.Repo}, "branch": d.Branch, "task": d.Task}

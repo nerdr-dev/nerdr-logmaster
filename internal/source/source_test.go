@@ -266,6 +266,29 @@ func TestFileCutBetweenReadAndMark(t *testing.T) {
 	}
 }
 
+// The same with nothing new in the old file: no line was read whose end
+// could be looked for, so the mark must be the one the poll came with.
+func TestFileCutWithNothingRead(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	src, _ := New(Config{Kind: "file", URL: p})
+	ctx := context.Background()
+	os.WriteFile(p, []byte("2026-12-19T10:00:00Z ERROR old one\n"), 0o644)
+	_, cur, _ := src.Poll(ctx, "")
+	afterRead = func() {
+		f, _ := os.OpenFile(p, os.O_TRUNC|os.O_WRONLY, 0o644)
+		f.WriteString("2026-12-20T00:00:00Z ERROR new one\n2026-12-20T00:00:01Z ERROR new two\n")
+		f.Close()
+	}
+	es, cur, err := src.Poll(ctx, cur)
+	afterRead = nil
+	if err != nil || len(es) != 0 {
+		t.Fatalf("the poll the cut came in: %+v, %v", es, err)
+	}
+	if es, _, _ = src.Poll(ctx, cur); len(es) != 2 || !strings.Contains(es[0].Line, "new one") {
+		t.Fatalf("the new file is not read from its start: %+v", es)
+	}
+}
+
 // A search reads the end of a large file only: lines of the time asked
 // for may stand before that, and it must say so, hits or not.
 func TestFileSearchSaysWhatItDidNotRead(t *testing.T) {

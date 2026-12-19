@@ -904,10 +904,40 @@ func (s *Store) Dispatches(incidentID int64, states ...string) ([]Dispatch, erro
 // DispatchUpdate is a change to a dispatch; nil fields are left alone.
 type DispatchUpdate struct {
 	State, TabID, PRURL, PRState, CI, AgentState, Error *string
-	Requested                                           bool
 	// OnlyIf, when not empty, is the state the dispatch must still be in
 	// for the change to be made.
 	OnlyIf string
+}
+
+// Request writes down that nerdr is about to be asked for a pending
+// dispatch. One that auto mode approved is held to auto mode's sends per
+// hour here too, by when nerdr was asked: those approved while nerdr was
+// away must not all go at once when it is back. ErrAutoFull then, and
+// the dispatch waits; ErrState when it is no longer pending.
+func (s *Store) Request(id int64, perHour int) error {
+	return s.tx(func(tx *sql.Tx) error {
+		var actor string
+		if err := tx.QueryRow(`SELECT actor FROM dispatches WHERE id=? AND state=?`, id, DispatchPending).Scan(&actor); errors.Is(err, sql.ErrNoRows) {
+			return ErrState
+		} else if err != nil {
+			return err
+		}
+		if actor == "auto" {
+			limit, err := settingTx(tx, KeyAutoPerHour, perHour)
+			if err != nil {
+				return err
+			}
+			var hour int
+			if err := tx.QueryRow(`SELECT count(*) FROM dispatches WHERE actor='auto' AND requested_at>?`, now()-3600).Scan(&hour); err != nil {
+				return err
+			}
+			if hour >= limit {
+				return ErrAutoFull
+			}
+		}
+		_, err := tx.Exec(`UPDATE dispatches SET state=?, requested_at=? WHERE id=?`, DispatchRequested, now(), id)
+		return err
+	})
 }
 
 // UpdateDispatch changes a dispatch, and moves its incident along with
@@ -927,9 +957,6 @@ func (s *Store) UpdateDispatch(id int64, u DispatchUpdate) error {
 		add("ci", u.CI)
 		add("agent_state", u.AgentState)
 		add("error", u.Error)
-		if u.Requested {
-			set, args = append(set, "requested_at=?"), append(args, now())
-		}
 		if len(set) == 0 {
 			return nil
 		}

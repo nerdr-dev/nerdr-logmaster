@@ -213,7 +213,10 @@ func (c *Client) session(ctx context.Context) error {
 		}
 		return err
 	}
+	// A nerdr that starts and says nothing is ended, and tried anew.
+	silent := time.AfterFunc(welcomeTimeout, cancel)
 	line, err := r.ReadBytes('\n')
+	silent.Stop()
 	if err != nil {
 		return fail(fmt.Errorf("nerdr api gave no welcome: %w", err))
 	}
@@ -306,6 +309,9 @@ func (c *Client) handle(line []byte) {
 		ch <- head.answer
 	}
 }
+
+// welcomeTimeout is how long nerdr may take to say its first line.
+var welcomeTimeout = 15 * time.Second
 
 // writeTimeout is how long nerdr may take to read a request.
 var writeTimeout = 15 * time.Second

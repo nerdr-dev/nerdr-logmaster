@@ -94,8 +94,13 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 		// before the offset, and the file must still be the one that was
 		// read on from; if not, the next poll reads from the start.
 		same := err == nil && (len(tail) == 0 || stands(fh, off, tail))
-		if same && from > 0 && marked && off != from {
-			old, err := mark(fh, st, from)
+		// Nothing read leaves no tail to look for: then the mark itself
+		// must be the one the poll came with.
+		if same && from > 0 && marked {
+			old := m
+			if off != from {
+				old, err = mark(fh, st, from)
+			}
 			same = err == nil && old == was
 		}
 		if !same {
