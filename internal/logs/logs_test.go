@@ -175,3 +175,16 @@ func TestFoldKeepsJSONEventsApart(t *testing.T) {
 		t.Fatalf("%d errors found, want 2: %q", errs, out)
 	}
 }
+
+// A secret's name with words before it is a secret's name still.
+func TestRedactNamesWithWordsBefore(t *testing.T) {
+	for _, in := range []string{
+		`ERROR request /callback?access_token=opaqueValue1&refresh_token=opaqueValue2&id_token=opaqueValue3`,
+		`{"level":"error","msg":"failed: access_token=opaqueValue1 refresh_token=\"opaqueValue2 x\" db-password=opaqueValue3"}`,
+	} {
+		out := Redact(in)
+		if strings.Contains(out, "opaqueValue") || !strings.Contains(out, "refresh_token") {
+			t.Errorf("not redacted: %s", out)
+		}
+	}
+}

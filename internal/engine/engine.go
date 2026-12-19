@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -90,8 +89,9 @@ type Engine struct {
 
 	mu           sync.Mutex
 	polling      map[int64]bool
-	triageAfter  time.Time           // triage rests until then, after errors in a row
-	triageLater  map[int64]time.Time // errors the agent failed on, and when each is tried again
+	triageAfter  time.Time            // triage rests until then, after errors in a row
+	triageLater  map[int64]triageWait // errors the agent failed on
+	triageFails  int                  // failures in a row, over the rounds
 	lastNotice   string
 	lastNoticeAt time.Time
 }
@@ -372,17 +372,22 @@ func (e *Engine) triagePending(ctx context.Context) {
 	}
 	y, m, d := time.Now().Date()
 	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
-	done, failed := 0, 0
-	for _, inc := range incs {
-		if done == triagePerRound {
-			return
+	// Those the agent has not failed on go first, so that the ones it
+	// fails on every time never stand in the way of the rest.
+	e.mu.Lock()
+	var due []store.Incident
+	for _, tried := range []bool{false, true} {
+		for _, inc := range incs {
+			if w, ok := e.triageLater[inc.ID]; ok == tried && !time.Now().Before(w.at) {
+				due = append(due, inc)
+			}
 		}
-		e.mu.Lock()
-		later := time.Now().Before(e.triageLater[inc.ID])
-		e.mu.Unlock()
-		if later {
-			continue
-		}
+	}
+	e.mu.Unlock()
+	if len(due) > triagePerRound {
+		due = due[:triagePerRound]
+	}
+	for _, inc := range due {
 		// Read anew for each: a run takes minutes, and neither triage
 		// turned off meanwhile nor an error deleted or decided meanwhile
 		// may send more to the agent.
@@ -396,33 +401,47 @@ func (e *Engine) triagePending(ctx context.Context) {
 		if runs, _, _, _, _ := e.Store.TriageStats(midnight); runs >= e.Store.SettingInt(KeyTriageDaily, 200) {
 			return // the day's budget is spent: they wait, visible as not yet judged
 		}
-		done++
-		if err := e.triageOne(ctx, inc); err != nil {
-			e.Log.Warn("triage", "incident", inc.ID, "err", err)
-			// This error waits, the others go on: the fault may be in
-			// what it says. Two in a row is the agent's own, and all rest.
-			failed++
-			e.mu.Lock()
-			if e.triageLater == nil {
-				e.triageLater = map[int64]time.Time{}
-			}
-			for id, at := range e.triageLater {
-				if time.Now().After(at) {
-					delete(e.triageLater, id)
-				}
-			}
-			e.triageLater[inc.ID] = time.Now().Add(triagePause)
-			if failed == 2 {
-				e.triageAfter = time.Now().Add(triagePause)
-			}
+		err = e.triageOne(ctx, inc)
+		e.mu.Lock()
+		if err == nil {
+			e.triageFails = 0
+			delete(e.triageLater, inc.ID)
 			e.mu.Unlock()
-			if failed == 2 {
-				return
-			}
 			continue
 		}
-		failed = 0
+		e.Log.Warn("triage", "incident", inc.ID, "err", err)
+		// This error waits, longer for each failure and always longer
+		// than the rest all take, and the others go on: the fault may be
+		// in what it says. Two failures in a row, in this round or over
+		// several, is the agent's own, and all rest.
+		if e.triageLater == nil {
+			e.triageLater = map[int64]triageWait{}
+		}
+		for id, w := range e.triageLater {
+			if time.Since(w.at) > 24*time.Hour {
+				delete(e.triageLater, id)
+			}
+		}
+		n := e.triageLater[inc.ID].n + 1
+		e.triageLater[inc.ID] = triageWait{at: time.Now().Add(triagePause << min(n, 6)), n: n}
+		e.triageFails++
+		rest := e.triageFails >= 2
+		if rest {
+			e.triageFails = 0
+			e.triageAfter = time.Now().Add(triagePause)
+		}
+		e.mu.Unlock()
+		if rest {
+			return
+		}
 	}
+}
+
+// triageWait is when an error the agent failed on is tried again, and
+// how many times it has failed.
+type triageWait struct {
+	at time.Time
+	n  int
 }
 
 func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
@@ -520,12 +539,30 @@ func repoMap(text string) (patterns []string, repos [][]string, err error) {
 		case len(rs) == 0:
 			return nil, nil, fmt.Errorf("line %d of the repo map names no repo", i+1)
 		}
-		if _, merr := path.Match(pat, ""); merr != nil {
-			return nil, nil, fmt.Errorf("line %d of the repo map: the pattern %q is not valid", i+1, pat)
-		}
 		patterns, repos = append(patterns, pat), append(repos, rs)
 	}
 	return patterns, repos, nil
+}
+
+// glob says whether text fits pat, where * stands for any text, a slash
+// too: a service is often "namespace/name".
+func glob(pat, text string) bool {
+	parts := strings.Split(pat, "*")
+	if len(parts) == 1 {
+		return pat == text
+	}
+	if !strings.HasPrefix(text, parts[0]) {
+		return false
+	}
+	text = text[len(parts[0]):]
+	for _, p := range parts[1 : len(parts)-1] {
+		i := strings.Index(text, p)
+		if i < 0 {
+			return false
+		}
+		text = text[i+len(p):]
+	}
+	return strings.HasSuffix(text, parts[len(parts)-1])
 }
 
 // CheckRepoMap says what is wrong with a repo map, if anything.
@@ -544,7 +581,7 @@ func ReposFor(inc store.Incident, src store.Source) (repos []string, from string
 	}
 	if patterns, lists, err := repoMap(src.RepoMap); err == nil {
 		for i, pat := range patterns {
-			if ok, _ := path.Match(pat, inc.Service); ok {
+			if glob(pat, inc.Service) {
 				return lists[i], "the source's repo map, " + pat
 			}
 		}

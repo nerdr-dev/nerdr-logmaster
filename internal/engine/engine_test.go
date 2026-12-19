@@ -1188,3 +1188,61 @@ func TestAutoModeIsOnUntilTurnedOff(t *testing.T) {
 		}
 	}
 }
+
+// Two errors the agent fails on every time do not keep an older one from
+// being judged once the rest is over.
+func TestTwoFailingErrorsDoNotBlockTheThird(t *testing.T) {
+	e, _, _, src := setup(t)
+	ctx := context.Background()
+	e.Triager = triagerFunc(func(in triage.Input) (triage.Result, error) {
+		if strings.Contains(in.Sample, "refused") {
+			return triage.Result{}, errors.New("the agent refuses this one")
+		}
+		return triage.Result{Verdict: triage.CodeBug, Title: "t", Reason: "r"}, nil
+	})
+	e.Ingest(src, []logs.Entry{{Time: time.Now().Add(-time.Hour), Line: "ERROR the older one broke", Service: "api", Stream: "api"}})
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR refused the first way"), entry("api", "ERROR refused in another manner entirely")})
+	for i := 0; i < 3; i++ {
+		e.Tick(ctx)
+		e.mu.Lock()
+		if i == 0 && !time.Now().Before(e.triageAfter) {
+			t.Error("two failures in a row gave no rest")
+		}
+		e.triageAfter = time.Time{} // the rest is over
+		e.mu.Unlock()
+	}
+	if got := one(t, e, store.StateProposed); !strings.Contains(got.Template, "older") {
+		t.Fatalf("judged %q, want the older one", got.Template)
+	}
+}
+
+// Failures in a row are counted over the rounds: with the agent down, an
+// error a round does not get each one tried.
+func TestFailuresInARowOverRounds(t *testing.T) {
+	e, _, _, src := setup(t)
+	ctx := context.Background()
+	calls := 0
+	e.Triager = triagerFunc(func(triage.Input) (triage.Result, error) {
+		calls++
+		return triage.Result{}, errors.New("the agent is down")
+	})
+	for _, line := range []string{"ERROR one thing broke", "ERROR another matter failed", "ERROR a third went wrong somewhere"} {
+		e.Ingest(src, []logs.Entry{entry("api", line)})
+		e.Tick(ctx)
+	}
+	if calls != 2 {
+		t.Fatalf("the agent was run %d times, want 2 and then a rest", calls)
+	}
+}
+
+func TestRepoMapStarFitsASlash(t *testing.T) {
+	inc := store.Incident{Service: "prod/api"}
+	for _, m := range []string{"* = platform", "prod* = platform", "*api = platform", "prod/*i = platform"} {
+		if repos, _ := ReposFor(inc, store.Source{RepoMap: m, Repo: "other"}); len(repos) != 1 || repos[0] != "platform" {
+			t.Errorf("%q gave %v", m, repos)
+		}
+	}
+	if repos, _ := ReposFor(inc, store.Source{RepoMap: "stage* = platform\napi = platform", Repo: "other"}); repos[0] != "other" {
+		t.Errorf("a map that does not fit gave %v", repos)
+	}
+}
