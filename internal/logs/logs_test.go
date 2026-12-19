@@ -211,3 +211,19 @@ func TestRedactUnendedQuote(t *testing.T) {
 		}
 	}
 }
+
+// A quoted secret inside a quoted field has its quotes escaped.
+func TestRedactQuotedInsideQuoted(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="login failed password=\"sensitive tail\"" user=kim`,
+		`level=error msg="login failed password=\"sensitive tail`,
+		`level=error msg="login failed password=\'sensitive tail\' again"`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || !strings.Contains(out, "login failed") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+	if out := Redact(`level=error msg="login failed password=\"sensitive tail\"" user=kim`); !strings.Contains(out, "user=kim") {
+		t.Errorf("the next field went too: %s", out)
+	}
+}

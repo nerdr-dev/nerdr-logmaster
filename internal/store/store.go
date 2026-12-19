@@ -788,7 +788,11 @@ func releaseRules(tx *sql.Tx, where string, args ...any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0 WHERE suggested_rule_id IN `+sub, args...); err != nil {
+	// An error triage held up against one of the rules is judged anew:
+	// what it was called with the rule in sight is no verdict without it,
+	// and must not let auto mode send it.
+	if _, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0, auto_would=0,
+		state=CASE WHEN state='`+StateProposed+`' THEN '`+StateNew+`' ELSE state END WHERE suggested_rule_id IN `+sub, args...); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM rule_fingerprints WHERE rule_id IN `+sub, args...); err != nil {
@@ -996,7 +1000,7 @@ type DispatchUpdate struct {
 // hour here too, by when nerdr was asked: those approved while nerdr was
 // away must not all go at once when it is back. ErrAutoFull then, and
 // the dispatch waits; ErrState when it is no longer pending.
-func (s *Store) Request(id int64, perHour int) error {
+func (s *Store) Request(id int64, maxOpen, perHour int) error {
 	recalled := false
 	err := s.tx(func(tx *sql.Tx) error {
 		var actor string
@@ -1024,6 +1028,17 @@ func (s *Store) Request(id int64, perHour int) error {
 				return err
 			}
 			if hour >= limit {
+				return ErrAutoFull
+			}
+			// And to how many fixes may be under way, as it is set now.
+			if limit, err = settingTx(tx, KeyAutoMaxOpen, maxOpen); err != nil {
+				return err
+			}
+			var open int
+			if err := tx.QueryRow(`SELECT count(*) FROM dispatches WHERE state IN (?,?)`, DispatchRequested, DispatchOpen).Scan(&open); err != nil {
+				return err
+			}
+			if open >= limit {
 				return ErrAutoFull
 			}
 		}

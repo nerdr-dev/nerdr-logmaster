@@ -1327,7 +1327,7 @@ func TestRecallAtRequestStands(t *testing.T) {
 		t.Fatalf("%d wait for nerdr, want 1", len(ds))
 	}
 	e.Store.SetSetting(KeyAutoMode, "off")
-	if err := e.Store.Request(ds[0].ID, 3); !errors.Is(err, store.ErrRecalled) {
+	if err := e.Store.Request(ds[0].ID, 3, 3); !errors.Is(err, store.ErrRecalled) {
 		t.Fatalf("Request gave %v, want the recall", err)
 	}
 	if ds, _ := e.Store.Dispatches(0, store.DispatchPending, store.DispatchRequested); len(ds) != 0 {
@@ -1370,5 +1370,70 @@ func TestRuleForAllSourcesRecallsAutoSends(t *testing.T) {
 	e.Tick(ctx)
 	if len(nd.newTabs) != 0 {
 		t.Fatal("sent all the same")
+	}
+}
+
+// What auto mode approved while nerdr was away is held to how many fixes
+// may be under way as that is set when nerdr is back.
+func TestAutoQueueHeldToMaxOpen(t *testing.T) {
+	for limit, want := range map[string]int{"1": 1, "0": 0} {
+		e, _, nd, src := setup(t)
+		ctx := context.Background()
+		src.Auto = true
+		e.Store.SaveSource(src)
+		src, _ = e.Store.Source(src.ID)
+		e.Store.SetSetting(KeyAutoMode, "on")
+		nd.down = true
+		e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke"), entry("api", "ERROR beta broke"), entry("api", "ERROR gamma broke")})
+		e.Tick(ctx)
+		e.Tick(ctx)
+		if ds, _ := e.Store.Dispatches(0, store.DispatchPending); len(ds) != 3 {
+			t.Fatalf("%d wait for nerdr, want 3", len(ds))
+		}
+		e.Store.SetSetting(KeyAutoMaxOpen, limit)
+		nd.down = false
+		e.Tick(ctx)
+		e.Tick(ctx)
+		if len(nd.newTabs) != want {
+			t.Errorf("at most %s under way: %d sent", limit, len(nd.newTabs))
+		}
+	}
+}
+
+// An error triage called a bug but held up against a rule is judged anew
+// when the rule goes: the old verdict alone sends nothing.
+func TestRuleGoneSendsSuggestedBackToTriage(t *testing.T) {
+	e, tr, nd, src := setup(t)
+	ctx := context.Background()
+	src.Auto = true
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	tr.fn = func(triage.Input) triage.Result { return triage.Result{Verdict: triage.Unknown, Title: "t"} }
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR upstream billing timed out")})
+	e.Tick(ctx)
+	if err := e.Store.Reject(one(t, e, store.StateProposed).ID, "the supplier's fault", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	var rule int64
+	tr.fn = func(in triage.Input) triage.Result {
+		rule = in.Rules[0].ID
+		return triage.Result{Verdict: triage.CodeBug, Title: "The same problem", RuleID: rule}
+	}
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR billing upstream: deadline exceeded")})
+	e.Tick(ctx)
+	one(t, e, store.StateProposed)
+	e.Store.SetSetting(KeyAutoMode, "on")
+	tr.fn = func(triage.Input) triage.Result { return triage.Result{Verdict: triage.Unknown, Title: "t"} }
+	before := tr.calls
+	if err := e.Store.DeleteRule(rule); err != nil {
+		t.Fatal(err)
+	}
+	e.Tick(ctx)
+	e.Tick(ctx)
+	if ds, _ := e.Store.Dispatches(0, store.DispatchPending, store.DispatchRequested); len(ds) != 0 || len(nd.newTabs) != 0 {
+		t.Fatal("the old verdict sent it")
+	}
+	if tr.calls != before+2 { // the one the rule held, and the one held up against it
+		t.Fatalf("%d agent runs after the rule went, want 2", tr.calls-before)
 	}
 }
