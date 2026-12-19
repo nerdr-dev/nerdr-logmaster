@@ -31,7 +31,7 @@
 <table>
 <tr><th>Time</th><th>Level</th><th>Service</th><th>Line</th></tr>
 {{range .D.Entries}}
-<tr><td class="nowrap">{{clock .Time}}</td><td class="lvl-{{.Level}}">{{.Level}}</td><td class="nowrap">{{.Service}}</td><td><pre style="margin:0;border:0;padding:0;background:none">{{.Line}}</pre></td></tr>
+<tr class="row-{{.Level}}"><td class="nowrap">{{clock .Time}}</td><td class="lvl-{{.Level}}">{{.Level}}</td><td class="nowrap">{{.Service}}</td><td><pre style="margin:0;border:0;padding:0;background:none">{{.Line}}</pre></td></tr>
 {{end}}
 </table>
 {{else if and .D.Searched (not .D.Error) (not .D.Cut)}}

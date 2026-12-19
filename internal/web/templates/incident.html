@@ -4,7 +4,7 @@
 <h1>{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</h1>
 <p class="lead">
   <span class="chip">{{state .State}}</span>
-  {{if .Verdict}}<span class="chip">{{verdict .Verdict}}</span>{{end}}
+  {{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}
   {{if .Regression}}<span class="chip bad">came back after a fix</span>{{end}}
   {{if .AutoWould}}<span class="chip warn">auto mode would have sent this</span>{{end}}
 </p>

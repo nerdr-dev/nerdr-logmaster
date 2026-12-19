@@ -3,13 +3,13 @@
 <h1>Errors</h1>
 <p class="lead">Errors found in the logs, grouped so that the same error is listed once. The error list is what waits for you: approve to send an error to nerdr, or reject to put it in the do-not-fix list.</p>
 <div class="tabs">
-  {{range .D.Tabs}}<a href="/?view={{.Key}}" {{if .Active}}class="on"{{end}}>{{.Label}}<b>{{.N}}</b></a>{{end}}
+  {{range .D.Tabs}}<a href="/?view={{.Key}}" class="t-{{.Key}}{{if .Active}} on{{end}}{{if not .N}} zero{{end}}"><b>{{.N}}</b><span>{{.Label}}</span></a>{{end}}
 </div>
 {{if .D.Incidents}}
 <table>
 <tr><th>Error</th><th>Source</th><th>Triage</th><th>Count</th><th>Last seen</th></tr>
 {{range .D.Incidents}}
-<tr>
+<tr class="row-{{.Level}}">
   <td><a href="/incident/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</a>
     {{if .Regression}}<span class="chip bad">came back after a fix</span>{{end}}
     {{if .SuggestedRuleID}}<span class="chip warn">looks like a rejected error</span>{{end}}
@@ -17,7 +17,7 @@
     {{if ne .State "proposed"}}{{if eq $.D.View "errors"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
     {{if .Title}}<div class="sub">{{.Template}}</div>{{end}}</td>
   <td class="nowrap">{{.SourceName}}{{if .Service}}<div class="sub">{{.Service}}</div>{{end}}</td>
-  <td class="nowrap">{{if .Verdict}}<span class="chip">{{verdict .Verdict}}</span>{{end}}</td>
+  <td class="nowrap">{{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
   <td class="num">{{.Count}}</td>
   <td class="nowrap">{{ago .LastSeen}}</td>
 </tr>
