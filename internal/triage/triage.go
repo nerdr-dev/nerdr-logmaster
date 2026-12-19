@@ -147,6 +147,7 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 	msg := prompt(in, hex.EncodeToString(nonce))
 	schemaJSON, _ := json.Marshal(schema)
 	var cmd *exec.Cmd
+	var extraEnv []string
 	switch agent {
 	case "claude":
 		// No tools, no MCP servers, none of the user's settings or
@@ -164,15 +165,24 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 		// copilot has no flag for "no tools": it is shown only tools of
 		// a name none has, which leaves it none, and what acts on the
 		// machine is denied besides. Nor has it a schema or a system
-		// prompt of its own to set: both go into the message.
-		args := []string{"-p", system + "\n\nAnswer with one JSON object and nothing else, of this JSON schema:\n" + string(schemaJSON) + "\n\n" + msg,
-			"--output-format", "json", "--available-tools=" + noTool, "--deny-tool=shell", "--deny-tool=write",
+		// prompt of its own to set: both go into the message, which it
+		// reads from stdin, so that log text is no argument for others
+		// on the machine to see. It gets a home of its own, with none of
+		// the user's MCP servers, hooks, plugins or skills, which would
+		// be given the message or started; the sign-in is not kept there.
+		home := filepath.Join(dir, "copilot-home")
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			return Result{}, err
+		}
+		extraEnv = append(extraEnv, "COPILOT_HOME="+home)
+		args := []string{"--output-format", "json", "--available-tools=" + noTool, "--deny-tool=shell", "--deny-tool=write",
 			"--disable-builtin-mcps", "--no-custom-instructions", "--no-ask-user", "--no-auto-update",
 			"--stream", "off", "--no-color"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
 		cmd = exec.CommandContext(ctx, c.bin(agent), args...)
+		cmd.Stdin = strings.NewReader(system + "\n\nAnswer with one JSON object and nothing else, of this JSON schema:\n" + string(schemaJSON) + "\n\n" + msg)
 	default:
 		return Result{}, fmt.Errorf("no agent %q: triage runs %s", agent, strings.Join(Agents, " or "))
 	}
@@ -180,10 +190,11 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 	// The agent runs as the user is signed in to it: a key for the API
 	// that happens to be in the environment is not to be billed instead.
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); !apiKeys[name] {
+		if name, _, _ := strings.Cut(kv, "="); !apiKeys[name] && name != "COPILOT_HOME" {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -264,20 +275,11 @@ func judgement(text string, shown []Rule) (verdict string, ruleID int64, title, 
 // noTool is the one tool copilot is told it may see: no tool has the name.
 const noTool = "loggmaster_no_tool"
 
-// textAnswer finds the JSON object in an answer given as plain text,
-// which may stand in a code fence or after a word of introduction.
-func textAnswer(out string) (string, error) {
-	i, j := strings.Index(out, "{"), strings.LastIndex(out, "}")
-	if i < 0 || j < i {
-		return "", fmt.Errorf("gave no result (%s)", lastLines(out, 1))
-	}
-	return out[i : j+1], nil
-}
-
 // copilotAnswer reads what `copilot -p --output-format json` printed:
 // events, one a line, of which the last message of the assistant is the
 // answer. The plain output will not do: it is wrapped to a width, which
-// breaks the JSON in it.
+// breaks the JSON in it. An answer that is no judgement is not an
+// error of the run: it becomes "unknown", for a person.
 func copilotAnswer(stdout []byte) (string, error) {
 	last, found := "", false
 	for _, line := range bytes.Split(stdout, []byte("\n")) {
@@ -294,7 +296,19 @@ func copilotAnswer(stdout []byte) (string, error) {
 	if !found {
 		return "", fmt.Errorf("gave no result (%s)", lastLines(string(stdout), 1))
 	}
-	return textAnswer(last)
+	// The whole message must be the answer, at most inside one code
+	// fence: an object quoted in the middle of other words, an example
+	// in a refusal say, is not one. What is left is for judgement, which
+	// takes nothing but one whole object.
+	last = strings.TrimSpace(last)
+	if rest, ok := strings.CutPrefix(last, "```"); ok && strings.HasSuffix(rest, "```") {
+		rest = strings.TrimPrefix(rest, "json")
+		last = strings.TrimSpace(strings.TrimSuffix(rest, "```"))
+	}
+	if last == "" {
+		last = "(nothing)"
+	}
+	return last, nil
 }
 
 // claudeAnswer reads what `claude -p --output-format json` printed: one

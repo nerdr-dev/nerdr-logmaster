@@ -36,8 +36,9 @@ nerdr itself started, so from a terminal or an agent in a nerdr tab
 loggmaster gets no contact. A nerdr must be running for the folder.
 
 **Triage runs `claude` or `copilot` as a command**, as nerdr does: one run
-per new kind of error, with no tools (`claude -p --tools ""`, or `copilot
--p` shown no tool it has), with the sign-in you already have in the
+per new kind of error, with no tools (`claude -p --tools ""`, or `copilot`
+shown no tool it has, in a home of its own with none of your MCP servers,
+hooks or skills), with the sign-in you already have in the
 command. No window is shown: the answer is read by loggmaster, and the
 agent you see working is the one nerdr starts in the fix tab, which can be
 any agent nerdr has. `codex` cannot be chosen for triage: log text is written

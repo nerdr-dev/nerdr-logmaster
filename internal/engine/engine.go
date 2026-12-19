@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -216,13 +217,19 @@ func (e *Engine) group(src store.Source, entries []logs.Entry) []store.Occurrenc
 			continue
 		}
 		fp, template := logs.Fingerprint(&en)
+		// Two repos may log the same error under the same service name:
+		// the repo the stream's labels name is part of what an error is,
+		// so that each is its own, fixed in its own repo.
+		repo := ""
+		if reRepo.MatchString(en.Repo) {
+			repo = en.Repo
+			sum := sha256.Sum256([]byte(fp + "\x00repo\x00" + repo))
+			fp = hex.EncodeToString(sum[:16])
+		}
 		ts := en.Time.Unix()
 		g := groups[fp]
 		if g == nil {
-			g = &store.Occurrence{Fingerprint: fp, Service: en.Service, Level: en.Level, Template: template, First: ts}
-			if reRepo.MatchString(en.Repo) {
-				g.Repo = en.Repo
-			}
+			g = &store.Occurrence{Fingerprint: fp, Service: en.Service, Level: en.Level, Template: template, First: ts, Repo: repo}
 			groups[fp] = g
 			order = append(order, fp)
 		}
@@ -722,36 +729,69 @@ func (e *Engine) dispatch(ctx context.Context) {
 // It says whether any dispatch found its tab.
 func (e *Engine) applyTabs(tabs []nerdr.Tab, ds []store.Dispatch) (found bool) {
 	for _, d := range ds {
+		// A tab of several repos has the branch in each: all of them
+		// are looked at before anything is said of the dispatch. It is
+		// done when a pull request is merged and none is still open; the
+		// one shown is an open one while there is one.
+		var (
+			tabID        string
+			shown        *nerdr.Branch
+			merged, open int
+		)
+		repos := strings.Split(d.Repo, ",")
 		for _, tab := range tabs {
-			for _, b := range tab.Branches {
-				if b.Branch != d.Branch || !slices.Contains(strings.Split(d.Repo, ","), b.Repo) {
+			for i := range tab.Branches {
+				b := &tab.Branches[i]
+				if b.Branch != d.Branch || !slices.Contains(repos, b.Repo) {
 					continue
 				}
-				found = true
-				u := store.DispatchUpdate{}
-				state := store.DispatchOpen
-				if strings.EqualFold(b.PRState, "merged") {
-					state = store.DispatchDone
+				if tabID == "" {
+					tabID = tab.ID
 				}
-				if d.State != state {
-					u.State = &state
+				isMerged := strings.EqualFold(b.PRState, "merged")
+				isOpen := b.PRURL != "" && !isMerged && !strings.EqualFold(b.PRState, "closed")
+				switch {
+				case isMerged:
+					merged++
+				case isOpen:
+					open++
 				}
-				if d.TabID != tab.ID {
-					u.TabID = &tab.ID
-				}
-				if d.PRURL != b.PRURL {
-					u.PRURL = &b.PRURL
-				}
-				if d.PRState != b.PRState {
-					u.PRState = &b.PRState
-				}
-				if d.CI != b.CI {
-					u.CI = &b.CI
-				}
-				if err := e.Store.UpdateDispatch(d.ID, u); err != nil {
-					e.Log.Error("update dispatch", "err", err)
+				switch {
+				case shown == nil:
+					shown = b
+				case isOpen && (shown.PRURL == "" || strings.EqualFold(shown.PRState, "merged") || strings.EqualFold(shown.PRState, "closed")):
+					shown = b
+				case b.PRURL != "" && shown.PRURL == "":
+					shown = b
 				}
 			}
+		}
+		if shown == nil {
+			continue
+		}
+		found = true
+		u := store.DispatchUpdate{}
+		state := store.DispatchOpen
+		if merged > 0 && open == 0 {
+			state = store.DispatchDone
+		}
+		if d.State != state {
+			u.State = &state
+		}
+		if d.TabID != tabID {
+			u.TabID = &tabID
+		}
+		if d.PRURL != shown.PRURL {
+			u.PRURL = &shown.PRURL
+		}
+		if d.PRState != shown.PRState {
+			u.PRState = &shown.PRState
+		}
+		if d.CI != shown.CI {
+			u.CI = &shown.CI
+		}
+		if err := e.Store.UpdateDispatch(d.ID, u); err != nil {
+			e.Log.Error("update dispatch", "err", err)
 		}
 	}
 	return found

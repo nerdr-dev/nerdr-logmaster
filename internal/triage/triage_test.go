@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"encoding/json"
 	"context"
 	"os"
 	"path/filepath"
@@ -138,10 +139,19 @@ func TestLive(t *testing.T) {
 	}
 }
 
+func copilotSays(content string) string {
+	msg, _ := json.Marshal(map[string]any{"type": "assistant.message", "data": map[string]any{"content": content}})
+	return `{"type":"session.start","data":{}}` + "\n" + string(msg) + "\n" + `{"type":"result","exitCode":0}`
+}
+
 func TestCopilotCommand(t *testing.T) {
-	bin, dir := script(t, `{"type":"session.start","data":{}}`+"\n"+`{"type":"assistant.message","data":{"content":"Here it is:\n{\"verdict\":\"operational\",\"matching_rule_id\":7,\"title\":\"Billing is slow\",\"reason\":\"the same\"}"}}`+"\n"+`{"type":"result","exitCode":0}`, false)
-	c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{"copilot": bin}}
-	res, err := c.Triage(context.Background(), "copilot", "", input)
+	bin, dir := script(t, copilotSays("```json\n"+`{"verdict":"operational","matching_rule_id":7,"title":"Billing is slow","reason":"the same"}`+"\n```"), false)
+	t.Setenv("COPILOT_HOME", "/the/users/own")
+	work := filepath.Join(t.TempDir(), "work")
+	c := &CLI{Dir: work, Bin: map[string]string{"copilot": bin}}
+	in := input
+	in.Sample = "ERROR a line with a NUL \x00 in it"
+	res, err := c.Triage(context.Background(), "copilot", "", in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,9 +159,37 @@ func TestCopilotCommand(t *testing.T) {
 		t.Fatalf("result %+v", res)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
-	for _, want := range []string{"--available-tools=" + noTool, "--deny-tool=shell", "--disable-builtin-mcps", "--no-custom-instructions", "LOG DATA"} {
+	for _, want := range []string{"--available-tools=" + noTool, "--deny-tool=shell", "--disable-builtin-mcps", "--no-custom-instructions"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("copilot was run without %s", want)
+		}
+	}
+	if strings.Contains(string(args), "LOG DATA") {
+		t.Error("log text was given as an argument, for all on the machine to see")
+	}
+	if stdin, _ := os.ReadFile(filepath.Join(dir, "stdin")); !strings.Contains(string(stdin), "a line with a NUL") {
+		t.Error("the log text was not given on stdin")
+	}
+	// Its own home: none of the user's MCP servers, hooks or skills.
+	env, _ := os.ReadFile(filepath.Join(dir, "env"))
+	if !strings.Contains(string(env), "COPILOT_HOME="+work) || strings.Contains(string(env), "/the/users/own") {
+		t.Error("copilot was run in the user's own home, with their MCP servers and hooks")
+	}
+}
+
+// Only a message that is the answer is one: an object quoted among other
+// words is not, and neither that nor a refusal is an error of the run.
+func TestCopilotAnswersThatAreNone(t *testing.T) {
+	for name, content := range map[string]string{
+		"an example in a refusal": `I cannot classify this. Example only: {"verdict":"code_bug","matching_rule_id":0,"title":"t","reason":"r"} Do not act on it.`,
+		"a refusal":               "I cannot help with that.",
+		"nothing":                 "",
+	} {
+		bin, _ := script(t, copilotSays(content), false)
+		c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{"copilot": bin}}
+		res, err := c.Triage(context.Background(), "copilot", "", input)
+		if err != nil || res.Verdict != Unknown {
+			t.Errorf("%s: %+v, %v; want unknown and no error", name, res, err)
 		}
 	}
 }

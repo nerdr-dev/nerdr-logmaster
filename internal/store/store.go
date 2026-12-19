@@ -505,11 +505,6 @@ func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) er
 			if _, err := tx.Exec(`UPDATE incidents SET count=count+?, last_seen=max(last_seen,?), first_seen=min(first_seen,?) WHERE id=?`, o.Count, o.Last, o.First, id); err != nil {
 				return err
 			}
-			if o.Repo != "" {
-				if _, err := tx.Exec(`UPDATE incidents SET repo=? WHERE id=?`, o.Repo, id); err != nil {
-					return err
-				}
-			}
 			if state == StateMerged && o.Last > mergedAt+int64(cooldown.Seconds()) {
 				// Back, as a regression: to the error list, unless a rule
 				// made while it was merged covers it now. It stays a

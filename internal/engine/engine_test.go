@@ -912,3 +912,62 @@ func TestNoRepoNamed(t *testing.T) {
 		t.Fatalf("tabs asked for: %v", nd.newTabs)
 	}
 }
+
+// Two repos that log the same error under the same service name are two
+// errors, each fixed in its own repo, however the lines come.
+func TestSameErrorInTwoRepos(t *testing.T) {
+	e, _, _, src := setup(t)
+	ctx := context.Background()
+	src.RepoLabel = "repo"
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	in := func(repo string) logs.Entry {
+		en := entry("api", "ERROR alpha broke")
+		en.Repo = repo
+		return en
+	}
+	e.Ingest(src, []logs.Entry{in("one"), in("two")}) // in one poll
+	e.Tick(ctx)
+	e.Ingest(src, []logs.Entry{in("two"), in("one"), in("three")}) // and across polls
+	e.Tick(ctx)
+	incs, _ := e.Store.Incidents([]string{store.StateProposed}, 10, 0)
+	got := map[string]int64{}
+	for _, inc := range incs {
+		repos, _ := ReposFor(inc, src)
+		got[strings.Join(repos, ",")] = inc.Count
+	}
+	if len(incs) != 3 || got["one"] != 2 || got["two"] != 2 || got["three"] != 1 {
+		t.Fatalf("errors by repo: %v", got)
+	}
+}
+
+// A fix in two repos is merged when no pull request of it is still open,
+// in whichever order nerdr lists the branches.
+func TestOneOfTwoPullRequestsMerged(t *testing.T) {
+	for _, order := range [][2]string{{"merged", "open"}, {"open", "merged"}} {
+		e, _, nd, src := setup(t)
+		ctx := context.Background()
+		inc := proposed(t, e, src)
+		if err := e.Approve(inc.ID, "user", "", "api, web"); err != nil {
+			t.Fatal(err)
+		}
+		e.Tick(ctx)
+		d, _ := e.Store.Dispatches(inc.ID)
+		branch := func(repo, state string) nerdr.Branch {
+			return nerdr.Branch{Repo: repo, Branch: d[0].Branch, PRURL: "http://pr/" + repo, PRState: state}
+		}
+		nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{branch("api", order[0]), branch("web", order[1])}}}
+		e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
+		e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
+		d, _ = e.Store.Dispatches(inc.ID)
+		if d[0].State != store.DispatchOpen || d[0].PRState != "open" {
+			t.Fatalf("%v: one pull request is still open, the dispatch is %s showing %s", order, d[0].State, d[0].PRState)
+		}
+		one(t, e, store.StateSent)
+		for i := range nd.tabs[0].Branches {
+			nd.tabs[0].Branches[i].PRState = "merged"
+		}
+		e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
+		one(t, e, store.StateMerged)
+	}
+}
