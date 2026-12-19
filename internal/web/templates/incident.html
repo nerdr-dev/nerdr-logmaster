@@ -1,0 +1,106 @@
+{{define "title"}}Feil #{{.D.I.ID}}{{end}}
+{{define "content"}}
+{{with .D.I}}
+<h1>{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</h1>
+<p class="lead">
+  <span class="chip">{{state .State}}</span>
+  {{if .Verdict}}<span class="chip">{{verdict .Verdict}}</span>{{end}}
+  {{if .Regression}}<span class="chip bad">kom tilbake etter fiks</span>{{end}}
+  {{if .AutoWould}}<span class="chip warn">automodus ville sendt denne</span>{{end}}
+</p>
+{{end}}
+<div class="grid">
+<div>
+  <div class="panel">
+    <h2>Om feilen</h2>
+    <dl class="facts">
+      <dt>Kjelde</dt><dd>{{.D.I.SourceName}}{{if .D.I.Service}} · {{.D.I.Service}}{{end}}</dd>
+      <dt>Repo</dt><dd>{{if .D.Src.Repo}}{{.D.Src.Repo}}{{else}}<span class="chip warn">ikkje sett</span> <a href="/sources/{{.D.Src.ID}}">set repo</a>{{end}}</dd>
+      <dt>Nivå</dt><dd>{{.D.I.Level}}</dd>
+      <dt>Førekomstar</dt><dd>{{.D.I.Count}}</dd>
+      <dt>Først sett</dt><dd>{{ts .D.I.FirstSeen}}</dd>
+      <dt>Sist sett</dt><dd>{{ts .D.I.LastSeen}} ({{ago .D.I.LastSeen}})</dd>
+      {{if .D.I.MergedAt}}<dt>Fiks merga</dt><dd>{{ts .D.I.MergedAt}}</dd>{{end}}
+      <dt>Mønster</dt><dd><code>{{.D.I.Template}}</code></dd>
+    </dl>
+    {{if .D.I.Reason}}<h2>Vurdering frå agenten</h2><p>{{.D.I.Reason}}</p>{{end}}
+    {{if .D.Rule}}<h2>Dekt av regel</h2><p>{{.D.Rule.Title}}<br><span class="hint">{{.D.Rule.Reason}}</span></p>{{end}}
+  </div>
+
+  {{if .D.Dispatches}}
+  <div class="panel">
+    <h2>Hos nerdr</h2>
+    {{range .D.Dispatches}}
+    <dl class="facts" style="margin-bottom:12px">
+      <dt>Forsøk {{.Attempt}}</dt><dd><span class="chip">{{state .State}}</span> {{if eq .Actor "auto"}}<span class="chip warn">sendt av automodus</span>{{end}} · {{ts .CreatedAt}}</dd>
+      <dt>Grein</dt><dd><code>{{.Branch}}</code> i {{.Repo}}</dd>
+      {{if .AgentState}}<dt>Agent</dt><dd>{{.AgentState}}</dd>{{end}}
+      {{if .PRURL}}<dt>Pull request</dt><dd><a href="{{.PRURL}}">{{.PRURL}}</a> {{if .PRState}}<span class="chip">{{.PRState}}</span>{{end}} {{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}</dd>{{end}}
+      {{if .Error}}<dt>Feil</dt><dd class="lvl-error">{{.Error}}</dd>{{end}}
+    </dl>
+    {{end}}
+  </div>
+  {{end}}
+
+  <div class="panel">
+    <h2>Siste førekomstar</h2>
+    {{range .D.Samples}}<div class="hint">{{ts .TS}}</div><pre>{{.Text}}</pre>{{else}}<p class="hint">Ingen eksempel lagra.</p>{{end}}
+    <p class="hint">Løyndomar og e-postadresser er fjerna før lagring.</p>
+  </div>
+</div>
+
+<div>
+  {{if .D.Suggested}}
+  <div class="panel">
+    <h2>Liknar på ein feil du har avvist</h2>
+    <p>{{.D.Suggested.Title}}<br><span class="hint">{{.D.Suggested.Reason}}</span></p>
+    <p class="hint">Agenten meiner dette er same sak. Stadfestar du, blir denne varianten dekt av regelen frå no av.</p>
+    <form method="post" action="/incident/{{.D.I.ID}}/merge" class="actions">
+      <input type="hidden" name="rule" value="{{.D.Suggested.ID}}">
+      <button class="primary">Ja, same sak: ikkje fiks</button>
+    </form>
+  </div>
+  {{end}}
+
+  {{if .D.Decidable}}
+  <div class="panel">
+    <h2>Godkjenn og send til nerdr</h2>
+    {{if .D.Src.Repo}}
+    <form method="post" action="/incident/{{.D.I.ID}}/approve">
+      <label for="task">Oppgåva agenten får</label>
+      <textarea id="task" name="task" rows="16">{{.D.Task}}</textarea>
+      <p class="hint">Bygd frå oppgåvemalen. Du kan endra teksten før du sender. nerdr lagar ei fane i <b>{{.D.Src.Repo}}</b>{{if .D.Agent}} med agenten <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} og blir bedt om code review når agenten er ferdig{{end}}.</p>
+      <div class="actions"><button class="primary">Godkjenn og send</button></div>
+    </form>
+    {{else}}
+    <p>Kjelda <b>{{.D.Src.Name}}</b> har ikkje noko repo, så nerdr veit ikkje kvar feilen skal fiksast. <a href="/sources/{{.D.Src.ID}}">Set repo for kjelda</a>.</p>
+    {{end}}
+  </div>
+
+  <div class="panel">
+    <h2>Avvis: skal ikkje fiksast</h2>
+    <form method="post" action="/incident/{{.D.I.ID}}/reject">
+      <label for="reason">Kvifor ikkje?</label>
+      <input type="text" id="reason" name="reason" required placeholder="T.d. kjend feil hos leverandør, blir ikkje fiksa hos oss">
+      <p class="hint">Grunnen blir lagra i regelen. Agenten les han når han vurderer om nye feil er same sak.</p>
+      <div class="row">
+        <div><label for="scope">Gjeld</label>
+          <select id="scope" name="scope"><option value="source">Berre kjelda {{.D.I.SourceName}}</option><option value="all">Alle kjelder</option></select></div>
+        <div><label for="days">Går ut etter (dagar)</label>
+          <input type="number" id="days" name="days" min="0" placeholder="aldri"></div>
+      </div>
+      <div class="actions"><button class="danger">Avvis</button></div>
+    </form>
+  </div>
+
+  <div class="panel">
+    <h2>Anna</h2>
+    <div class="actions">
+      {{if eq .D.I.State "other"}}<form method="post" action="/incident/{{.D.I.ID}}/promote" class="inline"><button>Flytt til feillista</button></form>{{end}}
+      {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage" class="inline"><button>Vurder på nytt</button></form>{{end}}
+    </div>
+  </div>
+  {{end}}
+</div>
+</div>
+{{end}}

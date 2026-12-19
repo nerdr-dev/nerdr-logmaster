@@ -1,0 +1,151 @@
+package source
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func TestLokiPollAndSearch(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	var got []map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		got = append(got, map[string]string{"query": q.Get("query"), "start": q.Get("start"), "end": q.Get("end"), "auth": r.Header.Get("Authorization"), "org": r.Header.Get("X-Scope-OrgID")})
+		ts := strconv.FormatInt(now.Add(-time.Minute).UnixNano(), 10)
+		json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"resultType": "streams", "result": []any{
+			map[string]any{"stream": map[string]string{"app": "api", "level": "error"}, "values": [][]string{{ts, "boom 1"}}},
+		}}})
+	}))
+	defer srv.Close()
+	t.Setenv("LOKI_TOKEN_TEST", "tok")
+	l, err := newLoki(Config{Kind: "loki", URL: srv.URL + "/", Query: `{app="api"}`, TokenEnv: "LOKI_TOKEN_TEST", Tenant: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.now = func() time.Time { return now }
+
+	entries, next, err := l.Poll(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Service != "api" || entries[0].Level != "error" || entries[0].Line != "boom 1" {
+		t.Fatalf("entries: %+v", entries)
+	}
+	wantNext := strconv.FormatInt(now.Add(-lokiDelay).UnixNano(), 10)
+	if next != wantNext || got[0]["end"] != wantNext || got[0]["auth"] != "Bearer tok" || got[0]["org"] != "acme" {
+		t.Errorf("next %s want %s; request %v", next, wantNext, got[0])
+	}
+	if _, _, err := l.Poll(context.Background(), next); err != nil || len(got) != 1 {
+		t.Errorf("a poll with nothing new should not ask Loki: %v, %d requests", err, len(got))
+	}
+	if _, _, err := l.Search(context.Background(), Query{From: now.Add(-time.Hour), To: now, Contains: `say "hi"`}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{app="api"} |= "say \"hi\""`; got[1]["query"] != want {
+		t.Errorf("search query %q, want %q", got[1]["query"], want)
+	}
+}
+
+func TestFilePollFollowsAndSurvivesRotation(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	write := func(s string, flag int) {
+		f, err := os.OpenFile(p, flag|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(s)
+		f.Close()
+	}
+	write("2026-12-19T10:00:00Z ERROR one\n2026-12-19T10:00:01Z ERROR two\nhalf", os.O_TRUNC)
+	src, _ := New(Config{Kind: "file", URL: p, ServiceLabel: "app"})
+	ctx := context.Background()
+
+	es, cur, err := src.Poll(ctx, "")
+	if err != nil || len(es) != 2 || es[1].Service != "app" || es[0].Time.UTC().Hour() != 10 {
+		t.Fatalf("first poll: %v %+v", err, es)
+	}
+	write(" line\n", os.O_APPEND)
+	es, cur, _ = src.Poll(ctx, cur)
+	if len(es) != 1 || es[0].Line != "half line" {
+		t.Fatalf("second poll: %+v", es)
+	}
+	write("2026-12-19T11:00:00Z ERROR fresh\n", os.O_TRUNC)
+	es, _, _ = src.Poll(ctx, cur)
+	if len(es) != 1 || es[0].Line != "2026-12-19T11:00:00Z ERROR fresh" {
+		t.Fatalf("after rotation: %+v", es)
+	}
+	found, more, _ := src.Search(ctx, Query{From: time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC), To: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC), Contains: "fresh"})
+	if len(found) != 1 || more {
+		t.Fatalf("search: %+v, more %v", found, more)
+	}
+	write("2026-12-19T11:00:01Z ERROR fresh too\n", os.O_APPEND)
+	found, more, _ = src.Search(ctx, Query{From: time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC), To: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC), Limit: 1})
+	if len(found) != 1 || !more {
+		t.Fatalf("search past its limit: %+v, more %v", found, more)
+	}
+}
+
+// fakeLoki answers range queries as Loki does: the first limit lines of
+// the range, with no promise of which when several share a timestamp.
+func fakeLoki(t *testing.T, lines [][2]string) *loki {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		var result []any
+		for i, l := range lines {
+			ts, _ := strconv.ParseInt(l[0], 10, 64)
+			if ts < start || ts >= end || len(result) == limit {
+				continue
+			}
+			// A stream each, as lines of several containers are.
+			result = append(result, map[string]any{"stream": map[string]string{"app": "api", "pod": strconv.Itoa(i)}, "values": [][]string{l[:]}})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"resultType": "streams", "result": result}})
+	}))
+	t.Cleanup(srv.Close)
+	l, err := newLoki(Config{Kind: "loki", URL: srv.URL, Query: `{app="api"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func TestLokiSharedTimestampAcrossPages(t *testing.T) {
+	defer func(n int) { lokiPage = n }(lokiPage)
+	lokiPage = 2
+	now := time.Unix(1_800_000_000, 0)
+	at := func(d time.Duration) string { return strconv.FormatInt(now.Add(-time.Minute+d).UnixNano(), 10) }
+	// Three lines share the timestamp the first page of two ends in.
+	l := fakeLoki(t, [][2]string{{at(0), "a"}, {at(5), "b"}, {at(5), "c"}, {at(5), "d"}, {at(9), "e"}})
+	l.now = func() time.Time { return now }
+
+	entries, next, err := l.Poll(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, e := range entries {
+		got += e.Line
+	}
+	if got != "abcde" {
+		t.Fatalf("read %q, want abcde", got)
+	}
+	if more, _, _ := l.Poll(context.Background(), next); len(more) != 0 {
+		t.Fatalf("read again: %+v", more)
+	}
+
+	// A search cut by its limit says so, and loses none of the instant it ends in.
+	found, more, err := l.Search(context.Background(), Query{From: now.Add(-time.Hour), To: now, Limit: 2})
+	if err != nil || len(found) != 2 || !more {
+		t.Fatalf("search: %d entries, more %v, %v", len(found), more, err)
+	}
+}

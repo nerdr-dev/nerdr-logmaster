@@ -1,0 +1,4 @@
+/loggmaster
+*.db
+*.db-shm
+*.db-wal

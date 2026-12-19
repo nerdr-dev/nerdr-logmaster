@@ -1,0 +1,33 @@
+{{define "title"}}Feil{{end}}
+{{define "content"}}
+<h1>Feil</h1>
+<p class="lead">Feil funne i loggane, grupperte slik at same feil står éin gong. Feillista er det som ventar på deg: godkjenn for å senda til nerdr, eller avvis for å leggja feilen i lista over ting som ikkje skal fiksast.</p>
+<div class="tabs">
+  {{range .D.Tabs}}<a href="/?vis={{.Key}}" {{if .Active}}class="on"{{end}}>{{.Label}}<b>{{.N}}</b></a>{{end}}
+</div>
+{{if .D.Incidents}}
+<table>
+<tr><th>Feil</th><th>Kjelde</th><th>Vurdering</th><th>Tal</th><th>Sist sett</th></tr>
+{{range .D.Incidents}}
+<tr>
+  <td><a href="/incident/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</a>
+    {{if .Regression}}<span class="chip bad">kom tilbake etter fiks</span>{{end}}
+    {{if .SuggestedRuleID}}<span class="chip warn">liknar på ein avvist feil</span>{{end}}
+    {{if .AutoWould}}<span class="chip warn">automodus ville sendt</span>{{end}}
+    {{if ne .State "proposed"}}{{if eq $.D.View "feil"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
+    {{if .Title}}<div class="sub">{{.Template}}</div>{{end}}</td>
+  <td class="nowrap">{{.SourceName}}{{if .Service}}<div class="sub">{{.Service}}</div>{{end}}</td>
+  <td class="nowrap">{{if .Verdict}}<span class="chip">{{verdict .Verdict}}</span>{{end}}</td>
+  <td class="num">{{.Count}}</td>
+  <td class="nowrap">{{ago .LastSeen}}</td>
+</tr>
+{{end}}
+</table>
+{{else}}
+<div class="empty">
+  {{if .D.NoSources}}Ingen loggkjelder enno. <a href="/sources/new">Legg til ei kjelde</a> for å koma i gang.
+  {{else if eq .D.View "feil"}}Ingen feil ventar på deg.
+  {{else}}Ingenting her.{{end}}
+</div>
+{{end}}
+{{end}}

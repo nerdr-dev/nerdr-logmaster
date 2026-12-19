@@ -1,0 +1,60 @@
+{{define "title"}}{{if .D.S.ID}}{{.D.S.Name}}{{else}}Ny kjelde{{end}}{{end}}
+{{define "content"}}
+<h1>{{if .D.S.ID}}{{.D.S.Name}}{{else}}Ny kjelde{{end}}</h1>
+<form method="post" action="/sources" class="panel" style="max-width:820px">
+  <input type="hidden" name="id" value="{{.D.S.ID}}">
+  <div class="row">
+    <div><label for="name">Namn</label><input type="text" id="name" name="name" value="{{.D.S.Name}}" required></div>
+    <div><label for="kind">Type</label>
+      <select id="kind" name="kind">
+        <option value="loki" {{if eq .D.S.Kind "loki"}}selected{{end}}>Loki</option>
+        <option value="file" {{if eq .D.S.Kind "file"}}selected{{end}}>Fil</option>
+      </select></div>
+  </div>
+  <label for="url">Adresse</label>
+  <input type="text" id="url" name="url" value="{{.D.S.URL}}" required placeholder="http://loki.internal:3100">
+  <p class="hint">Loki: adressa til serveren. Fil: full sti til loggfila på maskina loggmaster køyrer på.</p>
+
+  <label for="query">LogQL-spørjing (Loki)</label>
+  <input type="text" id="query" name="query" value="{{.D.S.Query}}" placeholder='{namespace="prod"}'>
+  <p class="hint">Kva straumar som skal lesast. Nivåfilteret under blir lagt på etterpå, så spørjinga treng ikkje filtrera på feil.</p>
+
+  <div class="row">
+    <div><label for="service_label">Teneste</label><input type="text" id="service_label" name="service_label" value="{{.D.S.ServiceLabel}}" placeholder="app">
+      <p class="hint">Loki: etiketten som namngjev tenesta (tom: service_name, service, app, container, job). Fil: namnet på tenesta.</p></div>
+    <div><label for="min_level">Lågaste nivå</label>
+      <select id="min_level" name="min_level">
+        <option value="warn" {{if eq .D.S.MinLevel "warn"}}selected{{end}}>Åtvaring</option>
+        <option value="error" {{if eq .D.S.MinLevel "error"}}selected{{end}}>Feil</option>
+        <option value="fatal" {{if eq .D.S.MinLevel "fatal"}}selected{{end}}>Fatal</option>
+      </select></div>
+    <div><label for="poll_seconds">Les kvart (sekund)</label><input type="number" id="poll_seconds" name="poll_seconds" min="5" value="{{.D.S.PollSeconds}}"></div>
+  </div>
+
+  <div class="row">
+    <div><label for="token_env">Token frå miljøvariabel (Loki)</label><input type="text" id="token_env" name="token_env" value="{{.D.S.TokenEnv}}" placeholder="LOKI_TOKEN">
+      <p class="hint">Namnet på variabelen, ikkje sjølve tokenet. Tokenet blir aldri lagra her.</p></div>
+    <div><label for="tenant">Tenant (X-Scope-OrgID)</label><input type="text" id="tenant" name="tenant" value="{{.D.S.Tenant}}"></div>
+  </div>
+
+  <label for="repo">Repo i nerdr</label>
+  <input type="text" id="repo" name="repo" value="{{.D.S.Repo}}" list="repos">
+  <datalist id="repos">{{range .D.Repos}}<option value="{{.}}">{{end}}</datalist>
+  <p class="hint">Repoet nerdr lagar fane i når ein feil frå denne kjelda skal fiksast. Utan repo kan feil ikkje sendast.</p>
+
+  <label for="task_template">Eigen oppgåvemal for denne kjelda</label>
+  <textarea id="task_template" name="task_template" rows="7" placeholder="{{.D.DefaultTemplate}}">{{.D.S.TaskTemplate}}</textarea>
+  <p class="hint">Tom: malen frå innstillingane blir brukt. Felt: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>.</p>
+
+  <label class="check"><input type="checkbox" name="enabled" value="1" {{if .D.S.Enabled}}checked{{end}}> Les frå denne kjelda</label>
+  <label class="check"><input type="checkbox" name="auto" value="1" {{if .D.S.Auto}}checked{{end}}> Tillat automodus for denne kjelda</label>
+  <p class="hint">Automodus sender berre feil frå kjelder som tillèt det, og berre når han er slått på i innstillingane.</p>
+
+  <div class="actions"><button class="primary">Lagra</button> <a href="/sources">Avbryt</a></div>
+</form>
+{{if .D.S.ID}}
+<form method="post" action="/sources/{{.D.S.ID}}/delete" onsubmit="return confirm('Sletta kjelda og alle feila hennar?')">
+  <button class="danger">Slett kjelda</button>
+</form>
+{{end}}
+{{end}}

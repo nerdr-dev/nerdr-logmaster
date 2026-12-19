@@ -1,0 +1,40 @@
+{{define "title"}}Loggar{{end}}
+{{define "content"}}
+<h1>Loggar</h1>
+<p class="lead">Søk direkte i ei kjelde. Søket les berre: det lagar ingen feil og startar ingen fiksar.</p>
+<form method="get" action="/logs" class="panel">
+  <div class="row">
+    <div><label for="kjelde">Kjelde</label>
+      <select id="kjelde" name="kjelde" required>
+        <option value="">Vel kjelde</option>
+        {{range .D.Sources}}<option value="{{.ID}}" {{if eq .ID $.D.Source}}selected{{end}}>{{.Name}}</option>{{end}}
+      </select></div>
+    <div><label for="fra">Frå</label><input type="datetime-local" id="fra" name="fra" value="{{.D.From}}"></div>
+    <div><label for="til">Til</label><input type="datetime-local" id="til" name="til" value="{{.D.To}}"></div>
+    <div><label for="nivaa">Nivå</label>
+      <select id="nivaa" name="nivaa">
+        <option value="">Alle</option>
+        <option value="warn" {{if eq .D.Level "warn"}}selected{{end}}>Åtvaring og verre</option>
+        <option value="error" {{if eq .D.Level "error"}}selected{{end}}>Feil og verre</option>
+      </select></div>
+  </div>
+  <div class="row">
+    <div><label for="tekst">Inneheld tekst</label><input type="text" id="tekst" name="tekst" value="{{.D.Contains}}"></div>
+    <div><label for="logql">LogQL (berre Loki, erstattar spørjinga til kjelda)</label><input type="text" id="logql" name="logql" value="{{.D.Raw}}" placeholder='{app="api"} | json | status >= 500'></div>
+  </div>
+  <div class="actions"><button class="primary">Søk</button></div>
+</form>
+{{if .D.Error}}<div class="flash err">Søket feila: {{.D.Error}}</div>{{end}}
+{{if .D.Cut}}<div class="flash err">Søket vart avkorta: det var fleire linjer i tidsrommet enn det som vart lese{{if not .D.Entries}}, og ingen av dei som vart lesne, passa{{end}}. Snevra inn tida eller teksten for å sjå resten.</div>{{end}}
+{{if .D.Entries}}
+<p class="hint">{{len .D.Entries}} linjer. Eldst først.</p>
+<table>
+<tr><th>Tid</th><th>Nivå</th><th>Teneste</th><th>Linje</th></tr>
+{{range .D.Entries}}
+<tr><td class="nowrap">{{clock .Time}}</td><td class="lvl-{{.Level}}">{{.Level}}</td><td class="nowrap">{{.Service}}</td><td><pre style="margin:0;border:0;padding:0;background:none">{{.Line}}</pre></td></tr>
+{{end}}
+</table>
+{{else if and .D.Searched (not .D.Error) (not .D.Cut)}}
+<div class="empty">Ingen linjer i dette tidsrommet.</div>
+{{end}}
+{{end}}

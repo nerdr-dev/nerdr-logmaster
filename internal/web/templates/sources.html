@@ -1,0 +1,24 @@
+{{define "title"}}Kjelder{{end}}
+{{define "content"}}
+<h1>Kjelder</h1>
+<p class="lead">Stadene loggmaster les loggar frå. Kvar kjelde peikar på repoet der nerdr skal fiksa feila hennar.</p>
+<div class="actions" style="margin-bottom:16px"><a href="/sources/new"><button class="primary">Legg til kjelde</button></a></div>
+{{if .D.Sources}}
+<table>
+<tr><th>Namn</th><th>Les frå</th><th>Repo</th><th>Nivå</th><th>Sist lese</th><th>Status</th></tr>
+{{range .D.Sources}}
+<tr>
+  <td><a href="/sources/{{.ID}}">{{.Name}}</a></td>
+  <td><span class="chip">{{.Kind}}</span> {{.URL}}{{if .Query}}<div class="sub"><code>{{.Query}}</code></div>{{end}}</td>
+  <td>{{if .Repo}}{{.Repo}}{{else}}<span class="chip warn">ikkje sett</span>{{end}}</td>
+  <td>{{.MinLevel}}</td>
+  <td class="nowrap">{{ago .LastPollAt}}</td>
+  <td>{{if not .Enabled}}<span class="chip">av</span>{{else if .LastError}}<span class="chip bad">feil</span><div class="sub">{{.LastError}}</div>{{else if .LastPollAt}}<span class="chip ok">ok</span>{{else}}<span class="chip">ventar</span>{{end}}
+    {{if .Auto}}<span class="chip warn">automodus tillaten</span>{{end}}</td>
+</tr>
+{{end}}
+</table>
+{{else}}
+<div class="empty">Ingen kjelder enno.</div>
+{{end}}
+{{end}}

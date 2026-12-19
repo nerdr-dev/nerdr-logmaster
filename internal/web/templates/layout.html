@@ -1,0 +1,34 @@
+{{define "layout"}}<!doctype html>
+<html lang="nn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} · loggmaster</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><div class="bar">
+  <a class="brand" href="/">loggmaster</a>
+  <nav>
+    <a href="/" {{if eq .Nav "feil"}}class="on"{{end}}>Feil</a>
+    <a href="/logs" {{if eq .Nav "logs"}}class="on"{{end}}>Loggar</a>
+    <a href="/rules" {{if eq .Nav "rules"}}class="on"{{end}}>Skal ikkje fiksast</a>
+    <a href="/sources" {{if eq .Nav "sources"}}class="on"{{end}}>Kjelder</a>
+    <a href="/settings" {{if eq .Nav "settings"}}class="on"{{end}}>Innstillingar</a>
+  </nav>
+  <div class="status">
+    {{if not .NerdrSet}}<span class="chip warn" title="Start loggmaster med -nerdr-folder">nerdr: ikkje sett opp</span>
+    {{else if .NerdrOK}}<span class="chip ok">nerdr: tilkopla</span>
+    {{else}}<span class="chip bad" title="{{.NerdrWhy}}">nerdr: fråkopla</span>{{end}}
+    {{if .TriageOK}}<span class="chip ok">vurdering: på</span>{{else}}<span class="chip warn" title="{{.TriageWhy}}">vurdering: av</span>{{end}}
+    {{if eq .AutoMode "on"}}<span class="chip bad">automodus: på</span>{{else if eq .AutoMode "shadow"}}<span class="chip warn">automodus: skugge</span>{{else}}<span class="chip">automodus: av</span>{{end}}
+  </div>
+</div></header>
+<main>
+{{if .Err}}<div class="flash err">{{.Err}}</div>{{end}}
+{{if .Msg}}<div class="flash">{{.Msg}}</div>{{end}}
+{{if and .NerdrSet (not .NerdrOK)}}<div class="flash err">Ingen kontakt med nerdr: {{.NerdrWhy}}. Godkjende feil ventar til sambandet er oppe.</div>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>{{end}}

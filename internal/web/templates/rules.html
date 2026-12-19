@@ -1,0 +1,23 @@
+{{define "title"}}Skal ikkje fiksast{{end}}
+{{define "content"}}
+<h1>Skal ikkje fiksast</h1>
+<p class="lead">Feil du har avvist. Ein feil med same fingeravtrykk blir halden utanfor feillista. Agenten slår opp her når han vurderer nye feil, og seier frå om ein ny feil liknar på ein av desse, så du kan stadfesta det.</p>
+{{if .D.Rules}}
+<table>
+<tr><th>Feil</th><th>Grunn</th><th>Gjeld</th><th>Variantar</th><th>Laga</th><th></th></tr>
+{{range .D.Rules}}
+<tr>
+  <td>{{.Title}}{{if ne .Title .Template}}<div class="sub">{{.Template}}</div>{{end}}</td>
+  <td>{{.Reason}}</td>
+  <td class="nowrap">{{if .SourceID}}{{.SourceName}}{{else}}Alle kjelder{{end}}
+    {{if .ExpiresAt}}<div class="sub">{{if lt .ExpiresAt $.D.Now}}<span class="chip bad">gått ut</span>{{else}}til {{ts .ExpiresAt}}{{end}}</div>{{end}}</td>
+  <td class="num">{{.Prints}}</td>
+  <td class="nowrap">{{ts .CreatedAt}}</td>
+  <td><form method="post" action="/rules/{{.ID}}/delete" class="inline" onsubmit="return confirm('Sletta regelen? Feila han dekkjer blir vurderte på nytt.')"><button class="danger">Slett</button></form></td>
+</tr>
+{{end}}
+</table>
+{{else}}
+<div class="empty">Lista er tom. Når du avviser ein feil i feillista, hamnar han her.</div>
+{{end}}
+{{end}}
