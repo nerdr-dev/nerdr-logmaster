@@ -113,9 +113,9 @@ func TestAgentFailuresAreSaid(t *testing.T) {
 	if _, err := c.Triage(context.Background(), "claude", "", input); err == nil || !strings.Contains(err.Error(), "not in PATH") {
 		t.Fatalf("a missing command: %v", err)
 	}
-	// codex cannot be run without tools: it is not taken.
-	if _, err := c.Triage(context.Background(), "codex", "", input); err == nil {
-		t.Fatal("codex was taken")
+	// An agent triage has no way of running is not taken.
+	if _, err := c.Triage(context.Background(), "some-agent", "", input); err == nil {
+		t.Fatal("an unknown agent was taken")
 	}
 }
 
@@ -205,6 +205,32 @@ func TestCopilotAnswersThatAreNone(t *testing.T) {
 		res, err := c.Triage(context.Background(), "copilot", "", input)
 		if err != nil || res.Verdict != Unknown {
 			t.Errorf("%s: %+v, %v; want unknown and no error", name, res, err)
+		}
+	}
+}
+
+func TestCodexAndOpencodeCommands(t *testing.T) {
+	answer := `{"verdict":"not_an_error","matching_rule_id":0,"title":"A wrong password","reason":"expected"}`
+	quoted, _ := json.Marshal(answer)
+	for agent, out := range map[string]string{
+		"codex":    `{"type":"item.completed","item":{"type":"agent_message","text":` + string(quoted) + `}}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":7,"output_tokens":3}}`,
+		"opencode": `{"type":"step_start","part":{}}` + "\n" + `{"type":"text","part":{"text":` + string(quoted) + `}}` + "\n" + `{"type":"step_finish","part":{"tokens":{"input":7,"output":3}}}`,
+	} {
+		bin, dir := script(t, out, false)
+		// Started through the user's sandbox, when there is one.
+		c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{agent: "the-agent"}, Sandbox: []string{bin, "--"}}
+		in := input
+		in.Sample = "ERROR a line with a NUL \x00 in it"
+		res, err := c.Triage(context.Background(), agent, "", in)
+		if err != nil {
+			t.Fatalf("%s: %v", agent, err)
+		}
+		if res.Verdict != NotAnError || res.Title != "A wrong password" || res.In != 7 || res.Out != 3 {
+			t.Errorf("%s: result %+v", agent, res)
+		}
+		args, _ := os.ReadFile(filepath.Join(dir, "args"))
+		if !strings.HasPrefix(string(args), "-- the-agent ") {
+			t.Errorf("%s was not started through the sandbox: %.60s", agent, args)
 		}
 	}
 }

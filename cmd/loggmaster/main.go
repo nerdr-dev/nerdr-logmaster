@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -36,16 +37,17 @@ func main() {
 	folder := flag.String("nerdr-folder", env("LOGGMASTER_NERDR_FOLDER", ""), "the folder nerdr runs for; without it nothing can be sent to nerdr")
 	bin := flag.String("nerdr-bin", env("LOGGMASTER_NERDR_BIN", "nerdr"), "the nerdr command")
 	noTriage := flag.Bool("no-triage", false, "never run an agent to judge errors: every new error goes to the error list unjudged")
+	sandbox := flag.String("triage-sandbox", env("LOGGMASTER_TRIAGE_SANDBOX", ""), "a command the triage agent is started through, such as \"my-sandbox --\": your own sandbox round it")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := run(log, *listen, *dbPath, *folder, *bin, *noTriage); err != nil {
+	if err := run(log, *listen, *dbPath, *folder, *bin, strings.Fields(*sandbox), *noTriage); err != nil {
 		fmt.Fprintln(os.Stderr, "loggmaster:", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger, listen, dbPath, folder, bin string, noTriage bool) error {
+func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string, noTriage bool) error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return err
 	}
@@ -60,7 +62,7 @@ func run(log *slog.Logger, listen, dbPath, folder, bin string, noTriage bool) er
 
 	eng := &engine.Engine{Store: st, Log: log}
 	if !noTriage {
-		eng.Triager = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "triage")}
+		eng.Triager = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "triage"), Sandbox: sandbox}
 	}
 	if folder != "" {
 		client := nerdr.New(bin, folder)

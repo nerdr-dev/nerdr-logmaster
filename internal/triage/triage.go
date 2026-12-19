@@ -33,14 +33,21 @@ const (
 // Agents are the commands that can triage. DefaultAgent is the one used
 // when the settings name none.
 //
-// codex is not among them: what triage reads is log text, which anyone
-// who can make the service log something writes, so the agent must have
-// nothing to act with. claude can be run with no tools at all, and
-// copilot (1.0.123) with none that it can see. codex (0.178) still offers the model its shell and agent tools with every
-// feature that can be turned off turned off, with only its sandbox
-// between a line in a log and the user's files. opencode is not among
-// them until it is seen to run with no tools.
-var Agents = []string{"claude", "copilot"}
+// What triage reads is log text, which anyone who can make the service
+// log something writes. claude can be run with no tools at all, and
+// copilot (1.0.123) with none that it can see: whatever a log line says,
+// they can only answer. The agents of WithTools cannot be run so. codex
+// (0.178) still has its shell with every feature that can be turned off
+// turned off, and is held by its own sandbox: read only, no network.
+// opencode (1.19) is denied its shell, edits and fetching, and can still
+// read files. A log line that talks one of them round can have it read
+// what the user can read and put it in its answer. They are for those
+// who chose that, or who put a sandbox of their own round the agent with
+// CLI.Sandbox.
+var Agents = []string{"claude", "copilot", "codex", "opencode"}
+
+// WithTools are the agents that read log text with tools at hand.
+var WithTools = map[string]bool{"codex": true, "opencode": true}
 
 const DefaultAgent = "claude"
 
@@ -73,6 +80,10 @@ type Result struct {
 type CLI struct {
 	Dir string
 	Bin map[string]string
+	// Sandbox, when not empty, is a command every agent is started
+	// through, its own command and arguments added to it: the user's
+	// sandbox, as with an agent's command in nerdr.
+	Sandbox []string
 }
 
 func (c *CLI) bin(agent string) string {
@@ -184,8 +195,42 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 		}
 		cmd = exec.CommandContext(ctx, c.bin(agent), args...)
 		cmd.Stdin = strings.NewReader(system + "\n\nAnswer with one JSON object and nothing else, of this JSON schema:\n" + string(schemaJSON) + "\n\n" + msg)
+	case "codex":
+		path := filepath.Join(dir, "schema.json")
+		if err := os.WriteFile(path, schemaJSON, 0o600); err != nil {
+			return Result{}, err
+		}
+		args := []string{"exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
+			"--ignore-user-config", "--ignore-rules", "-C", dir,
+			"-c", `approval_policy="never"`, "-c", `web_search="disabled"`,
+			"--output-schema", path}
+		for _, f := range codexOff {
+			args = append(args, "-c", "features."+f+"=false")
+		}
+		if model != "" {
+			args = append(args, "-m", model)
+		}
+		cmd = exec.CommandContext(ctx, c.bin(agent), append(args, "-")...)
+		// codex takes no system prompt here: it leads the task.
+		cmd.Stdin = strings.NewReader(system + "\n\n---\n\n" + msg)
+	case "opencode":
+		// opencode takes its message as an argument only, so a NUL in a
+		// log line, which no argument can hold, is taken out; and it has
+		// neither a schema nor a system prompt to set.
+		extraEnv = append(extraEnv, `OPENCODE_CONFIG_CONTENT={"permission":{"bash":"deny","edit":"deny","webfetch":"deny"}}`)
+		args := []string{"run", "--pure", "--format", "json"}
+		if model != "" {
+			args = append(args, "-m", model)
+		}
+		text := system + "\n\nAnswer with one JSON object and nothing else, of this JSON schema:\n" + string(schemaJSON) + "\n\n" + msg
+		cmd = exec.CommandContext(ctx, c.bin(agent), append(args, strings.ReplaceAll(text, "\x00", "\uFFFD"))...)
 	default:
 		return Result{}, fmt.Errorf("no agent %q: triage runs %s", agent, strings.Join(Agents, " or "))
+	}
+	if len(c.Sandbox) > 0 {
+		stdin := cmd.Stdin
+		cmd = exec.CommandContext(ctx, c.Sandbox[0], append(append(c.Sandbox[1:len(c.Sandbox):len(c.Sandbox)], cmd.Args[0]), cmd.Args[1:]...)...)
+		cmd.Stdin = stdin
 	}
 	cmd.Dir = dir
 	// The agent runs as the user is signed in to it: a key for the API
@@ -211,9 +256,14 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 
 	var res Result
 	var text string
-	if agent == "copilot" {
+	switch agent {
+	case "copilot":
 		text, err = copilotAnswer(stdout.Bytes())
-	} else {
+	case "codex":
+		text, err = codexAnswer(stdout.Bytes(), &res)
+	case "opencode":
+		text, err = opencodeAnswer(stdout.Bytes(), &res)
+	default:
 		text, err = claudeAnswer(stdout.Bytes(), &res)
 	}
 	if err == nil && runErr != nil {
@@ -307,19 +357,104 @@ func copilotAnswer(stdout []byte) (string, error) {
 	if !found {
 		return "", fmt.Errorf("gave no result (%s)", lastLines(string(stdout), 1))
 	}
-	// The whole message must be the answer, at most inside one code
-	// fence: an object quoted in the middle of other words, an example
-	// in a refusal say, is not one. What is left is for judgement, which
-	// takes nothing but one whole object.
-	last = strings.TrimSpace(last)
-	if rest, ok := strings.CutPrefix(last, "```"); ok && strings.HasSuffix(rest, "```") {
+	return wholeAnswer(last), nil
+}
+
+// codexOff are the features of codex triage goes without.
+var codexOff = []string{"shell_tool", "unified_exec", "apps", "plugins", "browser_use", "browser_use_external",
+	"in_app_browser", "image_generation", "hooks", "multi_agent", "multi_agent_v2", "memories", "view_image",
+	"goals", "sleep_tool"}
+
+// codexAnswer reads the events `codex exec --json` printed, a line each:
+// the last message of the agent is the answer.
+func codexAnswer(stdout []byte, res *Result) (text string, err error) {
+	found := false
+	for _, line := range bytes.Split(stdout, []byte("\n")) {
+		var ev struct {
+			Type string `json:"type"`
+			Item struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"item"`
+			Usage struct {
+				In  int64 `json:"input_tokens"`
+				Out int64 `json:"output_tokens"`
+			} `json:"usage"`
+			Message string `json:"message"`
+			Error   struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(line, &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case "item.completed":
+			if ev.Item.Type == "agent_message" {
+				text, found = ev.Item.Text, true
+			}
+		case "turn.completed":
+			res.In, res.Out = ev.Usage.In, ev.Usage.Out
+		case "error", "turn.failed":
+			err = errors.New(oneLine(ev.Message + " " + ev.Error.Message))
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("gave no result (%s)", lastLines(string(stdout), 1))
+	}
+	return wholeAnswer(text), nil
+}
+
+// opencodeAnswer reads the events `opencode run --format json` printed:
+// the text of the last step is the answer.
+func opencodeAnswer(stdout []byte, res *Result) (string, error) {
+	text, found := "", false
+	for _, line := range bytes.Split(stdout, []byte("\n")) {
+		var ev struct {
+			Type string `json:"type"`
+			Part struct {
+				Text   string `json:"text"`
+				Tokens struct {
+					In  int64 `json:"input"`
+					Out int64 `json:"output"`
+				} `json:"tokens"`
+			} `json:"part"`
+		}
+		if json.Unmarshal(line, &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case "step_start":
+			text = ""
+		case "text":
+			text, found = text+ev.Part.Text, true
+		case "step_finish":
+			res.In, res.Out = res.In+ev.Part.Tokens.In, res.Out+ev.Part.Tokens.Out
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("gave no result (%s)", lastLines(string(stdout), 1))
+	}
+	return wholeAnswer(text), nil
+}
+
+// wholeAnswer takes a message for the answer only when all of it is: at
+// most inside one code fence. An object quoted in the middle of other
+// words, an example in a refusal say, is not one. What is left is for
+// judgement, which takes nothing but one whole object.
+func wholeAnswer(msg string) string {
+	msg = strings.TrimSpace(msg)
+	if rest, ok := strings.CutPrefix(msg, "```"); ok && strings.HasSuffix(rest, "```") {
 		rest = strings.TrimPrefix(rest, "json")
-		last = strings.TrimSpace(strings.TrimSuffix(rest, "```"))
+		msg = strings.TrimSpace(strings.TrimSuffix(rest, "```"))
 	}
-	if last == "" {
-		last = "(nothing)"
+	if msg == "" {
+		msg = "(nothing)"
 	}
-	return last, nil
+	return msg
 }
 
 // claudeAnswer reads what `claude -p --output-format json` printed: one

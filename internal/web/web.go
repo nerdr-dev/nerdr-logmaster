@@ -425,7 +425,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	y, m, d := time.Now().Date()
 	runs, in, out, _, _ := s.Store.TriageStats(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
-	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents})
+	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents, "WithTools": triage.WithTools})
 }
 
 func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {

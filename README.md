@@ -7,7 +7,7 @@ which fixes them.
 - **Sources:** Loki and log files. One source can watch many repos.
 - **Repos:** For each error the repos to fix it in come from a label of the log stream, else from the source's map of services to repos, else from the source's default. nerdr makes one tab with all of them, and you can change them when you approve.
 - **Grouping:** The same error is listed once, though IDs, numbers, times and names in its text vary.
-- **Triage:** An agent (`claude` or `copilot`) triages each new kind of error: a code bug, operational, not an error, or unsure.
+- **Triage:** An agent (`claude`, `copilot`, `codex` or `opencode`) triages each new kind of error: a code bug, operational, not an error, or unsure.
 - **Error list:** You approve (the error goes to nerdr) or reject (the error goes into the do-not-fix list).
 - **Do not fix:** The agent looks in the list and says so when a new error looks like a rejected one. You confirm.
 - **Auto mode:** Sends code bugs to nerdr without asking. Off by default, with a shadow mode to try it first.
@@ -28,6 +28,7 @@ Open the address in a browser and add a source under **Sources**.
 | `-db` | `LOGGMASTER_DB` | `~/.local/share/loggmaster/loggmaster.db` | The database file |
 | `-nerdr-folder` | `LOGGMASTER_NERDR_FOLDER` | (none) | The folder nerdr runs for. Without it nothing can be sent |
 | `-nerdr-bin` | `LOGGMASTER_NERDR_BIN` | `nerdr` | The nerdr command |
+| `-triage-sandbox` | `LOGGMASTER_TRIAGE_SANDBOX` | (none) | A command the triage agent is started through, such as `my-sandbox --` |
 | `-no-triage` | | off | Never run an agent for triage: every new error goes to the error list not triaged |
 
 **Loggmaster must be started outside nerdr**, as a systemd service for
@@ -35,22 +36,33 @@ example (`deploy/loggmaster.service`). nerdr's API refuses programs that
 nerdr itself started, so from a terminal or an agent in a nerdr tab
 loggmaster gets no contact. A nerdr must be running for the folder.
 
-**Triage runs `claude` or `copilot` as a command**, as nerdr does: one run
-per new kind of error, with no tools (`claude -p --tools ""`, or `copilot`
-shown no tool it has, in a home of its own with none of your MCP servers,
-hooks or skills), with the sign-in you already have in the
+**Triage runs the agent as a command in the background**, as nerdr does:
+one run per new kind of error, with the sign-in you already have in the
 command. No window is shown: the answer is read by loggmaster, and the
 agent you see working is the one nerdr starts in the fix tab, which can be
-any agent nerdr has. `codex` cannot be chosen for triage: log text is written
-by whoever gets the service to log something, so the agent that reads it
-must have no tools, and codex (0.178) still offers the model shell and
-agent tools when all that can be turned off is turned off. No API key is
-used, and an `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in the environment is
-not passed on to the agent. The command must be in the service's `PATH`,
-which is often shorter than your shell's, and you must be signed in to it
-as the same user. When triage does not run, new errors stay under "Waiting
-for triage", and can be approved and rejected from there. You choose the
-agent and model under Settings.
+any agent nerdr has. No API key is used, and an `ANTHROPIC_API_KEY` or
+`OPENAI_API_KEY` in the environment is not passed on to the agent.
+
+Log text is written by whoever gets the service to log something, so what
+the triage agent has at hand while it reads matters:
+
+- `claude` and `copilot` run with no tools (`claude -p --tools ""`;
+  `copilot` shown no tool it has, in a home of its own with none of your
+  MCP servers, hooks or skills). Whatever a log line says, they can only
+  answer.
+- `codex` and `opencode` cannot be run so. `codex` is held by its own
+  sandbox, read only and with no network. `opencode` is denied its shell,
+  edits and fetching, and gets the log text as a command argument, which
+  others on the machine can see. Both can read the files you can read, and
+  a log line that talks them round can get that into the answer.
+- `-triage-sandbox "my-sandbox --"` starts whichever agent you chose
+  through your own sandbox, as `command` does for an agent in nerdr.
+
+The command must be in the service's `PATH`, which is often shorter than
+your shell's, and you must be signed in to it as the same user. When
+triage does not run, new errors stay under "Waiting for triage", and can
+be approved and rejected from there. You choose the agent and model under
+Settings.
 
 **The web client has no login.** Serve it only on an address whose network
 you trust: `127.0.0.1`, or a Tailscale address.
