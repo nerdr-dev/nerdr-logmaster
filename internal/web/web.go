@@ -129,7 +129,7 @@ type page struct {
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, nav string, data any) {
 	p := page{Nav: nav, Msg: r.URL.Query().Get("msg"), Err: r.URL.Query().Get("err"), D: data,
-		AutoMode: s.Store.Setting(engine.KeyAutoMode, "off"), Counts: s.Store.StateCounts()}
+		AutoMode: s.Store.Setting(engine.KeyAutoMode, store.DefaultAutoMode), Counts: s.Store.StateCounts()}
 	if s.Engine.Nerdr != nil {
 		p.NerdrSet = true
 		p.NerdrOK, p.NerdrWhy = s.Engine.Nerdr.Status()
@@ -350,7 +350,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) sourceEdit(w http.ResponseWriter, r *http.Request) {
-	src := store.Source{Kind: "loki", MinLevel: "error", PollSeconds: 30, Enabled: true}
+	src := store.Source{Kind: "loki", MinLevel: "error", PollSeconds: 30, Enabled: true, Auto: true}
 	if r.PathValue("id") != "new" {
 		var err error
 		if src, err = s.Store.Source(id(r)); err != nil {
@@ -413,7 +413,7 @@ var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.
 	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageDaily, engine.KeyCooldownHours}
 
 var settingDefaults = map[string]string{
-	engine.KeyTaskTemplate: engine.DefaultTaskTemplate, engine.KeyNerdrReview: "0", engine.KeyAutoMode: "off", engine.KeyAutoMaxOpen: "3",
+	engine.KeyTaskTemplate: engine.DefaultTaskTemplate, engine.KeyNerdrReview: "0", engine.KeyAutoMode: store.DefaultAutoMode, engine.KeyAutoMaxOpen: "3",
 	engine.KeyAutoPerHour: "3", engine.KeyTriageEnabled: "1", engine.KeyTriageAgent: triage.DefaultAgent, engine.KeyTriageDaily: "200",
 	engine.KeyCooldownHours: "24",
 }

@@ -660,7 +660,7 @@ func (e *Engine) approve(incidentID int64, actor, task, asked string, auto *stor
 // covered by a rule; and it holds back while enough fixes are under way.
 // In shadow mode it only marks what it would have sent.
 func (e *Engine) autoSend() {
-	mode := e.Store.Setting(KeyAutoMode, "off")
+	mode := e.Store.Setting(KeyAutoMode, store.DefaultAutoMode)
 	if mode != "on" && mode != "shadow" {
 		return
 	}

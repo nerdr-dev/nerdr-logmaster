@@ -809,9 +809,12 @@ func scanDispatch(r scanner) (Dispatch, error) {
 // The settings of auto mode: whether it is off, shadow or on, how many
 // fixes it may have under way, and how many it may send an hour.
 const (
-	KeyAutoMode    = "auto_mode"
-	KeyAutoMaxOpen = "auto_max_open"
-	KeyAutoPerHour = "auto_per_hour"
+	KeyAutoMode = "auto_mode"
+	// DefaultAutoMode is the mode until another is set: code bugs are
+	// sent to nerdr without asking.
+	DefaultAutoMode = "on"
+	KeyAutoMaxOpen  = "auto_max_open"
+	KeyAutoPerHour  = "auto_per_hour"
 )
 
 // Auto marks an approval as auto mode's. It holds what the two limits
@@ -899,13 +902,16 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 			// Whatever cannot be read stops it: auto mode sends nothing
 			// it is not sure it may.
 			var ok, open, hour int
-			var mode string
+			var mode string // "" when never set
 			if err := tx.QueryRow(`SELECT value FROM settings WHERE key=?`, KeyAutoMode).Scan(&mode); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			if err := tx.QueryRow(`SELECT count(*) FROM incidents i WHERE i.id=? AND `+autoWhere+`
 				AND (SELECT version FROM sources s WHERE s.id=i.source_id)=?`, incidentID, auto.SourceVersion).Scan(&ok); err != nil {
 				return err
+			}
+			if mode == "" {
+				mode = DefaultAutoMode
 			}
 			if mode != "on" || ok != 1 {
 				return ErrState

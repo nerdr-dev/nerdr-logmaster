@@ -34,19 +34,19 @@ func TestRefusedSettingsChangeNothing(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	form := url.Values{engine.KeyAutoMode: {"on"}, engine.KeyAutoMaxOpen: {"many"}, engine.KeyAutoPerHour: {"9"},
+	form := url.Values{engine.KeyAutoMode: {"shadow"}, engine.KeyAutoMaxOpen: {"many"}, engine.KeyAutoPerHour: {"9"},
 		engine.KeyTriageDaily: {"200"}, engine.KeyCooldownHours: {"24"}}
 	if w := post(form); w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "err=") {
 		t.Fatalf("a bad number was taken: %d %s", w.Code, w.Header().Get("Location"))
 	}
-	if st.Setting(engine.KeyAutoMode, "off") != "off" || st.SettingInt(engine.KeyAutoPerHour, 3) != 3 {
-		t.Fatalf("a refused form changed settings: auto mode %q", st.Setting(engine.KeyAutoMode, "off"))
+	if st.Setting(engine.KeyAutoMode, store.DefaultAutoMode) != "on" || st.SettingInt(engine.KeyAutoPerHour, 3) != 3 {
+		t.Fatalf("a refused form changed settings: auto mode %q", st.Setting(engine.KeyAutoMode, store.DefaultAutoMode))
 	}
 	form.Set(engine.KeyAutoMaxOpen, "2")
 	if w := post(form); !strings.Contains(w.Header().Get("Location"), "msg=") {
 		t.Fatalf("a good form refused: %s", w.Header().Get("Location"))
 	}
-	if st.Setting(engine.KeyAutoMode, "off") != "on" || st.SettingInt(engine.KeyAutoMaxOpen, 3) != 2 {
+	if st.Setting(engine.KeyAutoMode, store.DefaultAutoMode) != "shadow" || st.SettingInt(engine.KeyAutoMaxOpen, 3) != 2 {
 		t.Fatal("a good form was not stored")
 	}
 }

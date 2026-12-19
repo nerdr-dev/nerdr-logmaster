@@ -20,9 +20,9 @@
     <h2>Auto mode</h2>
     <label for="auto_mode">Mode</label>
     <select id="auto_mode" name="auto_mode">
-      <option value="off" {{if eq (index .D.V "auto_mode") "off"}}selected{{end}}>Off: you approve each error</option>
+      <option value="on" {{if eq (index .D.V "auto_mode") "on"}}selected{{end}}>On: send to nerdr without asking (the default)</option>
       <option value="shadow" {{if eq (index .D.V "auto_mode") "shadow"}}selected{{end}}>Shadow: mark what would have been sent, but send nothing</option>
-      <option value="on" {{if eq (index .D.V "auto_mode") "on"}}selected{{end}}>On: send to nerdr without asking</option>
+      <option value="off" {{if eq (index .D.V "auto_mode") "off"}}selected{{end}}>Off: you approve each error</option>
     </select>
     <p class="hint">Auto mode takes only errors the agent triaged as code bugs, from sources that allow it. Errors that came back after a fix, errors the agent is unsure of and errors that look like something you rejected always wait for you.</p>
     <div class="row">

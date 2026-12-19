@@ -10,7 +10,7 @@ which fixes them.
 - **Triage:** An agent (`claude`, `copilot`, `codex` or `opencode`) triages each new kind of error: a code bug, operational, not an error, or unsure.
 - **Error list:** You approve (the error goes to nerdr) or reject (the error goes into the do-not-fix list).
 - **Do not fix:** The agent looks in the list and says so when a new error looks like a rejected one. You confirm.
-- **Auto mode:** Sends code bugs to nerdr without asking. Off by default, with a shadow mode to try it first.
+- **Auto mode:** Sends code bugs to nerdr without asking. On by default; turn it off in the settings to approve each error yourself, or use the shadow mode to see what it would send.
 - **Log search:** Filter on time, text and level, or write LogQL directly.
 
 ## Run

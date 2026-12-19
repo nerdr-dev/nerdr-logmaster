@@ -71,9 +71,16 @@ func setup(t *testing.T) (*Engine, *fakeTriager, *fakeNerdr, store.Source) {
 	tr := &fakeTriager{fn: func(triage.Input) triage.Result {
 		return triage.Result{Verdict: triage.CodeBug, Title: "Nil pointer", Reason: "because"}
 	}}
+	// Auto mode is on until it is set: the tests turn it on themselves.
+	if setupAutoMode != "" {
+		st.SetSetting(KeyAutoMode, setupAutoMode)
+	}
 	nd := &fakeNerdr{}
 	return &Engine{Store: st, Triager: tr, Nerdr: nd, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, tr, nd, src
 }
+
+// setupAutoMode is the auto mode setup stores; "" stores none.
+var setupAutoMode = "off"
 
 func entry(service, line string) logs.Entry {
 	return logs.Entry{Time: time.Now(), Line: line, Service: service, Stream: service}
@@ -1161,4 +1168,23 @@ func mustIncidents(t *testing.T, e *Engine) []store.Incident {
 		t.Fatalf("no incidents: %v", err)
 	}
 	return incs
+}
+
+// With nothing set, a code bug from a source that allows it is sent
+// without asking; turned off, it waits for a person.
+func TestAutoModeIsOnUntilTurnedOff(t *testing.T) {
+	for mode, want := range map[string]string{"": store.StateApproved, "off": store.StateProposed} {
+		setupAutoMode = mode
+		e, _, nd, src := setup(t)
+		setupAutoMode = "off"
+		src.Auto = true
+		e.Store.SaveSource(src)
+		src, _ = e.Store.Source(src.ID)
+		e.Ingest(src, []logs.Entry{entry("api", "ERROR nil pointer in handler")})
+		e.Tick(context.Background())
+		e.Tick(context.Background())
+		if got := one(t, e, want); (len(nd.newTabs) == 1) != (want == store.StateApproved) {
+			t.Errorf("mode %q: error is %s, %d tabs asked for", mode, got.State, len(nd.newTabs))
+		}
+	}
 }
