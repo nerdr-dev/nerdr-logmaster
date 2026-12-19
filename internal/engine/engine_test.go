@@ -546,6 +546,15 @@ func TestAutoApprovalLooksAgain(t *testing.T) {
 		"auto mode only watches": func(e *Engine, _ store.Incident, _ store.Source) {
 			e.Store.SetSetting(KeyAutoMode, "shadow")
 		},
+		"the hourly limit lowered to none": func(e *Engine, _ store.Incident, _ store.Source) {
+			e.Store.SetSetting(KeyAutoPerHour, "0")
+		},
+		"the limit on open fixes lowered to none": func(e *Engine, _ store.Incident, _ store.Source) {
+			e.Store.SetSetting(KeyAutoMaxOpen, "0")
+		},
+		"a limit that cannot be read": func(e *Engine, _ store.Incident, _ store.Source) {
+			e.Store.SetSetting(KeyAutoPerHour, "mange")
+		},
 		"auto mode turned off": func(e *Engine, _ store.Incident, _ store.Source) {
 			e.Store.SetSetting(KeyAutoMode, "off")
 		},
@@ -564,8 +573,8 @@ func TestAutoApprovalLooksAgain(t *testing.T) {
 			t.Fatalf("%s: %d candidates", name, len(cands))
 		}
 		change(e, inc, src)
-		if err := e.approve(inc.ID, "auto", "", limits); err != store.ErrState {
-			t.Errorf("%s: auto mode approved all the same: %v", name, err)
+		if err := e.approve(inc.ID, "auto", "", limits); err == nil {
+			t.Errorf("%s: auto mode approved all the same", name)
 		}
 		if ds, _ := e.Store.Dispatches(inc.ID); len(ds) != 0 || len(nd.newTabs) != 0 {
 			t.Errorf("%s: queued for nerdr", name)
@@ -674,11 +683,11 @@ func TestOverlappingRules(t *testing.T) {
 func TestSecretsInJSONLines(t *testing.T) {
 	e, _, _, src := setup(t)
 	e.Ingest(src, []logs.Entry{
-		entry("api", `{"level":"error","msg":"login failed","password":"a long secret, with; marks","token":123456789,"user":{"api_key":["k1 k2"],"note":"Bearer abcdefghijklmnopqrstuvwxyz"}}`),
+		entry("api", `{"level":"error","msg":"login failed","password":"a long secret, with; marks","token":123456789,"user":{"api_key":["k1 k2"],"note":"Bearer abcdefghijklmnopqrstuvwxyz"},"users":{"ola@example.org":"failed","kari@example.org":"failed"}}`),
 	})
 	inc := one(t, e, store.StateNew)
 	samples, _ := e.Store.Samples(inc.ID)
-	for _, secret := range []string{"long secret", "marks", "123456789", "k1 k2", "abcdefghijklmnop"} {
+	for _, secret := range []string{"long secret", "marks", "123456789", "k1 k2", "abcdefghijklmnop", "ola@", "kari@"} {
 		if strings.Contains(samples[0].Text, secret) {
 			t.Errorf("%q kept: %s", secret, samples[0].Text)
 		}
@@ -686,5 +695,38 @@ func TestSecretsInJSONLines(t *testing.T) {
 	// Still JSON: the level and the message are found.
 	if inc.Level != "error" || inc.Template != "login failed" {
 		t.Errorf("the line is no longer read as JSON: level %q, message %q", inc.Level, inc.Template)
+	}
+}
+
+// A rule for every source, made while the fix of the same error was
+// merged here: when the error comes back, the rule holds, and it is
+// still a regression should the rule go.
+func TestRegressionUnderALaterRule(t *testing.T) {
+	e, _, nd, a := setup(t)
+	ctx := context.Background()
+	e.Store.SetSetting(KeyCooldownHours, "0")
+	inc := proposed(t, e, a)
+	e.Approve(inc.ID, "user", "")
+	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: "loggmaster/inc-1-1", PRState: "MERGED"}}}}
+	e.Tick(ctx)
+	one(t, e, store.StateMerged)
+
+	id, _ := e.Store.SaveSource(store.Source{Name: "b", Kind: "file", URL: "/nowhere", Repo: "api", MinLevel: "error"})
+	b, _ := e.Store.Source(id)
+	e.Ingest(b, []logs.Entry{entry("api", "ERROR boom")})
+	e.Tick(ctx)
+	e.Store.Reject(one(t, e, store.StateProposed).ID, "skal ikkje fiksast", true, 0)
+
+	late := entry("api", "ERROR boom")
+	late.Time = time.Now().Add(time.Minute)
+	e.Ingest(a, []logs.Entry{late})
+	got, _ := e.Store.Incident(inc.ID)
+	if got.State != store.StateSuppressed || !got.Regression {
+		t.Fatalf("back as %s (regression %v), want suppressed by the rule", got.State, got.Regression)
+	}
+	e.Store.DeleteRule(got.RuleID)
+	e.Tick(ctx)
+	if got, _ = e.Store.Incident(inc.ID); got.State != store.StateProposed || !got.Regression {
+		t.Fatalf("with the rule gone: %s, regression %v", got.State, got.Regression)
 	}
 }

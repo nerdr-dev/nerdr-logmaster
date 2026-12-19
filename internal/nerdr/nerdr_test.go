@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,6 +18,15 @@ func TestMain(m *testing.M) {
 	switch os.Getenv("FAKE_NERDR") {
 	case "":
 		os.Exit(m.Run())
+	case "deaf": // answers subscribe, then reads no more
+		fmt.Println(`{"api":1,"version":"test","root":"/x"}`)
+		in := bufio.NewScanner(os.Stdin)
+		in.Scan()
+		var req map[string]any
+		json.Unmarshal(in.Bytes(), &req)
+		id, _ := json.Marshal(req["id"])
+		fmt.Printf(`{"id":%s,"result":{}}`+"\n", id)
+		time.Sleep(time.Hour)
 	case "refuse":
 		fmt.Println(`{"error":"programs nerdr runs are refused"}`)
 		os.Exit(1)
@@ -111,5 +122,43 @@ func TestSlowReaderGetsLost(t *testing.T) {
 		if ev := next(t, c); ev.Event != "tab_closed" {
 			t.Fatalf("event %+v", ev)
 		}
+	}
+}
+
+// A nerdr that stops reading must not hang the client: the request that
+// cannot be written ends the connection, and the rest goes on.
+func TestNerdrStopsReading(t *testing.T) {
+	t.Setenv("FAKE_NERDR", "deaf")
+	defer func(d time.Duration) { writeTimeout = d }(writeTimeout)
+	writeTimeout = 300 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := New(os.Args[0], "/x")
+	go c.Run(ctx)
+	if ev := next(t, c); ev.Event != Connected {
+		t.Fatalf("first event %+v", ev)
+	}
+	big := strings.Repeat("x", 1<<20) // more than a pipe holds
+	done := make(chan error, 1)
+	go func() { done <- c.Call(ctx, "new_tab", map[string]any{"task": big}, nil) }()
+	time.Sleep(50 * time.Millisecond) // the write is stuck now
+	status := make(chan bool, 1)
+	go func() { ok, _ := c.Status(); status <- ok }()
+	select {
+	case <-status:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Status hangs behind a write nerdr does not read")
+	}
+	select {
+	case err := <-done:
+		var refused *AnswerError
+		if err == nil || errors.As(err, &refused) {
+			t.Fatalf("the call nerdr never read: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call hangs")
+	}
+	if ok, _ := c.Status(); ok {
+		t.Fatal("still counted as connected")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -256,13 +257,26 @@ var reSecretKey = regexp.MustCompile(`(?i)pass(word|wd)?|pwd|secret|token|api[_-
 func redactJSON(v any) any {
 	switch v := v.(type) {
 	case map[string]any:
+		// A field's name can be an address or a token as well as its
+		// value can: the name as it was decides whether the value goes,
+		// and is then cleaned itself.
+		out := make(map[string]any, len(v))
 		for k, x := range v {
 			if reSecretKey.MatchString(k) {
-				v[k] = "<redacted>"
+				x = "<redacted>"
 			} else {
-				v[k] = redactJSON(x)
+				x = redactJSON(x)
 			}
+			name := redactText(k)
+			for i := 2; ; i++ { // two names made the same
+				if _, taken := out[name]; !taken {
+					break
+				}
+				name = redactText(k) + "#" + strconv.Itoa(i)
+			}
+			out[name] = x
 		}
+		return out
 	case []any:
 		for i, x := range v {
 			v[i] = redactJSON(x)

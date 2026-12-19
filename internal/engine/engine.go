@@ -27,15 +27,15 @@ import (
 // Settings, by their keys in the store, and what they are when not set.
 const (
 	KeyTaskTemplate  = "task_template"
-	KeyNerdrAgent    = "nerdr_agent"     // the kind of agent a fix tab gets; "" is nerdr's own choice
-	KeyNerdrModel    = "nerdr_model"     // its model; "" is the agent's own
-	KeyNerdrReview   = "nerdr_review"    // "1": ask nerdr for a code review when the agent is done
-	KeyAutoMode      = store.KeyAutoMode // off, shadow, on
-	KeyAutoMaxOpen   = "auto_max_open"   // auto mode waits while this many fixes are under way
-	KeyAutoPerHour   = "auto_per_hour"   // and sends at most this many an hour
-	KeyTriageEnabled = "triage_enabled"  // "1" or "0"
-	KeyTriageAgent   = "triage_agent"    // claude or codex: the command that judges
-	KeyTriageModel   = "triage_model"    // "" is the agent's own
+	KeyNerdrAgent    = "nerdr_agent"        // the kind of agent a fix tab gets; "" is nerdr's own choice
+	KeyNerdrModel    = "nerdr_model"        // its model; "" is the agent's own
+	KeyNerdrReview   = "nerdr_review"       // "1": ask nerdr for a code review when the agent is done
+	KeyAutoMode      = store.KeyAutoMode    // off, shadow, on
+	KeyAutoMaxOpen   = store.KeyAutoMaxOpen // auto mode waits while this many fixes are under way
+	KeyAutoPerHour   = store.KeyAutoPerHour // and sends at most this many an hour
+	KeyTriageEnabled = "triage_enabled"     // "1" or "0"
+	KeyTriageAgent   = "triage_agent"       // claude or codex: the command that judges
+	KeyTriageModel   = "triage_model"       // "" is the agent's own
 	KeyTriageDaily   = "triage_daily_cap"
 	KeyCooldownHours = "cooldown_hours" // after a merge, how long the error may still occur before it is a regression
 )
@@ -473,14 +473,14 @@ func (e *Engine) autoSend() {
 		e.Log.Error("auto mode", "err", err)
 		return
 	}
-	limits := &store.Auto{MaxOpen: e.Store.SettingInt(KeyAutoMaxOpen, 3), PerHour: e.Store.SettingInt(KeyAutoPerHour, 3)}
+	limits := &store.Auto{MaxOpen: 3, PerHour: 3} // when the settings have none
 	for _, inc := range incs {
 		if mode == "shadow" {
 			e.Store.MarkAutoWould(inc.ID)
 			continue
 		}
-		// The store looks at the incident, the source, the mode and the
-		// limits once more as it approves: any may have changed since.
+		// The store reads the incident, the source, the mode and the
+		// limits itself as it approves: any may have changed since.
 		switch err := e.approve(inc.ID, "auto", "", limits); {
 		case errors.Is(err, store.ErrAutoFull):
 			return

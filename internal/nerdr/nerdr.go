@@ -76,8 +76,12 @@ type Client struct {
 	queue []Event
 	wake  chan struct{}
 
-	mu      sync.Mutex
-	stdin   io.Writer
+	mu sync.Mutex
+	// out takes the requests of the connection there is, a line each, to
+	// its writer; gone is closed when that connection is. Both are nil
+	// with no connection.
+	out     chan []byte
+	gone    chan struct{}
 	nextID  int
 	waiting map[int]chan answer
 	status  string // why there is no connection; "" when there is one
@@ -161,7 +165,7 @@ func (c *Client) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		err := c.session(ctx)
 		c.mu.Lock()
-		c.stdin = nil
+		c.out, c.gone = nil, nil
 		if err != nil {
 			c.status = err.Error()
 		} else {
@@ -224,8 +228,30 @@ func (c *Client) session(ctx context.Context) error {
 		return fail(errors.New(welcome.Error))
 	}
 
+	// Requests are written by a writer of the connection's own, never by
+	// the caller under the lock: nerdr may stop reading, and a write to a
+	// full pipe waits. One that waits too long ends the connection, which
+	// is then made anew.
+	out, gone := make(chan []byte), make(chan struct{})
+	defer close(gone)
+	go func() {
+		for {
+			select {
+			case <-gone:
+				return
+			case line := <-out:
+				stuck := time.AfterFunc(writeTimeout, cancel)
+				_, err := stdin.Write(line)
+				stuck.Stop()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	c.mu.Lock()
-	c.stdin, c.status = stdin, ""
+	c.out, c.gone, c.status = out, gone, ""
 	c.mu.Unlock()
 
 	// Read in the background: subscribing below needs its answer read.
@@ -281,6 +307,9 @@ func (c *Client) handle(line []byte) {
 	}
 }
 
+// writeTimeout is how long nerdr may take to read a request.
+var writeTimeout = 15 * time.Second
+
 // ErrNotConnected is what Call gives while there is no connection.
 var ErrNotConnected = errors.New("not connected to nerdr")
 
@@ -295,7 +324,8 @@ func (c *Client) Call(ctx context.Context, op string, params map[string]any, out
 	ch := make(chan answer, 1)
 
 	c.mu.Lock()
-	if c.stdin == nil {
+	send, gone := c.out, c.gone
+	if send == nil {
 		c.mu.Unlock()
 		return ErrNotConnected
 	}
@@ -303,20 +333,30 @@ func (c *Client) Call(ctx context.Context, op string, params map[string]any, out
 	id := c.nextID
 	req["id"] = id
 	line, err := json.Marshal(req)
-	if err == nil {
-		c.waiting[id] = ch
-		_, err = c.stdin.Write(append(line, '\n'))
-		if err != nil {
-			delete(c.waiting, id)
-		}
-	}
-	c.mu.Unlock()
 	if err != nil {
+		c.mu.Unlock()
 		return err
 	}
+	c.waiting[id] = ch
+	c.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	forget := func() {
+		c.mu.Lock()
+		delete(c.waiting, id)
+		c.mu.Unlock()
+	}
+	// Until the writer has it, the request is not sent.
+	select {
+	case send <- append(line, '\n'):
+	case <-gone:
+		forget()
+		return ErrNotConnected
+	case <-ctx.Done():
+		forget()
+		return fmt.Errorf("%w: %s was not sent: %v", ErrNotConnected, op, ctx.Err())
+	}
 	select {
 	case a := <-ch:
 		if a.Error != "" {
@@ -330,9 +370,7 @@ func (c *Client) Call(ctx context.Context, op string, params map[string]any, out
 		}
 		return nil
 	case <-ctx.Done():
-		c.mu.Lock()
-		delete(c.waiting, id)
-		c.mu.Unlock()
+		forget()
 		return fmt.Errorf("nerdr did not answer %s: %w", op, ctx.Err())
 	}
 }

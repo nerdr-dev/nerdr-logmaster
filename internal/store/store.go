@@ -451,7 +451,14 @@ func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) er
 				return err
 			}
 			if state == StateMerged && o.Last > mergedAt+int64(cooldown.Seconds()) {
-				if _, err := tx.Exec(`UPDATE incidents SET state=?, regression=1, auto_would=0 WHERE id=?`, StateProposed, id); err != nil {
+				// Back, as a regression: to the error list, unless a rule
+				// made while it was merged covers it now. It stays a
+				// regression there, should the rule go.
+				back, ruleID := StateProposed, matchRule(tx, sourceID, o.Fingerprint)
+				if ruleID != 0 {
+					back = StateSuppressed
+				}
+				if _, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=?, regression=1, auto_would=0 WHERE id=?`, back, ruleID, id); err != nil {
 					return err
 				}
 			}
@@ -738,11 +745,34 @@ func scanDispatch(r scanner) (Dispatch, error) {
 	return x, err
 }
 
-// KeyAutoMode is the setting that holds auto mode: off, shadow or on.
-const KeyAutoMode = "auto_mode"
+// The settings of auto mode: whether it is off, shadow or on, how many
+// fixes it may have under way, and how many it may send an hour.
+const (
+	KeyAutoMode    = "auto_mode"
+	KeyAutoMaxOpen = "auto_max_open"
+	KeyAutoPerHour = "auto_per_hour"
+)
 
-// Auto is what auto mode may do, as the settings say when it approves.
+// Auto marks an approval as auto mode's. It holds what the two limits
+// are when the settings have none; the settings themselves are read as
+// it approves.
 type Auto struct{ MaxOpen, PerHour int }
+
+// settingTx reads a whole number setting in a transaction; def when it is not set.
+func settingTx(tx *sql.Tx, key string, def int) (int, error) {
+	var v string
+	switch err := tx.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v); {
+	case errors.Is(err, sql.ErrNoRows):
+		return def, nil
+	case err != nil:
+		return 0, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return 0, fmt.Errorf("the setting %s is %q, not a number", key, v)
+	}
+	return n, nil
+}
 
 // autoWhere is what an incident must be for auto mode to send it: one
 // triage called a bug in the code, covered by no rule that triage
@@ -795,17 +825,35 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 			return ErrState
 		}
 		if auto != nil {
+			// Whatever cannot be read stops it: auto mode sends nothing
+			// it is not sure it may.
 			var ok, open, hour int
 			var mode string
-			tx.QueryRow(`SELECT value FROM settings WHERE key=?`, KeyAutoMode).Scan(&mode)
-			tx.QueryRow(`SELECT count(*) FROM incidents i WHERE i.id=? AND `+autoWhere+`
-				AND (SELECT repo FROM sources s WHERE s.id=i.source_id)=?`, incidentID, d.Repo).Scan(&ok)
+			if err := tx.QueryRow(`SELECT value FROM settings WHERE key=?`, KeyAutoMode).Scan(&mode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err := tx.QueryRow(`SELECT count(*) FROM incidents i WHERE i.id=? AND `+autoWhere+`
+				AND (SELECT repo FROM sources s WHERE s.id=i.source_id)=?`, incidentID, d.Repo).Scan(&ok); err != nil {
+				return err
+			}
 			if mode != "on" || ok != 1 {
 				return ErrState
 			}
-			tx.QueryRow(`SELECT count(*) FROM incidents WHERE state IN (?,?)`, StateApproved, StateSent).Scan(&open)
-			tx.QueryRow(`SELECT count(*) FROM dispatches WHERE created_at>?`, now()-3600).Scan(&hour)
-			if open >= auto.MaxOpen || hour >= auto.PerHour {
+			maxOpen, err := settingTx(tx, KeyAutoMaxOpen, auto.MaxOpen)
+			if err != nil {
+				return err
+			}
+			perHour, err := settingTx(tx, KeyAutoPerHour, auto.PerHour)
+			if err != nil {
+				return err
+			}
+			if err := tx.QueryRow(`SELECT count(*) FROM incidents WHERE state IN (?,?)`, StateApproved, StateSent).Scan(&open); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(`SELECT count(*) FROM dispatches WHERE created_at>?`, now()-3600).Scan(&hour); err != nil {
+				return err
+			}
+			if open >= maxOpen || hour >= perHour {
 				return ErrAutoFull
 			}
 		}
