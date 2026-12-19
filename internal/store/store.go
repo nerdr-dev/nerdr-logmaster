@@ -632,9 +632,12 @@ func (s *Store) AddToRule(incidentID, ruleID int64) error {
 		if !contains(decidable, state) {
 			return ErrState
 		}
-		var scope int64
-		if err := tx.QueryRow(`SELECT source_id FROM rules WHERE id=?`, ruleID).Scan(&scope); err != nil {
-			return fmt.Errorf("the rule is gone")
+		// The rule must be in force still, and one for this source: the
+		// page it was confirmed on may be old.
+		var scope, src int64
+		if err := tx.QueryRow(`SELECT r.source_id, i.source_id FROM rules r, incidents i
+			WHERE r.id=? AND i.id=? AND r.source_id IN (0, i.source_id) AND (r.expires_at=0 OR r.expires_at>?)`, ruleID, incidentID, now()).Scan(&scope, &src); err != nil {
+			return errors.New("the rule is gone or has expired")
 		}
 		return attach(tx, ruleID, scope, fp)
 	})

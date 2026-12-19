@@ -240,7 +240,7 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 		d["Review"] = s.Store.Setting(engine.KeyNerdrReview, "0") == "1"
 	}
 	if inc.SuggestedRuleID != 0 {
-		if rule, err := s.Store.Rule(inc.SuggestedRuleID); err == nil {
+		if rule, err := s.Store.Rule(inc.SuggestedRuleID); err == nil && (rule.ExpiresAt == 0 || rule.ExpiresAt > time.Now().Unix()) {
 			d["Suggested"] = rule
 		}
 	}

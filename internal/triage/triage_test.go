@@ -214,6 +214,8 @@ func TestCodexAndOpencodeCommands(t *testing.T) {
 	quoted, _ := json.Marshal(answer)
 	t.Setenv("OPENCODE_PERMISSION", `{"bash":"allow"}`)
 	t.Setenv("OPENCODE_CONFIG_CONTENT", `{"permission":{"edit":"allow"}}`)
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-not-to-be-used")
+	t.Setenv("GROQ_API_KEY", "not-this-either")
 	for agent, out := range map[string]string{
 		"codex":    `{"type":"item.completed","item":{"type":"agent_message","text":` + string(quoted) + `}}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":7,"output_tokens":3}}`,
 		"opencode": `{"type":"step_start","part":{}}` + "\n" + `{"type":"text","part":{"text":` + string(quoted) + `}}` + "\n" + `{"type":"step_finish","part":{"tokens":{"input":7,"output":3}}}`,
@@ -242,6 +244,9 @@ func TestCodexAndOpencodeCommands(t *testing.T) {
 		}
 		if agent == "opencode" {
 			env, _ := os.ReadFile(filepath.Join(dir, "env"))
+			if strings.Contains(string(env), "API_KEY") || !strings.Contains(string(env), "HOME=") {
+				t.Error("opencode was given a provider's key from the environment, or no HOME")
+			}
 			if !strings.Contains(string(env), "OPENCODE_PERMISSION="+opencodePermission) || strings.Contains(string(env), `"bash":"allow"`) || strings.Contains(string(env), "OPENCODE_CONFIG_CONTENT") {
 				t.Error("opencode was run with permissions of the user's environment")
 			}

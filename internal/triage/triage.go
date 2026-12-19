@@ -139,6 +139,19 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 var apiKeys = map[string]bool{"ANTHROPIC_API_KEY": true, "ANTHROPIC_AUTH_TOKEN": true, "OPENAI_API_KEY": true, "CODEX_API_KEY": true}
 
+// plainEnv says whether name is a variable a program needs to run, find
+// its files and reach the network, and nothing a provider is chosen or
+// paid by.
+func plainEnv(name string) bool {
+	switch name {
+	case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TMPDIR", "TZ",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS":
+		return true
+	}
+	return strings.HasPrefix(name, "LC_") || strings.HasPrefix(name, "XDG_")
+}
+
 // Triage judges in with agent, and with model when it is not empty: the
 // agent's own model otherwise.
 func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result, error) {
@@ -243,9 +256,12 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 		// copilot takes another provider, a command to get a key with,
 		// skills and more from its environment: of its own variables
 		// only the sign-in token goes with it.
-		// Nor do opencode's own, which can give permissions back.
+		// opencode takes permissions from its own variables and keys
+		// for the API of any provider from theirs: it gets only what a
+		// program needs to run. The providers set up in opencode itself
+		// are what it then has, a key stored there included.
 		if apiKeys[name] || (agent == "copilot" && strings.HasPrefix(name, "COPILOT_") && name != "COPILOT_GITHUB_TOKEN") ||
-			(agent == "opencode" && strings.HasPrefix(name, "OPENCODE_")) {
+			(agent == "opencode" && !plainEnv(name)) {
 			continue
 		}
 		cmd.Env = append(cmd.Env, kv)

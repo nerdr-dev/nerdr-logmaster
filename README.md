@@ -40,8 +40,10 @@ loggmaster gets no contact. A nerdr must be running for the folder.
 one run per new kind of error, with the sign-in you already have in the
 command. No window is shown: the answer is read by loggmaster, and the
 agent you see working is the one nerdr starts in the fix tab, which can be
-any agent nerdr has. No API key is used, and an `ANTHROPIC_API_KEY` or
-`OPENAI_API_KEY` in the environment is not passed on to the agent.
+any agent nerdr has. No API key in the environment is used: an
+`ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is not passed on to the agent, and
+`opencode` gets no provider's key from the environment at all. `opencode`
+uses the providers you set up in it, a key you stored there included.
 
 Log text is written by whoever gets the service to log something, so what
 the triage agent has at hand while it reads matters:

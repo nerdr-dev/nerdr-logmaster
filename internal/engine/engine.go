@@ -81,6 +81,11 @@ type Engine struct {
 	// source.New: for tests.
 	Open func(src store.Source) (source.Source, error)
 
+	// nerdrMu makes one thing at a time of what reads nerdr's state and
+	// writes it to the dispatches: the round and the events run side by
+	// side, and an older picture written after a newer one would undo it.
+	nerdrMu sync.Mutex
+
 	mu           sync.Mutex
 	polling      map[int64]bool
 	triageAfter  time.Time // triage rests until then, after an error
@@ -662,6 +667,8 @@ func (e *Engine) failDispatch(d store.Dispatch, why string) {
 // nothing is sent and nothing given up, since a tab may be there that we
 // have not seen, and giving up lets a person send the same task again.
 func (e *Engine) dispatch(ctx context.Context) {
+	e.nerdrMu.Lock()
+	defer e.nerdrMu.Unlock()
 	ds, err := e.Store.Dispatches(0, store.DispatchPending, store.DispatchRequested)
 	if err != nil {
 		return
@@ -863,6 +870,8 @@ func (e *Engine) applyState(ctx context.Context, tabs []nerdr.Tab) {
 
 // HandleEvent takes what nerdr tells us.
 func (e *Engine) HandleEvent(ctx context.Context, ev nerdr.Event) {
+	e.nerdrMu.Lock()
+	defer e.nerdrMu.Unlock()
 	switch ev.Event {
 	case nerdr.Connected, "lost":
 		e.reconcile(ctx)

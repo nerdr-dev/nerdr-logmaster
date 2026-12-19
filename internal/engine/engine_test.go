@@ -1029,3 +1029,32 @@ func TestOldTabsDoNotReopen(t *testing.T) {
 	}
 	one(t, e, store.StateClosed)
 }
+
+// A suggested rule that ran out while the error's page stood open is not
+// confirmed: the error would be let go again at once.
+func TestExpiredSuggestionIsRefused(t *testing.T) {
+	e, tr, _, src := setup(t)
+	ctx := context.Background()
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR upstream billing timed out")})
+	e.Tick(ctx)
+	first := one(t, e, store.StateProposed)
+	if err := e.Store.Reject(first.ID, "the supplier's fault", false, time.Now().Unix()+2); err != nil {
+		t.Fatal(err)
+	}
+	tr.fn = func(in triage.Input) triage.Result {
+		return triage.Result{Verdict: triage.Operational, Title: "The same problem", RuleID: in.Rules[0].ID}
+	}
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR billing upstream: deadline exceeded")})
+	e.Tick(ctx)
+	variant := one(t, e, store.StateProposed)
+	if variant.SuggestedRuleID == 0 {
+		t.Fatal("no rule was suggested")
+	}
+	time.Sleep(2100 * time.Millisecond)
+	if err := e.Store.AddToRule(variant.ID, variant.SuggestedRuleID); err == nil {
+		t.Fatal("an expired rule was confirmed")
+	}
+	if got, _ := e.Store.Incident(variant.ID); got.State != store.StateProposed {
+		t.Fatalf("the error is %s, want still proposed", got.State)
+	}
+}

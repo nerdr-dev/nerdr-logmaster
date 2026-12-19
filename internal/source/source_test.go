@@ -312,3 +312,28 @@ func TestFileSearchSaysWhatItDidNotRead(t *testing.T) {
 		t.Fatalf("a time within what was read: %d entries, more %v", len(found), more)
 	}
 }
+
+// Where the read starts just behind a line's end, the first line is
+// whole and is read; where it starts inside a line, that line is left.
+func TestFileReadFromALineStart(t *testing.T) {
+	defer func(n int64) { fileMaxRead = n }(fileMaxRead)
+	whole := "2026-12-19T10:00:01Z ERROR the first whole one\n2026-12-19T10:00:02Z ERROR the second\n"
+	for name, before := range map[string]string{
+		"at a line's start": "2026-12-19T09:00:00Z ERROR before\n",
+		"inside a line":     "2026-12-19T09:00:00Z ERROR before\n2026-12-19T09:30:00Z ERROR cut in t",
+	} {
+		p := filepath.Join(t.TempDir(), "app.log")
+		tail := whole
+		want := 2
+		if name == "inside a line" {
+			tail = "wo\n" + whole
+		}
+		os.WriteFile(p, []byte(before+tail), 0o644)
+		fileMaxRead = int64(len(tail))
+		src, _ := New(Config{Kind: "file", URL: p})
+		es, _, err := src.Search(context.Background(), Query{From: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)})
+		if err != nil || len(es) != want || !strings.Contains(es[0].Line+es[len(es)-1].Line, "the first whole one") {
+			t.Errorf("%s: %d lines, want %d with the first whole one: %v %+v", name, len(es), want, err, es)
+		}
+	}
+}

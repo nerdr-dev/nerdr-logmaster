@@ -167,6 +167,11 @@ var reLineTS = regexp.MustCompile(`^\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?
 // is left out, and with skipFirst the first one, for an offset that may
 // stand in the middle of a line.
 func (f *file) read(fh *os.File, off int64, skipFirst bool) (out []logs.Entry, n int64, tail []byte, err error) {
+	// An offset just behind a line's end cut no line in two: the first
+	// line from it is whole, and read.
+	if skipFirst && off > 0 && stands(fh, off, []byte("\n")) {
+		skipFirst = false
+	}
 	if _, err := fh.Seek(off, io.SeekStart); err != nil {
 		return nil, 0, nil, err
 	}
