@@ -259,3 +259,21 @@ func TestRedactEscapedOnCutLine(t *testing.T) {
 		t.Errorf("gave %s", out)
 	}
 }
+
+// A value that ends in a backslash ends all the same, and the secret
+// after it on the line goes too.
+func TestRedactEscapedEndsInBackslash(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="password=\"abc\\\\\" token=\"sensitive tail\""`,
+		`level=error msg="password=\"abc\\\\\" note=\"x\" token=\"sensitive tail\""`,
+		`level=error msg="password=\"abc\\\"def\\\\\" token=\"sensitive tail\""`,
+		`level=error msg="password=\"abc" token="sensitive tail"`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || strings.Contains(out, "abc") || strings.Contains(out, "def") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+	if out := Redact(`msg="password=\"abc\\\\\" user=kim"`); strings.Contains(out, "abc") || !strings.Contains(out, "user=kim") {
+		t.Errorf("the next field went too: %s", out)
+	}
+}

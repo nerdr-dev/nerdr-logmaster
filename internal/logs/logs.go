@@ -241,10 +241,14 @@ const secretName = `(?:[a-z0-9]+[_-])*(?:pass(?:word|wd)?|pwd|secret|token|api[_
 var reEscapedSecret = regexp.MustCompile(`(?i)\b` + secretName + `(?:\\*["'])?\s*[:=]\s*(\\+)(["'])`)
 
 // redactEscaped redacts the secrets whose value opens with an escaped
-// quote. Such a value ends at the same quote behind as many backslashes
-// as the opening one: a quote inside it has more. With no such end on
-// the line (a line cut short, or a value that ends in a backslash) it
-// goes to the end of the line.
+// quote. With depth backslashes before that quote, each backslash the
+// value itself has before a quote stands as depth+1 here: the value ends
+// at the same quote behind depth backslashes and an even number of the
+// value's own, which is a value that ends in backslashes, where an odd
+// number is a quote inside it. With no such end on the line (a line cut
+// short), or with a quote behind fewer backslashes first (the field
+// around the value ended before the value did), it goes to the end of
+// the line.
 func redactEscaped(s string) string {
 	var b strings.Builder
 	for {
@@ -257,16 +261,17 @@ func redactEscaped(s string) string {
 		b.WriteString(s[:m[2]])
 		b.WriteString("<redacted>")
 		end, run := -1, 0
+	scan:
 		for i := m[1]; i < len(s) && s[i] != '\n'; i++ {
 			switch {
 			case s[i] == '\\':
 				run++
 				continue
-			case s[i] == quote && run == depth:
+			case s[i] == quote && run < depth:
+				break scan
+			case s[i] == quote && (run-depth)%(2*(depth+1)) == 0:
 				end = i + 1
-			}
-			if end >= 0 {
-				break
+				break scan
 			}
 			run = 0
 		}
