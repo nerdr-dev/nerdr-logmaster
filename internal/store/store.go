@@ -557,11 +557,11 @@ func (s *Store) Samples(incidentID int64) ([]Sample, error) {
 
 // Triaged stores triage's judgement of an incident still waiting for it.
 func (s *Store) Triaged(id int64, state, verdict, title, reason string, suggestedRule int64) error {
-	// A rule deleted while the agent judged is not written back: the
-	// error then stays new, and is judged again without that rule.
+	// A rule deleted, or run out, while the agent judged is not written
+	// back: the error then stays new, and is judged again without it.
 	_, err := s.db.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, suggested_rule_id=? WHERE id=? AND state=?
-		AND (?=0 OR EXISTS(SELECT 1 FROM rules WHERE id=?))`,
-		state, verdict, title, reason, suggestedRule, id, StateNew, suggestedRule, suggestedRule)
+		AND (?=0 OR EXISTS(SELECT 1 FROM rules WHERE id=? AND (expires_at=0 OR expires_at>?)))`,
+		state, verdict, title, reason, suggestedRule, id, StateNew, suggestedRule, suggestedRule, now())
 	return err
 }
 
@@ -731,7 +731,10 @@ func (s *Store) DeleteRule(id int64) error {
 func (s *Store) ExpireRules() error {
 	return s.tx(func(tx *sql.Tx) error {
 		held, err := suppressedBy(tx, `expires_at<>0 AND expires_at<=?`, now())
-		if err != nil || len(held) == 0 {
+		if err != nil {
+			return err
+		}
+		if err := unsuggest(tx, `expires_at<>0 AND expires_at<=?`, now()); err != nil || len(held) == 0 {
 			return err
 		}
 		return rematch(tx, held)
@@ -782,17 +785,24 @@ func rematch(tx *sql.Tx, incidents []held) error {
 	return nil
 }
 
+// unsuggest sends the errors triage held up against one of the rules
+// that where selects back to triage: what an error was called with the
+// rule in sight is no verdict without it, and must neither let auto mode
+// send it nor leave it pointing at a rule no one is shown.
+func unsuggest(tx *sql.Tx, where string, args ...any) error {
+	_, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0, auto_would=0,
+		state=CASE WHEN state='`+StateProposed+`' THEN '`+StateNew+`' ELSE state END
+		WHERE suggested_rule_id IN (SELECT id FROM rules WHERE `+where+`)`, args...)
+	return err
+}
+
 func releaseRules(tx *sql.Tx, where string, args ...any) error {
 	sub := `(SELECT id FROM rules WHERE ` + where + `)`
 	held, err := suppressedBy(tx, where, args...)
 	if err != nil {
 		return err
 	}
-	// An error triage held up against one of the rules is judged anew:
-	// what it was called with the rule in sight is no verdict without it,
-	// and must not let auto mode send it.
-	if _, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0, auto_would=0,
-		state=CASE WHEN state='`+StateProposed+`' THEN '`+StateNew+`' ELSE state END WHERE suggested_rule_id IN `+sub, args...); err != nil {
+	if err := unsuggest(tx, where, args...); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM rule_fingerprints WHERE rule_id IN `+sub, args...); err != nil {

@@ -227,3 +227,16 @@ func TestRedactQuotedInsideQuoted(t *testing.T) {
 		t.Errorf("the next field went too: %s", out)
 	}
 }
+
+// JSON inside a quoted field, and a quote escaped twice inside a value.
+func TestRedactEscapedTwice(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="{\"password\":\"sensitive tail\"}"`,
+		`level=error msg="password=\"abc\\\"sensitive-tail\""`,
+		`level=error msg="{\"password\":\"sensitive tail`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+}

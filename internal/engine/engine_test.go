@@ -1437,3 +1437,41 @@ func TestRuleGoneSendsSuggestedBackToTriage(t *testing.T) {
 		t.Fatalf("%d agent runs after the rule went, want 2", tr.calls-before)
 	}
 }
+
+// A suggested rule that runs out, after triage or while the agent runs,
+// leaves no error pointing at it: the error is judged anew.
+func TestSuggestedRuleRunsOut(t *testing.T) {
+	for name, during := range map[string]bool{"after triage": false, "during triage": true} {
+		e, tr, _, src := setup(t)
+		ctx := context.Background()
+		e.Ingest(src, []logs.Entry{entry("api", "ERROR upstream billing timed out")})
+		e.Tick(ctx)
+		if err := e.Store.Reject(one(t, e, store.StateProposed).ID, "the supplier's fault", false, time.Now().Unix()+2); err != nil {
+			t.Fatal(err)
+		}
+		tr.fn = func(in triage.Input) triage.Result {
+			if len(in.Rules) == 0 {
+				return triage.Result{Verdict: triage.Unknown, Title: "Judged without the rule"}
+			}
+			if during {
+				time.Sleep(2100 * time.Millisecond)
+			}
+			return triage.Result{Verdict: triage.CodeBug, Title: "The same problem", RuleID: in.Rules[0].ID}
+		}
+		e.Ingest(src, []logs.Entry{entry("api", "ERROR billing upstream: deadline exceeded")})
+		e.Tick(ctx)
+		if !during {
+			if one(t, e, store.StateProposed).SuggestedRuleID == 0 {
+				t.Fatalf("%s: no rule was suggested", name)
+			}
+			time.Sleep(2100 * time.Millisecond)
+		}
+		e.Tick(ctx)
+		e.Tick(ctx)
+		for _, inc := range mustIncidents(t, e) {
+			if inc.SuggestedRuleID != 0 || inc.State != store.StateProposed || inc.Title != "Judged without the rule" {
+				t.Errorf("%s: error %d is %s, %q, rule %d", name, inc.ID, inc.State, inc.Title, inc.SuggestedRuleID)
+			}
+		}
+	}
+}
