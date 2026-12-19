@@ -46,7 +46,9 @@ type Source struct {
 	TokenEnv     string
 	Tenant       string
 	ServiceLabel string
-	Repo         string // the repository nerdr fixes its errors in
+	Repo         string // the repositories its errors are fixed in when the logs and the map name none; comma separated
+	RepoLabel    string // the label of a log stream that names the repository (Loki)
+	RepoMap      string // lines of "service pattern = repo, repo": which repositories a service's errors are fixed in
 	MinLevel     string
 	PollSeconds  int
 	Enabled      bool
@@ -78,6 +80,7 @@ type Incident struct {
 	Regression      bool
 	AutoWould       bool // auto mode would have sent it (shadow mode)
 	MergedAt        int64
+	Repo            string // the repository the log's own labels named, when the source has a repo label
 }
 
 type Sample struct {
@@ -102,7 +105,7 @@ type Dispatch struct {
 	IncidentID  int64
 	Attempt     int
 	Branch      string
-	Repo        string
+	Repo        string // the repositories of the tab, comma separated
 	Agent       string
 	Model       string
 	Task        string
@@ -132,7 +135,8 @@ CREATE TABLE IF NOT EXISTS sources(
   service_label TEXT NOT NULL DEFAULT '', repo TEXT NOT NULL DEFAULT '', min_level TEXT NOT NULL DEFAULT 'error',
   poll_seconds INTEGER NOT NULL DEFAULT 30, enabled INTEGER NOT NULL DEFAULT 1, auto INTEGER NOT NULL DEFAULT 0,
   task_template TEXT NOT NULL DEFAULT '', cursor TEXT NOT NULL DEFAULT '', last_poll_at INTEGER NOT NULL DEFAULT 0,
-  last_error TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 0);
+  last_error TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 0,
+  repo_label TEXT NOT NULL DEFAULT '', repo_map TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS incidents(
   id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, fingerprint TEXT NOT NULL, service TEXT NOT NULL DEFAULT '',
   level TEXT NOT NULL DEFAULT '', template TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
@@ -140,6 +144,7 @@ CREATE TABLE IF NOT EXISTS incidents(
   suggested_rule_id INTEGER NOT NULL DEFAULT 0, rule_id INTEGER NOT NULL DEFAULT 0,
   count INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
   regression INTEGER NOT NULL DEFAULT 0, auto_would INTEGER NOT NULL DEFAULT 0, merged_at INTEGER NOT NULL DEFAULT 0,
+  repo TEXT NOT NULL DEFAULT '',
   UNIQUE(source_id, fingerprint));
 CREATE INDEX IF NOT EXISTS incidents_state ON incidents(state, last_seen);
 CREATE TABLE IF NOT EXISTS samples(
@@ -174,6 +179,17 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	// Columns added since the first version, for a database made by it.
+	for _, col := range []string{
+		`sources ADD COLUMN repo_label TEXT NOT NULL DEFAULT ''`,
+		`sources ADD COLUMN repo_map TEXT NOT NULL DEFAULT ''`,
+		`incidents ADD COLUMN repo TEXT NOT NULL DEFAULT ''`,
+	} {
+		if _, err := db.Exec(`ALTER TABLE ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	return &Store{db: db}, nil
 }
@@ -245,14 +261,14 @@ func (s *Store) SetSettings(values map[string]string) error {
 
 // ---- sources ----
 
-const sourceCols = `id,name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,cursor,last_poll_at,last_error,version`
+const sourceCols = `id,name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,cursor,last_poll_at,last_error,version,repo_label,repo_map`
 
 type scanner interface{ Scan(...any) error }
 
 func scanSource(r scanner) (Source, error) {
 	var x Source
 	err := r.Scan(&x.ID, &x.Name, &x.Kind, &x.URL, &x.Query, &x.TokenEnv, &x.Tenant, &x.ServiceLabel, &x.Repo, &x.MinLevel,
-		&x.PollSeconds, &x.Enabled, &x.Auto, &x.TaskTemplate, &x.Cursor, &x.LastPollAt, &x.LastError, &x.Version)
+		&x.PollSeconds, &x.Enabled, &x.Auto, &x.TaskTemplate, &x.Cursor, &x.LastPollAt, &x.LastError, &x.Version, &x.RepoLabel, &x.RepoMap)
 	return x, err
 }
 
@@ -283,9 +299,9 @@ func (s *Store) Source(id int64) (Source, error) {
 // recorded after it.
 func (s *Store) SaveSource(x Source) (int64, error) {
 	if x.ID == 0 {
-		r, err := s.db.Exec(`INSERT INTO sources(name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
-			x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate)
+		r, err := s.db.Exec(`INSERT INTO sources(name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,repo_label,repo_map)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
+			x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap)
 		if err != nil {
 			return 0, err
 		}
@@ -293,9 +309,9 @@ func (s *Store) SaveSource(x Source) (int64, error) {
 	}
 	_, err := s.db.Exec(`UPDATE sources SET version=version+1,
 		cursor=CASE WHEN kind=? AND url=? THEN cursor ELSE '' END,
-		name=?,kind=?,url=?,query=?,token_env=?,tenant=?,service_label=?,repo=?,min_level=?,poll_seconds=?,enabled=?,auto=?,task_template=?,last_error=''
+		name=?,kind=?,url=?,query=?,token_env=?,tenant=?,service_label=?,repo=?,min_level=?,poll_seconds=?,enabled=?,auto=?,task_template=?,repo_label=?,repo_map=?,last_error=''
 		WHERE id=?`, x.Kind, x.URL, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
-		x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.ID)
+		x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap, x.ID)
 	return x.ID, err
 }
 
@@ -396,13 +412,13 @@ func (s *Store) RecordPoll(src Source, occs []Occurrence, cursor *string, cooldo
 // ---- incidents ----
 
 const incidentCols = `i.id,i.source_id,coalesce(s.name,''),i.fingerprint,i.service,i.level,i.template,i.title,i.state,i.verdict,i.reason,
-	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,i.regression,i.auto_would,i.merged_at`
+	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,i.regression,i.auto_would,i.merged_at,i.repo`
 const incidentFrom = ` FROM incidents i LEFT JOIN sources s ON s.id=i.source_id `
 
 func scanIncident(r scanner) (Incident, error) {
 	var x Incident
 	err := r.Scan(&x.ID, &x.SourceID, &x.SourceName, &x.Fingerprint, &x.Service, &x.Level, &x.Template, &x.Title, &x.State, &x.Verdict,
-		&x.Reason, &x.SuggestedRuleID, &x.RuleID, &x.Count, &x.FirstSeen, &x.LastSeen, &x.Regression, &x.AutoWould, &x.MergedAt)
+		&x.Reason, &x.SuggestedRuleID, &x.RuleID, &x.Count, &x.FirstSeen, &x.LastSeen, &x.Regression, &x.AutoWould, &x.MergedAt, &x.Repo)
 	return x, err
 }
 
@@ -455,6 +471,7 @@ func (s *Store) StateCounts() map[string]int {
 // Occurrence is what one poll saw of one fingerprint.
 type Occurrence struct {
 	Fingerprint, Service, Level, Template, Sample string
+	Repo                                          string // what the log's own labels name as the repository; "" when none
 	Count                                         int64
 	First, Last                                   int64
 }
@@ -476,8 +493,8 @@ func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) er
 			if ruleID != 0 {
 				state = StateSuppressed
 			}
-			r, err := tx.Exec(`INSERT INTO incidents(source_id,fingerprint,service,level,template,state,rule_id,count,first_seen,last_seen)
-				VALUES(?,?,?,?,?,?,?,?,?,?)`, sourceID, o.Fingerprint, o.Service, o.Level, o.Template, state, ruleID, o.Count, o.First, o.Last)
+			r, err := tx.Exec(`INSERT INTO incidents(source_id,fingerprint,service,level,template,state,rule_id,count,first_seen,last_seen,repo)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?)`, sourceID, o.Fingerprint, o.Service, o.Level, o.Template, state, ruleID, o.Count, o.First, o.Last, o.Repo)
 			if err != nil {
 				return err
 			}
@@ -487,6 +504,11 @@ func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) er
 		default:
 			if _, err := tx.Exec(`UPDATE incidents SET count=count+?, last_seen=max(last_seen,?), first_seen=min(first_seen,?) WHERE id=?`, o.Count, o.Last, o.First, id); err != nil {
 				return err
+			}
+			if o.Repo != "" {
+				if _, err := tx.Exec(`UPDATE incidents SET repo=? WHERE id=?`, o.Repo, id); err != nil {
+					return err
+				}
 			}
 			if state == StateMerged && o.Last > mergedAt+int64(cooldown.Seconds()) {
 				// Back, as a regression: to the error list, unless a rule
@@ -794,7 +816,13 @@ const (
 // Auto marks an approval as auto mode's. It holds what the two limits
 // are when the settings have none; the settings themselves are read as
 // it approves.
-type Auto struct{ MaxOpen, PerHour int }
+type Auto struct {
+	MaxOpen, PerHour int
+	// SourceVersion is the version of the source the repositories and
+	// the task were worked out from: a source changed since is not sent
+	// from on what it was.
+	SourceVersion int64
+}
 
 // settingTx reads a whole number setting in a transaction; def when it is not set.
 func settingTx(tx *sql.Tx, key string, def int) (int, error) {
@@ -816,7 +844,7 @@ func settingTx(tx *sql.Tx, key string, def int) (int, error) {
 // triage called a bug in the code, covered by no rule that triage
 // suggested, not a regression, from a source that allows it.
 const autoWhere = `i.state='` + StateProposed + `' AND i.verdict='code_bug' AND i.suggested_rule_id=0 AND i.regression=0
-	AND EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1 AND s.repo<>'')`
+	AND EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1)`
 
 // AutoCandidates lists what auto mode may send, the longest waiting
 // first. With unmarked, only those shadow mode has not marked yet.
@@ -871,7 +899,7 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 				return err
 			}
 			if err := tx.QueryRow(`SELECT count(*) FROM incidents i WHERE i.id=? AND `+autoWhere+`
-				AND (SELECT repo FROM sources s WHERE s.id=i.source_id)=?`, incidentID, d.Repo).Scan(&ok); err != nil {
+				AND (SELECT version FROM sources s WHERE s.id=i.source_id)=?`, incidentID, auto.SourceVersion).Scan(&ok); err != nil {
 				return err
 			}
 			if mode != "on" || ok != 1 {

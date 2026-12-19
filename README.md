@@ -4,7 +4,8 @@ Loggmaster reads logs, finds errors, has an agent triage which of them are
 bugs in the code, and sends those you approve to [nerdr](https://nerdr.app),
 which fixes them.
 
-- **Sources:** Loki and log files. Each source names the repo where its errors are to be fixed.
+- **Sources:** Loki and log files. One source can watch many repos.
+- **Repos:** For each error the repos to fix it in come from a label of the log stream, else from the source's map of services to repos, else from the source's default. nerdr makes one tab with all of them, and you can change them when you approve.
 - **Grouping:** The same error is listed once, though IDs, numbers, times and names in its text vary.
 - **Triage:** An agent (`claude`) triages each new kind of error: a code bug, operational, not an error, or unsure.
 - **Error list:** You approve (the error goes to nerdr) or reject (the error goes into the do-not-fix list).

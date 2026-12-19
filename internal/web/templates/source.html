@@ -37,10 +37,17 @@
     <div><label for="tenant">Tenant (X-Scope-OrgID)</label><input type="text" id="tenant" name="tenant" value="{{.D.S.Tenant}}"></div>
   </div>
 
-  <label for="repo">Repo in nerdr</label>
-  <input type="text" id="repo" name="repo" value="{{.D.S.Repo}}" list="repos">
-  <datalist id="repos">{{range .D.Repos}}<option value="{{.}}">{{end}}</datalist>
-  <p class="hint">The repo nerdr makes a tab in when an error from this source is to be fixed. With no repo, errors cannot be sent.</p>
+  <h2>Which repos an error is fixed in</h2>
+  <p class="hint">A source can watch many repos. For each error the repos are found in this order: the repo label in the logs, the first line of the map that fits the service, the default. nerdr makes one tab with all of them.{{if .D.Repos}} nerdr knows: {{range $i, $r := .D.Repos}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}.{{end}}</p>
+  <div class="row">
+    <div><label for="repo_label">Repo label (Loki)</label><input type="text" id="repo_label" name="repo_label" value="{{.D.S.RepoLabel}}" placeholder="repo">
+      <p class="hint">A label of the log stream whose value is the repo's name in nerdr. Only stream labels are read, never the text of a log line.</p></div>
+    <div><label for="repo">Default repos</label><input type="text" id="repo" name="repo" value="{{.D.S.Repo}}" placeholder="api, shared">
+      <p class="hint">Used when neither the label nor the map names any. Several are separated by commas.</p></div>
+  </div>
+  <label for="repo_map">Service to repo map</label>
+  <textarea id="repo_map" name="repo_map" rows="5" style="min-height:0" placeholder="checkout = shop-backend&#10;web-* = shop-frontend, design-system&#10;* = platform">{{.D.S.RepoMap}}</textarea>
+  <p class="hint">One line per service: <code>service = repo, repo</code>. <code>*</code> in the service stands for any text. The first line that fits is used.</p>
 
   <label for="task_template">A task template of this source's own</label>
   <textarea id="task_template" name="task_template" rows="7" placeholder="{{.D.DefaultTemplate}}">{{.D.S.TaskTemplate}}</textarea>

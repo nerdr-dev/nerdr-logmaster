@@ -234,6 +234,8 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 	case store.StateNew, store.StateProposed, store.StateOther, store.StateFailed, store.StateClosed:
 		d["Decidable"] = true
 		d["Task"] = s.Engine.BuildTask(inc, src)
+		repos, from := engine.ReposFor(inc, src)
+		d["Repos"], d["ReposFrom"], d["Known"] = strings.Join(repos, ", "), from, s.Engine.Repos(r.Context())
 		d["Agent"] = s.Store.Setting(engine.KeyNerdrAgent, "")
 		d["Review"] = s.Store.Setting(engine.KeyNerdrReview, "0") == "1"
 	}
@@ -257,7 +259,7 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	msg := ""
 	switch r.PathValue("action") {
 	case "approve":
-		err = s.Engine.Approve(n, "user", r.FormValue("task"))
+		err = s.Engine.Approve(n, "user", r.FormValue("task"), r.FormValue("repos"))
 		msg = "Approved. The error is sent to nerdr."
 	case "reject":
 		reason := strings.TrimSpace(r.FormValue("reason"))
@@ -363,7 +365,8 @@ func (s *Server) sourceEdit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
 	f := func(k string) string { return strings.TrimSpace(r.FormValue(k)) }
 	src := store.Source{Name: f("name"), Kind: f("kind"), URL: f("url"), Query: f("query"), TokenEnv: f("token_env"), Tenant: f("tenant"),
-		ServiceLabel: f("service_label"), Repo: f("repo"), MinLevel: f("min_level"), Enabled: f("enabled") == "1", Auto: f("auto") == "1",
+		ServiceLabel: f("service_label"), Repo: f("repo"), RepoLabel: f("repo_label"),
+		RepoMap: strings.TrimSpace(strings.ReplaceAll(r.FormValue("repo_map"), "\r\n", "\n")), MinLevel: f("min_level"), Enabled: f("enabled") == "1", Auto: f("auto") == "1",
 		TaskTemplate: strings.TrimSpace(strings.ReplaceAll(r.FormValue("task_template"), "\r\n", "\n"))}
 	src.ID, _ = strconv.ParseInt(f("id"), 10, 64)
 	src.PollSeconds, _ = strconv.Atoi(f("poll_seconds"))
@@ -380,6 +383,13 @@ func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("unknown level")
 	default:
 		_, err = source.New(source.Config{Kind: src.Kind, URL: src.URL, Query: src.Query})
+	}
+	if err == nil {
+		var repos []string
+		if repos, err = engine.SplitRepos(src.Repo); err == nil {
+			src.Repo = strings.Join(repos, ", ")
+			err = engine.CheckRepoMap(src.RepoMap)
+		}
 	}
 	if err == nil {
 		if _, err = s.Store.SaveSource(src); err != nil && strings.Contains(err.Error(), "UNIQUE") {

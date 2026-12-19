@@ -21,6 +21,7 @@ type Entry struct {
 	Line    string
 	Stream  string // identifies the stream the line came from, for folding
 	Service string
+	Repo    string // the repository the stream's labels name, when the source has a label for it
 	Level   string // "", debug, info, warn, error, fatal
 
 	Message string // first line, or the message field of a JSON line

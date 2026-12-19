@@ -15,7 +15,7 @@
     <h2>About the error</h2>
     <dl class="facts">
       <dt>Source</dt><dd>{{.D.I.SourceName}}{{if .D.I.Service}} · {{.D.I.Service}}{{end}}</dd>
-      <dt>Repo</dt><dd>{{if .D.Src.Repo}}{{.D.Src.Repo}}{{else}}<span class="chip warn">not set</span> <a href="/sources/{{.D.Src.ID}}">set the repo</a>{{end}}</dd>
+      {{if .D.Decidable}}<dt>Repos</dt><dd>{{if .D.Repos}}{{.D.Repos}} <span class="hint">from {{.D.ReposFrom}}</span>{{else}}<span class="chip warn">none named</span> <a href="/sources/{{.D.Src.ID}}">set up repos for the source</a>{{end}}</dd>{{end}}
       <dt>Level</dt><dd>{{.D.I.Level}}</dd>
       <dt>Occurrences</dt><dd>{{.D.I.Count}}</dd>
       <dt>First seen</dt><dd>{{ts .D.I.FirstSeen}}</dd>
@@ -65,16 +65,15 @@
   {{if .D.Decidable}}
   <div class="panel">
     <h2>Approve and send to nerdr</h2>
-    {{if .D.Src.Repo}}
     <form method="post" action="/incident/{{.D.I.ID}}/approve">
+      <label for="repos">Repos</label>
+      <input type="text" id="repos" name="repos" value="{{.D.Repos}}" required placeholder="api, shared">
+      <p class="hint">{{if .D.Repos}}From {{.D.ReposFrom}}.{{else}}Nothing names a repo for this error: give one here, or <a href="/sources/{{.D.Src.ID}}">set up repos for the source</a>.{{end}} Several are separated by commas; nerdr makes one tab with all of them.{{if .D.Known}} nerdr knows: {{range $i, $r := .D.Known}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}.{{end}}</p>
       <label for="task">The task the agent gets</label>
       <textarea id="task" name="task" rows="16">{{.D.Task}}</textarea>
-      <p class="hint">Built from the task template. You can change the text before you send it. nerdr makes a tab in <b>{{.D.Src.Repo}}</b>{{if .D.Agent}} with the agent <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} and is asked for a code review when the agent is done{{end}}.</p>
+      <p class="hint">Built from the task template. You can change the text before you send it. nerdr makes the tab{{if .D.Agent}} with the agent <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} and is asked for a code review when the agent is done{{end}}.</p>
       <div class="actions"><button class="primary">Approve and send</button></div>
     </form>
-    {{else}}
-    <p>The source <b>{{.D.Src.Name}}</b> has no repo, so nerdr does not know where the error is to be fixed. <a href="/sources/{{.D.Src.ID}}">Set the source's repo</a>.</p>
-    {{end}}
   </div>
 
   <div class="panel">

@@ -10,12 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"loggmaster/internal/logs"
 	"loggmaster/internal/nerdr"
@@ -112,7 +115,7 @@ func (e *Engine) Tick(ctx context.Context) {
 // ---- reading logs ----
 
 func sourceConfig(s store.Source) source.Config {
-	return source.Config{Kind: s.Kind, URL: s.URL, Query: s.Query, TokenEnv: s.TokenEnv, Tenant: s.Tenant, ServiceLabel: s.ServiceLabel}
+	return source.Config{Kind: s.Kind, URL: s.URL, Query: s.Query, TokenEnv: s.TokenEnv, Tenant: s.Tenant, ServiceLabel: s.ServiceLabel, RepoLabel: s.RepoLabel}
 }
 
 func (e *Engine) pollDue(ctx context.Context) {
@@ -217,6 +220,9 @@ func (e *Engine) group(src store.Source, entries []logs.Entry) []store.Occurrenc
 		g := groups[fp]
 		if g == nil {
 			g = &store.Occurrence{Fingerprint: fp, Service: en.Service, Level: en.Level, Template: template, First: ts}
+			if reRepo.MatchString(en.Repo) {
+				g.Repo = en.Repo
+			}
 			groups[fp] = g
 			order = append(order, fp)
 		}
@@ -404,6 +410,78 @@ func nearestRules(rules []store.Rule, template string) []triage.Rule {
 // rePlainName is a service name that is a name and nothing more.
 var rePlainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,49}$`)
 
+// reRepo is a repository's name as nerdr knows it.
+var reRepo = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
+
+// SplitRepos gives the repository names in a comma separated list, each
+// once, in the order given; err names the first that is no name.
+func SplitRepos(list string) (repos []string, err error) {
+	for _, r := range strings.FieldsFunc(list, func(c rune) bool { return c == ',' || unicode.IsSpace(c) }) {
+		if !reRepo.MatchString(r) {
+			return nil, fmt.Errorf("%q is not the name of a repo", r)
+		}
+		if !slices.Contains(repos, r) {
+			repos = append(repos, r)
+		}
+	}
+	return repos, nil
+}
+
+// repoMap reads a source's map of services to repositories: lines of
+// "pattern = repo, repo", where * in the pattern stands for any text.
+// Empty lines and lines that start with # are skipped.
+func repoMap(text string) (patterns []string, repos [][]string, err error) {
+	for i, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		pat, list, ok := strings.Cut(line, "=")
+		pat = strings.TrimSpace(pat)
+		rs, rerr := SplitRepos(list)
+		switch {
+		case !ok || pat == "":
+			return nil, nil, fmt.Errorf("line %d of the repo map is not \"service = repo\"", i+1)
+		case rerr != nil:
+			return nil, nil, fmt.Errorf("line %d of the repo map: %w", i+1, rerr)
+		case len(rs) == 0:
+			return nil, nil, fmt.Errorf("line %d of the repo map names no repo", i+1)
+		}
+		if _, merr := path.Match(pat, ""); merr != nil {
+			return nil, nil, fmt.Errorf("line %d of the repo map: the pattern %q is not valid", i+1, pat)
+		}
+		patterns, repos = append(patterns, pat), append(repos, rs)
+	}
+	return patterns, repos, nil
+}
+
+// CheckRepoMap says what is wrong with a repo map, if anything.
+func CheckRepoMap(text string) error {
+	_, _, err := repoMap(text)
+	return err
+}
+
+// ReposFor gives the repositories an error is to be fixed in, and where
+// that was found: what the log's own labels named, else the first line
+// of the source's map that fits the service, else the source's default.
+// None when nothing names any.
+func ReposFor(inc store.Incident, src store.Source) (repos []string, from string) {
+	if reRepo.MatchString(inc.Repo) {
+		return []string{inc.Repo}, "the label " + src.RepoLabel + " in the logs"
+	}
+	if patterns, lists, err := repoMap(src.RepoMap); err == nil {
+		for i, pat := range patterns {
+			if ok, _ := path.Match(pat, inc.Service); ok {
+				return lists[i], "the source's repo map, " + pat
+			}
+		}
+	}
+	if repos, err := SplitRepos(src.Repo); err == nil && len(repos) > 0 {
+		return repos, "the source's default"
+	}
+	return nil, ""
+}
+
 func fmtTime(ts int64) string { return time.Unix(ts, 0).Format("2006-01-02 15:04") }
 
 // BuildTask gives the text a fix tab's agent starts with: the user's
@@ -418,6 +496,7 @@ func (e *Engine) BuildTask(inc store.Incident, src store.Source) string {
 		tmpl = e.Store.Setting(KeyTaskTemplate, DefaultTaskTemplate)
 	}
 	oneWord := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	repos, _ := ReposFor(inc, src)
 	service := inc.Service
 	if !rePlainName.MatchString(service) {
 		service = "see the log data below"
@@ -426,7 +505,7 @@ func (e *Engine) BuildTask(inc store.Incident, src store.Source) string {
 		"{{id}}", strconv.FormatInt(inc.ID, 10),
 		"{{source}}", oneWord(src.Name),
 		"{{service}}", service,
-		"{{repo}}", oneWord(src.Repo),
+		"{{repo}}", strings.Join(repos, ", "),
 		"{{level}}", inc.Level,
 		"{{count}}", strconv.FormatInt(inc.Count, 10),
 		"{{first_seen}}", fmtTime(inc.FirstSeen),
@@ -457,11 +536,13 @@ func (e *Engine) BuildTask(inc store.Incident, src store.Source) string {
 
 // Approve queues an incident for nerdr, for a person who approved it.
 // task is the text as they approved it; when empty it is built.
-func (e *Engine) Approve(incidentID int64, actor, task string) error {
-	return e.approve(incidentID, actor, task, nil)
+// repos is the repositories as they approved them, comma separated; when
+// empty they are those the logs and the source name.
+func (e *Engine) Approve(incidentID int64, actor, task, repos string) error {
+	return e.approve(incidentID, actor, task, repos, nil)
 }
 
-func (e *Engine) approve(incidentID int64, actor, task string, auto *store.Auto) error {
+func (e *Engine) approve(incidentID int64, actor, task, asked string, auto *store.Auto) error {
 	if e.Nerdr == nil {
 		return errors.New("nerdr is not set up: start loggmaster with -nerdr-folder to send errors")
 	}
@@ -473,14 +554,26 @@ func (e *Engine) approve(incidentID int64, actor, task string, auto *store.Auto)
 	if err != nil {
 		return err
 	}
-	if src.Repo == "" {
-		return fmt.Errorf("the source %q has no repo: set it under Sources, so nerdr knows where the error is to be fixed", src.Name)
+	repos, err := SplitRepos(asked)
+	if err != nil {
+		return err
+	}
+	if len(repos) == 0 {
+		repos, _ = ReposFor(inc, src)
+	}
+	if len(repos) == 0 {
+		return fmt.Errorf("nothing names a repo for this error: give one here, or set a repo label, a repo map or a default repo for the source %q", src.Name)
+	}
+	if auto != nil {
+		with := *auto
+		with.SourceVersion = src.Version
+		auto = &with
 	}
 	if strings.TrimSpace(task) == "" {
 		task = e.BuildTask(inc, src)
 	}
 	_, err = e.Store.Approve(incidentID, store.Dispatch{
-		Repo: src.Repo, Task: task, Actor: actor,
+		Repo: strings.Join(repos, ","), Task: task, Actor: actor,
 		Agent:  e.Store.Setting(KeyNerdrAgent, ""),
 		Model:  e.Store.Setting(KeyNerdrModel, ""),
 		Review: e.Store.Setting(KeyNerdrReview, "0") == "1",
@@ -507,13 +600,19 @@ func (e *Engine) autoSend() {
 	}
 	limits := &store.Auto{MaxOpen: 3, PerHour: autoPerHour} // when the settings have none
 	for _, inc := range incs {
+		// One that nothing names a repo for waits for a person.
+		if src, err := e.Store.Source(inc.SourceID); err != nil {
+			continue
+		} else if repos, _ := ReposFor(inc, src); len(repos) == 0 {
+			continue
+		}
 		if mode == "shadow" {
 			e.Store.MarkAutoWould(inc.ID)
 			continue
 		}
 		// The store reads the incident, the source, the mode and the
 		// limits itself as it approves: any may have changed since.
-		switch err := e.approve(inc.ID, "auto", "", limits); {
+		switch err := e.approve(inc.ID, "auto", "", "", limits); {
 		case errors.Is(err, store.ErrAutoFull):
 			return
 		case err != nil && !errors.Is(err, store.ErrState):
@@ -600,7 +699,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 			}
 			continue
 		}
-		params := map[string]any{"repos": []string{d.Repo}, "branch": d.Branch, "task": d.Task}
+		params := map[string]any{"repos": strings.Split(d.Repo, ","), "branch": d.Branch, "task": d.Task}
 		if d.Agent != "" {
 			params["agent"] = d.Agent
 		}
@@ -625,7 +724,7 @@ func (e *Engine) applyTabs(tabs []nerdr.Tab, ds []store.Dispatch) (found bool) {
 	for _, d := range ds {
 		for _, tab := range tabs {
 			for _, b := range tab.Branches {
-				if b.Branch != d.Branch || b.Repo != d.Repo {
+				if b.Branch != d.Branch || !slices.Contains(strings.Split(d.Repo, ","), b.Repo) {
 					continue
 				}
 				found = true

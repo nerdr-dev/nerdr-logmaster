@@ -5,12 +5,12 @@
 <div class="actions" style="margin-bottom:16px"><a href="/sources/new"><button class="primary">Add a source</button></a></div>
 {{if .D.Sources}}
 <table>
-<tr><th>Name</th><th>Reads from</th><th>Repo</th><th>Level</th><th>Last read</th><th>Status</th></tr>
+<tr><th>Name</th><th>Reads from</th><th>Repos</th><th>Level</th><th>Last read</th><th>Status</th></tr>
 {{range .D.Sources}}
 <tr>
   <td><a href="/sources/{{.ID}}">{{.Name}}</a></td>
   <td><span class="chip">{{.Kind}}</span> {{.URL}}{{if .Query}}<div class="sub"><code>{{.Query}}</code></div>{{end}}</td>
-  <td>{{if .Repo}}{{.Repo}}{{else}}<span class="chip warn">not set</span>{{end}}</td>
+  <td>{{if .RepoLabel}}<span class="chip">label {{.RepoLabel}}</span> {{end}}{{if .RepoMap}}<span class="chip">map</span> {{end}}{{if .Repo}}{{.Repo}}{{else if not (or .RepoLabel .RepoMap)}}<span class="chip warn">not set</span>{{end}}</td>
   <td>{{.MinLevel}}</td>
   <td class="nowrap">{{ago .LastPollAt}}</td>
   <td>{{if not .Enabled}}<span class="chip">off</span>{{else if .LastError}}<span class="chip bad">error</span><div class="sub">{{.LastError}}</div>{{else if .LastPollAt}}<span class="chip ok">ok</span>{{else}}<span class="chip">waiting</span>{{end}}

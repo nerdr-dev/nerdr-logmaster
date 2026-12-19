@@ -18,6 +18,7 @@ type Config struct {
 	TokenEnv     string // name of an environment variable holding a bearer token (Loki)
 	Tenant       string // X-Scope-OrgID (Loki)
 	ServiceLabel string // the label naming the service (Loki); a fixed service name (file)
+	RepoLabel    string // the label naming the repository the stream's code lives in (Loki)
 }
 
 // Query is a search of a source. It never changes anything.

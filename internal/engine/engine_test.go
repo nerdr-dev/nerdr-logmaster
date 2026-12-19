@@ -116,10 +116,10 @@ func TestFromLogToMergedFixAndRegression(t *testing.T) {
 		t.Fatalf("after triage: %+v, %d tabs", inc, len(nd.newTabs))
 	}
 
-	if err := e.Approve(inc.ID, "user", ""); err != nil {
+	if err := e.Approve(inc.ID, "user", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Approve(inc.ID, "user", ""); err != store.ErrState {
+	if err := e.Approve(inc.ID, "user", "", ""); err != store.ErrState {
 		t.Fatalf("second approval: %v", err)
 	}
 	e.Tick(ctx)
@@ -274,7 +274,7 @@ func TestNerdrRefusalAndCrashRecovery(t *testing.T) {
 	inc := one(t, e, store.StateProposed)
 
 	nd.refuse = "no repository api"
-	e.Approve(inc.ID, "user", "")
+	e.Approve(inc.ID, "user", "", "")
 	e.Tick(ctx)
 	inc = one(t, e, store.StateFailed)
 	ds, _ := e.Store.Dispatches(inc.ID)
@@ -285,7 +285,7 @@ func TestNerdrRefusalAndCrashRecovery(t *testing.T) {
 	// Approved again; nerdr already has the branch, as after a crash
 	// between asking and writing it down: no second tab is asked for.
 	nd.refuse = ""
-	e.Approve(inc.ID, "user", "")
+	e.Approve(inc.ID, "user", "", "")
 	nd.tabs = []nerdr.Tab{{ID: "t9", Branches: []nerdr.Branch{{Repo: "api", Branch: "loggmaster/inc-1-2"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateSent)
@@ -311,7 +311,7 @@ func TestNoGivingUpWithoutNerdrsState(t *testing.T) {
 	e, _, nd, src := setup(t)
 	ctx := context.Background()
 	inc := proposed(t, e, src)
-	e.Approve(inc.ID, "user", "")
+	e.Approve(inc.ID, "user", "", "")
 	e.Tick(ctx) // nerdr is asked, and makes the tab
 	if len(nd.newTabs) != 1 {
 		t.Fatalf("%d new_tab calls", len(nd.newTabs))
@@ -337,7 +337,7 @@ func TestNoGivingUpWithoutNerdrsState(t *testing.T) {
 		return one(t, e, store.StateProposed)
 	}()
 	requestTimeout = time.Hour
-	e.Approve(inc2.ID, "user", "")
+	e.Approve(inc2.ID, "user", "", "")
 	e.Tick(ctx)
 	requestTimeout = -time.Second
 	e.Tick(ctx)
@@ -352,7 +352,7 @@ func TestBranchInAnotherRepoIsNotOurs(t *testing.T) {
 	inc := proposed(t, e, src)
 	// Another repository has a branch of the same name, merged even.
 	nd.tabs = []nerdr.Tab{{ID: "t7", Branches: []nerdr.Branch{{Repo: "web", Branch: "loggmaster/inc-1-1", PRState: "MERGED"}}}}
-	e.Approve(inc.ID, "user", "")
+	e.Approve(inc.ID, "user", "", "")
 	e.Tick(ctx)
 	if len(nd.newTabs) != 1 {
 		t.Fatalf("no tab asked for: the other repository's branch was taken for ours")
@@ -366,7 +366,7 @@ func TestReviewAskedOnceFromState(t *testing.T) {
 	ctx := context.Background()
 	e.Store.SetSetting(KeyNerdrReview, "1")
 	inc := proposed(t, e, src)
-	e.Approve(inc.ID, "user", "")
+	e.Approve(inc.ID, "user", "", "")
 	e.Tick(ctx)
 	// The agent finished while we were not connected: no agent event
 	// comes, the state at reconnect is all there is.
@@ -400,7 +400,7 @@ func TestDeleteSourceTakesItsOwnOnly(t *testing.T) {
 			fixed = inc
 		}
 	}
-	e.Approve(fixed.ID, "user", "")
+	e.Approve(fixed.ID, "user", "", "")
 	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: fmt.Sprintf("loggmaster/inc-%d-1", fixed.ID), PRState: "MERGED"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateMerged)
@@ -573,7 +573,7 @@ func TestAutoApprovalLooksAgain(t *testing.T) {
 			t.Fatalf("%s: %d candidates", name, len(cands))
 		}
 		change(e, inc, src)
-		if err := e.approve(inc.ID, "auto", "", limits); err == nil {
+		if err := e.approve(inc.ID, "auto", "", "", limits); err == nil {
 			t.Errorf("%s: auto mode approved all the same", name)
 		}
 		if ds, _ := e.Store.Dispatches(inc.ID); len(ds) != 0 || len(nd.newTabs) != 0 {
@@ -706,7 +706,7 @@ func TestRegressionUnderALaterRule(t *testing.T) {
 	ctx := context.Background()
 	e.Store.SetSetting(KeyCooldownHours, "0")
 	inc := proposed(t, e, a)
-	e.Approve(inc.ID, "user", "")
+	e.Approve(inc.ID, "user", "", "")
 	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: "loggmaster/inc-1-1", PRState: "MERGED"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateMerged)
@@ -825,5 +825,90 @@ func TestDeletedSourceFreesNoQuota(t *testing.T) {
 	}
 	if tr.calls != 2 { // one before the delete, one after: the day's two
 		t.Fatalf("%d agent runs with 2 a day, one of them of a deleted source", tr.calls)
+	}
+}
+
+// One source watches many repos: the repo of an error is what the log's
+// labels name, else what the source's map gives its service, else the
+// source's default; and the tab is asked for with all of them.
+func TestReposFromTheLogs(t *testing.T) {
+	e, _, nd, src := setup(t)
+	ctx := context.Background()
+	src.Repo, src.RepoLabel = "fallback", "repo"
+	src.RepoMap = "# services\ncheckout = shop-backend\nweb-* = shop-frontend, design-system\n"
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	labelled := entry("billing", "ERROR alpha broke")
+	labelled.Repo = "payments"
+	forged := entry("mailer", "ERROR epsilon broke")
+	forged.Repo = "not a repo; rm -rf"
+	e.Ingest(src, []logs.Entry{labelled, entry("checkout", "ERROR beta broke"), entry("web-admin", "ERROR gamma broke"), entry("other", "ERROR delta broke"), forged})
+	e.Tick(ctx)
+	want := map[string]string{"alpha": "payments", "beta": "shop-backend", "gamma": "shop-frontend,design-system", "delta": "fallback", "epsilon": "fallback"}
+	incs, _ := e.Store.Incidents([]string{store.StateProposed}, 10, 0)
+	if len(incs) != len(want) {
+		t.Fatalf("%d errors, want %d", len(incs), len(want))
+	}
+	for _, inc := range incs {
+		if err := e.Approve(inc.ID, "user", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.Tick(ctx)
+	for _, tab := range nd.newTabs {
+		task := tab["task"].(string)
+		for word, repos := range want {
+			if strings.Contains(task, word+" broke") {
+				if got := strings.Join(tab["repos"].([]string), ","); got != repos {
+					t.Errorf("%s: asked for a tab in %q, want %q", word, got, repos)
+				}
+				delete(want, word)
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("no tab asked for: %v", want)
+	}
+	// The tab is found by the branch in any of its repos.
+	ds, _ := e.Store.Dispatches(0, store.DispatchRequested)
+	for _, d := range ds {
+		if d.Repo == "shop-frontend,design-system" {
+			nd.tabs = []nerdr.Tab{{ID: "t9", Branches: []nerdr.Branch{{Repo: "design-system", Branch: d.Branch}}}}
+			e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
+			if got, _ := e.Store.Dispatches(d.IncidentID); got[0].State != store.DispatchOpen {
+				t.Fatalf("the tab in the second repo was not found: %s", got[0].State)
+			}
+		}
+	}
+}
+
+// With nothing that names a repo, a person names it when approving, and
+// auto mode leaves the error alone.
+func TestNoRepoNamed(t *testing.T) {
+	e, _, nd, src := setup(t)
+	ctx := context.Background()
+	src.Repo, src.Auto = "", true
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	e.Store.SetSetting(KeyAutoMode, "on")
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke")})
+	e.Tick(ctx)
+	e.Tick(ctx)
+	inc := one(t, e, store.StateProposed)
+	if len(nd.newTabs) != 0 {
+		t.Fatal("auto mode sent an error with no repo")
+	}
+	if err := e.Approve(inc.ID, "user", "", ""); err == nil {
+		t.Fatal("approved with no repo")
+	}
+	if err := e.Approve(inc.ID, "user", "", "not a repo!"); err == nil {
+		t.Fatal("approved with a repo that is no name")
+	}
+	if err := e.Approve(inc.ID, "user", "", "api, shared"); err != nil {
+		t.Fatal(err)
+	}
+	e.Tick(ctx)
+	if len(nd.newTabs) != 1 || strings.Join(nd.newTabs[0]["repos"].([]string), ",") != "api,shared" {
+		t.Fatalf("tabs asked for: %v", nd.newTabs)
 	}
 }

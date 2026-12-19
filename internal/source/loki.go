@@ -180,6 +180,10 @@ func (l *loki) page(ctx context.Context, query string, from, to time.Time, limit
 		stream := streamKey(s.Stream)
 		service := l.service(s.Stream)
 		level := logs.CanonLevel(firstOf(s.Stream, "level", "detected_level", "severity"))
+		repo := ""
+		if l.cfg.RepoLabel != "" {
+			repo = s.Stream[l.cfg.RepoLabel]
+		}
 		for _, v := range s.Values {
 			if len(v) < 2 {
 				continue
@@ -192,7 +196,7 @@ func (l *loki) page(ctx context.Context, query string, from, to time.Time, limit
 			if err != nil {
 				continue
 			}
-			out = append(out, logs.Entry{Time: time.Unix(0, ns), Line: line, Stream: stream, Service: service, Level: level})
+			out = append(out, logs.Entry{Time: time.Unix(0, ns), Line: line, Stream: stream, Service: service, Repo: repo, Level: level})
 		}
 	}
 	// Loki orders within a stream; the limit holds across them, so order all.
