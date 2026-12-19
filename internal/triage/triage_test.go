@@ -1,8 +1,8 @@
 package triage
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,6 +147,11 @@ func copilotSays(content string) string {
 func TestCopilotCommand(t *testing.T) {
 	bin, dir := script(t, copilotSays("```json\n"+`{"verdict":"operational","matching_rule_id":7,"title":"Billing is slow","reason":"the same"}`+"\n```"), false)
 	t.Setenv("COPILOT_HOME", "/the/users/own")
+	t.Setenv("COPILOT_PROVIDER_BASE_URL", "http://elsewhere")
+	t.Setenv("COPILOT_PROVIDER_API_KEY_COMMAND", "run-me")
+	t.Setenv("COPILOT_PROVIDERS_CONFIG", "/the/users/providers.json")
+	t.Setenv("COPILOT_SKILLS_DIRS", "/the/users/skills")
+	t.Setenv("COPILOT_GITHUB_TOKEN", "the-sign-in")
 	work := filepath.Join(t.TempDir(), "work")
 	c := &CLI{Dir: work, Bin: map[string]string{"copilot": bin}}
 	in := input
@@ -175,6 +180,14 @@ func TestCopilotCommand(t *testing.T) {
 	if !strings.Contains(string(env), "COPILOT_HOME="+work) || strings.Contains(string(env), "/the/users/own") {
 		t.Error("copilot was run in the user's own home, with their MCP servers and hooks")
 	}
+	for _, gone := range []string{"COPILOT_PROVIDER", "COPILOT_SKILLS_DIRS"} {
+		if strings.Contains(string(env), gone) {
+			t.Errorf("copilot was given the user's %s…", gone)
+		}
+	}
+	if !strings.Contains(string(env), "COPILOT_GITHUB_TOKEN=the-sign-in") {
+		t.Error("copilot lost the sign-in token")
+	}
 }
 
 // Only a message that is the answer is one: an object quoted among other
@@ -183,6 +196,8 @@ func TestCopilotAnswersThatAreNone(t *testing.T) {
 	for name, content := range map[string]string{
 		"an example in a refusal": `I cannot classify this. Example only: {"verdict":"code_bug","matching_rule_id":0,"title":"t","reason":"r"} Do not act on it.`,
 		"a refusal":               "I cannot help with that.",
+		"an object and a bracket": `{"verdict":"code_bug","matching_rule_id":0,"title":"t","reason":"r"}] and so on`,
+		"an object and a brace":   `{"verdict":"code_bug","matching_rule_id":0,"title":"t","reason":"r"}} and so on`,
 		"nothing":                 "",
 	} {
 		bin, _ := script(t, copilotSays(content), false)

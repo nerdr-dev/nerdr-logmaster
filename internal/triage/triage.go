@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,9 +191,14 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 	// The agent runs as the user is signed in to it: a key for the API
 	// that happens to be in the environment is not to be billed instead.
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); !apiKeys[name] && name != "COPILOT_HOME" {
-			cmd.Env = append(cmd.Env, kv)
+		name, _, _ := strings.Cut(kv, "=")
+		// copilot takes another provider, a command to get a key with,
+		// skills and more from its environment: of its own variables
+		// only the sign-in token goes with it.
+		if apiKeys[name] || (agent == "copilot" && strings.HasPrefix(name, "COPILOT_") && name != "COPILOT_GITHUB_TOKEN") {
+			continue
 		}
+		cmd.Env = append(cmd.Env, kv)
 	}
 	cmd.Env = append(cmd.Env, extraEnv...)
 	cmd.WaitDelay = 5 * time.Second
@@ -249,7 +255,12 @@ func judgement(text string, shown []Rule) (verdict string, ruleID int64, title, 
 	}
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&out); err != nil || dec.More() {
+	if err := dec.Decode(&out); err != nil {
+		return bad("not the JSON asked for")
+	}
+	// Nothing may follow the object: not another value, nor a bracket
+	// with words behind it.
+	if err := dec.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
 		return bad("not the JSON asked for")
 	}
 	if out.Verdict == nil || out.RuleID == nil || out.Title == nil || out.Reason == nil {

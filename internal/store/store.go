@@ -843,12 +843,16 @@ const autoWhere = `i.state='` + StateProposed + `' AND i.verdict='code_bug' AND 
 
 // AutoCandidates lists what auto mode may send, the longest waiting
 // first. With unmarked, only those shadow mode has not marked yet.
-func (s *Store) AutoCandidates(unmarked bool, limit int) ([]Incident, error) {
+//
+// after is the last one of the page before, the zero Incident for the
+// first page: the list is gone through in pages, so that many it turns
+// out cannot be sent never stand in the way of those behind them.
+func (s *Store) AutoCandidates(unmarked bool, limit int, after Incident) ([]Incident, error) {
 	q := `SELECT ` + incidentCols + incidentFrom + `WHERE ` + autoWhere
 	if unmarked {
 		q += ` AND i.auto_would=0`
 	}
-	rows, err := s.db.Query(q+` ORDER BY i.last_seen, i.id LIMIT ?`, limit)
+	rows, err := s.db.Query(q+` AND (i.last_seen>?1 OR (i.last_seen=?1 AND i.id>?2)) ORDER BY i.last_seen, i.id LIMIT ?3`, after.LastSeen, after.ID, limit)
 	if err != nil {
 		return nil, err
 	}

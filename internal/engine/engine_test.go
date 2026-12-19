@@ -568,7 +568,7 @@ func TestAutoApprovalLooksAgain(t *testing.T) {
 		src, _ = e.Store.Source(src.ID)
 		inc := proposed(t, e, src)
 		e.Store.SetSetting(KeyAutoMode, "on")
-		cands, _ := e.Store.AutoCandidates(false, 10) // auto mode has chosen it
+		cands, _ := e.Store.AutoCandidates(false, 10, store.Incident{}) // auto mode has chosen it
 		if len(cands) != 1 {
 			t.Fatalf("%s: %d candidates", name, len(cands))
 		}
@@ -969,5 +969,37 @@ func TestOneOfTwoPullRequestsMerged(t *testing.T) {
 		}
 		e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
 		one(t, e, store.StateMerged)
+	}
+}
+
+// Many old errors that nothing names a repo for do not keep auto mode
+// from a newer one it can send.
+func TestAutoModePassesThoseWithNoRepo(t *testing.T) {
+	e, _, nd, src := setup(t)
+	ctx := context.Background()
+	src.Repo, src.RepoMap, src.Auto = "", "billing = payments", true
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	e.Store.SetSetting(KeyTriageDaily, "1000")
+	words := []string{"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "omicron"}
+	var old []logs.Entry
+	for _, a := range words {
+		for _, b := range words {
+			if len(old) < autoPage+5 {
+				en := entry("api", "ERROR "+a+" broke in "+b)
+				en.Time = time.Now().Add(-time.Hour)
+				old = append(old, en)
+			}
+		}
+	}
+	e.Ingest(src, old)
+	e.Ingest(src, []logs.Entry{entry("billing", "ERROR the ledger broke")})
+	for i := 0; i < 100 && e.Store.StateCounts()[store.StateNew] > 0; i++ {
+		e.Tick(ctx)
+	}
+	e.Store.SetSetting(KeyAutoMode, "on")
+	e.Tick(ctx)
+	if len(nd.newTabs) != 1 || !strings.Contains(nd.newTabs[0]["task"].(string), "ledger") {
+		t.Fatalf("%d sent: the one with a repo stands behind %d with none", len(nd.newTabs), len(old))
 	}
 }

@@ -600,12 +600,29 @@ func (e *Engine) autoSend() {
 	}
 	// The store picks them, oldest first, so that many newer errors auto
 	// mode may not take never stand in the way of one it may.
-	incs, err := e.Store.AutoCandidates(mode == "shadow", 200)
-	if err != nil {
-		e.Log.Error("auto mode", "err", err)
-		return
-	}
 	limits := &store.Auto{MaxOpen: 3, PerHour: autoPerHour} // when the settings have none
+	var last store.Incident
+	for {
+		// In pages, to the end: those nothing names a repo for are
+		// passed by, however many, to reach one that can be sent.
+		incs, err := e.Store.AutoCandidates(mode == "shadow", autoPage, last)
+		if err != nil {
+			e.Log.Error("auto mode", "err", err)
+			return
+		}
+		if e.autoSendPage(mode, incs, limits) || len(incs) < autoPage {
+			return
+		}
+		last = incs[len(incs)-1]
+	}
+}
+
+// autoPage is how many candidates auto mode reads at a time.
+const autoPage = 200
+
+// autoSendPage is autoSend for one page of candidates; full says auto
+// mode has as much under way as it may.
+func (e *Engine) autoSendPage(mode string, incs []store.Incident, limits *store.Auto) (full bool) {
 	for _, inc := range incs {
 		// One that nothing names a repo for waits for a person.
 		if src, err := e.Store.Source(inc.SourceID); err != nil {
@@ -621,11 +638,12 @@ func (e *Engine) autoSend() {
 		// limits itself as it approves: any may have changed since.
 		switch err := e.approve(inc.ID, "auto", "", "", limits); {
 		case errors.Is(err, store.ErrAutoFull):
-			return
+			return true
 		case err != nil && !errors.Is(err, store.ErrState):
 			e.Log.Warn("auto mode", "incident", inc.ID, "err", err)
 		}
 	}
+	return false
 }
 
 // ---- nerdr ----
