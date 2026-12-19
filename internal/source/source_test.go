@@ -337,3 +337,23 @@ func TestFileReadFromALineStart(t *testing.T) {
 		}
 	}
 }
+
+// A first poll that begins inside a long line not yet ended leaves a
+// cursor inside it: what the line ends in later is not a line of its own.
+func TestFileFirstPollInsideAnUnendedLine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	os.WriteFile(p, []byte("2026-12-19T09:00:00Z ERROR long "+strings.Repeat("x", fileFirstRead+100)), 0o644)
+	src, _ := New(Config{Kind: "file", URL: p})
+	ctx := context.Background()
+	es, cur, err := src.Poll(ctx, "")
+	if err != nil || len(es) != 0 {
+		t.Fatalf("first poll: %d lines, %v", len(es), err)
+	}
+	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
+	f.WriteString(" ERROR the end of the long one\n2026-12-19T09:00:01Z ERROR a whole one\n")
+	f.Close()
+	es, _, err = src.Poll(ctx, cur)
+	if err != nil || len(es) != 1 || !strings.Contains(es[0].Line, "a whole one") {
+		t.Fatalf("second poll: %v %d lines, want the whole one only", err, len(es))
+	}
+}

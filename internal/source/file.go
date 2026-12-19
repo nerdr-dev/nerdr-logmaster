@@ -76,6 +76,9 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 		}
 	}
 	from := off
+	// Any offset may stand inside a line: one kept from a poll that began
+	// inside a line not yet ended does. read sees which by the byte before.
+	skip = off > 0
 	entries, n, tail, err := f.read(fh, off, skip)
 	if err != nil {
 		return nil, cursor, err

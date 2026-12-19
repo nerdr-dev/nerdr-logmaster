@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -1057,4 +1058,107 @@ func TestExpiredSuggestionIsRefused(t *testing.T) {
 	if got, _ := e.Store.Incident(variant.ID); got.State != store.StateProposed {
 		t.Fatalf("the error is %s, want still proposed", got.State)
 	}
+}
+
+type triagerFunc func(triage.Input) (triage.Result, error)
+
+func (f triagerFunc) Triage(_ context.Context, _, _ string, in triage.Input) (triage.Result, error) {
+	return f(in)
+}
+
+// While the agent takes its time over one error, what is approved is
+// still sent: triage has a worker of its own.
+func TestSlowTriageHoldsNothingElseUp(t *testing.T) {
+	defer func(d time.Duration) { tickEvery = d }(tickEvery)
+	tickEvery = 10 * time.Millisecond
+	e, _, _, src := setup(t)
+	inc := proposed(t, e, src)
+	started, release := make(chan bool, 1), make(chan bool)
+	e.Triager = triagerFunc(func(triage.Input) (triage.Result, error) {
+		started <- true
+		<-release
+		return triage.Result{Verdict: triage.Operational, Title: "t", Reason: "r"}, nil
+	})
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR something else entirely went wrong")})
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan bool)
+	go func() { e.Run(ctx); stopped <- true }()
+	<-started
+	if err := e.Approve(inc.ID, "user", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	sent := false
+	for i := 0; i < 300 && !sent; i++ {
+		time.Sleep(10 * time.Millisecond)
+		ds, _ := e.Store.Dispatches(inc.ID)
+		sent = len(ds) == 1 && ds[0].State != store.DispatchPending
+	}
+	close(release)
+	cancel()
+	<-stopped
+	if !sent {
+		t.Fatal("the approved error waited for the agent")
+	}
+}
+
+// An error the agent fails on every time does not keep the older ones
+// from being judged.
+func TestOneFailingErrorDoesNotBlockTriage(t *testing.T) {
+	e, _, _, src := setup(t)
+	ctx := context.Background()
+	e.Triager = triagerFunc(func(in triage.Input) (triage.Result, error) {
+		if strings.Contains(in.Sample, "newest") {
+			return triage.Result{}, errors.New("the agent refuses this one")
+		}
+		return triage.Result{Verdict: triage.CodeBug, Title: "t", Reason: "r"}, nil
+	})
+	e.Ingest(src, []logs.Entry{{Time: time.Now().Add(-time.Hour), Line: "ERROR the older one broke", Service: "api", Stream: "api"}})
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR the newest failed in a way of its own")})
+	e.Tick(ctx)
+	e.Tick(ctx)
+	if got := one(t, e, store.StateProposed); !strings.Contains(got.Template, "older") {
+		t.Fatalf("judged %q, want the older one", got.Template)
+	}
+	one(t, e, store.StateNew)
+}
+
+// A rule deleted while the agent pointed at it is not written to the
+// error: it is judged again, without the rule.
+func TestRuleDeletedDuringTriage(t *testing.T) {
+	e, tr, _, src := setup(t)
+	ctx := context.Background()
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR upstream billing timed out")})
+	e.Tick(ctx)
+	if err := e.Store.Reject(one(t, e, store.StateProposed).ID, "the supplier's fault", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	tr.fn = func(in triage.Input) triage.Result {
+		if len(in.Rules) == 0 {
+			return triage.Result{Verdict: triage.CodeBug, Title: "A bug after all", Reason: "r"}
+		}
+		e.Store.DeleteRule(in.Rules[0].ID)
+		return triage.Result{Verdict: triage.CodeBug, Title: "The same problem", RuleID: in.Rules[0].ID}
+	}
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR billing upstream: deadline exceeded")})
+	e.Tick(ctx)
+	for _, inc := range mustIncidents(t, e) {
+		if inc.SuggestedRuleID != 0 {
+			t.Fatalf("error %d points at the deleted rule", inc.ID)
+		}
+	}
+	e.Tick(ctx)
+	for _, inc := range mustIncidents(t, e) {
+		if inc.State == store.StateNew || inc.SuggestedRuleID != 0 {
+			t.Fatalf("error %d is %s with rule %d after the second round", inc.ID, inc.State, inc.SuggestedRuleID)
+		}
+	}
+}
+
+func mustIncidents(t *testing.T, e *Engine) []store.Incident {
+	t.Helper()
+	incs, err := e.Store.Incidents([]string{store.StateNew, store.StateProposed, store.StateOther, store.StateSuppressed}, 10, 0)
+	if err != nil || len(incs) == 0 {
+		t.Fatalf("no incidents: %v", err)
+	}
+	return incs
 }

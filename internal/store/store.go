@@ -557,8 +557,11 @@ func (s *Store) Samples(incidentID int64) ([]Sample, error) {
 
 // Triaged stores triage's judgement of an incident still waiting for it.
 func (s *Store) Triaged(id int64, state, verdict, title, reason string, suggestedRule int64) error {
-	_, err := s.db.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, suggested_rule_id=? WHERE id=? AND state=?`,
-		state, verdict, title, reason, suggestedRule, id, StateNew)
+	// A rule deleted while the agent judged is not written back: the
+	// error then stays new, and is judged again without that rule.
+	_, err := s.db.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, suggested_rule_id=? WHERE id=? AND state=?
+		AND (?=0 OR EXISTS(SELECT 1 FROM rules WHERE id=?))`,
+		state, verdict, title, reason, suggestedRule, id, StateNew, suggestedRule, suggestedRule)
 	return err
 }
 

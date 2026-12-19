@@ -56,9 +56,11 @@ var requestTimeout = 10 * time.Minute
 
 const (
 	triagePause = 5 * time.Minute
-	maxRules    = 30
-	maxSample   = 8000
-	maxService  = 100
+	// triagePerRound is how many errors one round sends to the agent.
+	triagePerRound = 5
+	maxRules       = 30
+	maxSample      = 8000
+	maxService     = 100
 )
 
 // Triager judges an incident. *triage.CLI is one.
@@ -88,17 +90,32 @@ type Engine struct {
 
 	mu           sync.Mutex
 	polling      map[int64]bool
-	triageAfter  time.Time // triage rests until then, after an error
+	triageAfter  time.Time           // triage rests until then, after errors in a row
+	triageLater  map[int64]time.Time // errors the agent failed on, and when each is tried again
 	lastNotice   string
 	lastNoticeAt time.Time
 }
 
 // Run does the engine's work until ctx ends.
 func (e *Engine) Run(ctx context.Context) {
-	t := time.NewTicker(5 * time.Second)
+	// Triage has a worker of its own: an agent takes minutes, and neither
+	// the reading of logs nor what waits to be sent may wait for it.
+	go func() {
+		t := time.NewTicker(tickEvery)
+		defer t.Stop()
+		for {
+			e.triagePending(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	t := time.NewTicker(tickEvery)
 	defer t.Stop()
 	for {
-		e.Tick(ctx)
+		e.round(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -107,13 +124,26 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
-// Tick does one round: polls due, triage, auto mode, dispatch.
+// tickEvery is how often a round is done.
+var tickEvery = 5 * time.Second
+
+// Tick does one round with triage in it, one thing after the other.
 func (e *Engine) Tick(ctx context.Context) {
 	e.pollDue(ctx)
 	if err := e.Store.ExpireRules(); err != nil {
 		e.Log.Error("expire rules", "err", err)
 	}
 	e.triagePending(ctx)
+	e.autoSend()
+	e.dispatch(ctx)
+}
+
+// round does what Tick does but triage.
+func (e *Engine) round(ctx context.Context) {
+	e.pollDue(ctx)
+	if err := e.Store.ExpireRules(); err != nil {
+		e.Log.Error("expire rules", "err", err)
+	}
 	e.autoSend()
 	e.dispatch(ctx)
 }
@@ -316,7 +346,9 @@ func (e *Engine) triageOn() (bool, string, error) {
 }
 
 func (e *Engine) triagePending(ctx context.Context) {
-	incs, err := e.Store.Incidents([]string{store.StateNew}, 5, 0)
+	// More than a round judges are read: those the agent failed on wait
+	// their time, and must not stand in the way of the others.
+	incs, err := e.Store.Incidents([]string{store.StateNew}, 100, 0)
 	if err != nil || len(incs) == 0 {
 		return
 	}
@@ -340,7 +372,17 @@ func (e *Engine) triagePending(ctx context.Context) {
 	}
 	y, m, d := time.Now().Date()
 	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	done, failed := 0, 0
 	for _, inc := range incs {
+		if done == triagePerRound {
+			return
+		}
+		e.mu.Lock()
+		later := time.Now().Before(e.triageLater[inc.ID])
+		e.mu.Unlock()
+		if later {
+			continue
+		}
 		// Read anew for each: a run takes minutes, and neither triage
 		// turned off meanwhile nor an error deleted or decided meanwhile
 		// may send more to the agent.
@@ -354,13 +396,32 @@ func (e *Engine) triagePending(ctx context.Context) {
 		if runs, _, _, _, _ := e.Store.TriageStats(midnight); runs >= e.Store.SettingInt(KeyTriageDaily, 200) {
 			return // the day's budget is spent: they wait, visible as not yet judged
 		}
+		done++
 		if err := e.triageOne(ctx, inc); err != nil {
 			e.Log.Warn("triage", "incident", inc.ID, "err", err)
+			// This error waits, the others go on: the fault may be in
+			// what it says. Two in a row is the agent's own, and all rest.
+			failed++
 			e.mu.Lock()
-			e.triageAfter = time.Now().Add(triagePause)
+			if e.triageLater == nil {
+				e.triageLater = map[int64]time.Time{}
+			}
+			for id, at := range e.triageLater {
+				if time.Now().After(at) {
+					delete(e.triageLater, id)
+				}
+			}
+			e.triageLater[inc.ID] = time.Now().Add(triagePause)
+			if failed == 2 {
+				e.triageAfter = time.Now().Add(triagePause)
+			}
 			e.mu.Unlock()
-			return
+			if failed == 2 {
+				return
+			}
+			continue
 		}
+		failed = 0
 	}
 }
 
