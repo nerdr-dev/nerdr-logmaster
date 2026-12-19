@@ -27,15 +27,15 @@ import (
 // Settings, by their keys in the store, and what they are when not set.
 const (
 	KeyTaskTemplate  = "task_template"
-	KeyNerdrAgent    = "nerdr_agent"    // the kind of agent a fix tab gets; "" is nerdr's own choice
-	KeyNerdrModel    = "nerdr_model"    // its model; "" is the agent's own
-	KeyNerdrReview   = "nerdr_review"   // "1": ask nerdr for a code review when the agent is done
-	KeyAutoMode      = "auto_mode"      // off, shadow, on
-	KeyAutoMaxOpen   = "auto_max_open"  // auto mode waits while this many fixes are under way
-	KeyAutoPerHour   = "auto_per_hour"  // and sends at most this many an hour
-	KeyTriageEnabled = "triage_enabled" // "1" or "0"
-	KeyTriageAgent   = "triage_agent"   // claude or codex: the command that judges
-	KeyTriageModel   = "triage_model"   // "" is the agent's own
+	KeyNerdrAgent    = "nerdr_agent"     // the kind of agent a fix tab gets; "" is nerdr's own choice
+	KeyNerdrModel    = "nerdr_model"     // its model; "" is the agent's own
+	KeyNerdrReview   = "nerdr_review"    // "1": ask nerdr for a code review when the agent is done
+	KeyAutoMode      = store.KeyAutoMode // off, shadow, on
+	KeyAutoMaxOpen   = "auto_max_open"   // auto mode waits while this many fixes are under way
+	KeyAutoPerHour   = "auto_per_hour"   // and sends at most this many an hour
+	KeyTriageEnabled = "triage_enabled"  // "1" or "0"
+	KeyTriageAgent   = "triage_agent"    // claude or codex: the command that judges
+	KeyTriageModel   = "triage_model"    // "" is the agent's own
 	KeyTriageDaily   = "triage_daily_cap"
 	KeyCooldownHours = "cooldown_hours" // after a merge, how long the error may still occur before it is a regression
 )
@@ -423,9 +423,13 @@ func (e *Engine) BuildTask(inc store.Incident, src store.Source) string {
 	return b.String()
 }
 
-// Approve queues an incident for nerdr. task is the text as the user
-// approved it; when empty it is built.
+// Approve queues an incident for nerdr, for a person who approved it.
+// task is the text as they approved it; when empty it is built.
 func (e *Engine) Approve(incidentID int64, actor, task string) error {
+	return e.approve(incidentID, actor, task, nil)
+}
+
+func (e *Engine) approve(incidentID int64, actor, task string, auto *store.Auto) error {
 	if e.Nerdr == nil {
 		return errors.New("nerdr er ikkje sett opp: start loggmaster med -nerdr-folder for å kunna senda feil")
 	}
@@ -448,7 +452,7 @@ func (e *Engine) Approve(incidentID int64, actor, task string) error {
 		Agent:  e.Store.Setting(KeyNerdrAgent, ""),
 		Model:  e.Store.Setting(KeyNerdrModel, ""),
 		Review: e.Store.Setting(KeyNerdrReview, "0") == "1",
-	})
+	}, auto)
 	return err
 }
 
@@ -462,33 +466,25 @@ func (e *Engine) autoSend() {
 	if mode != "on" && mode != "shadow" {
 		return
 	}
-	incs, err := e.Store.Incidents([]string{store.StateProposed}, 200)
+	// The store picks them, oldest first, so that many newer errors auto
+	// mode may not take never stand in the way of one it may.
+	incs, err := e.Store.AutoCandidates(mode == "shadow", 200)
 	if err != nil {
+		e.Log.Error("auto mode", "err", err)
 		return
 	}
-	sources := map[int64]store.Source{}
-	if list, err := e.Store.Sources(); err == nil {
-		for _, s := range list {
-			sources[s.ID] = s
-		}
-	}
-	for i := len(incs) - 1; i >= 0; i-- { // oldest first
-		inc, src := incs[i], sources[incs[i].SourceID]
-		if inc.Verdict != triage.CodeBug || inc.SuggestedRuleID != 0 || inc.Regression || !src.Auto || src.Repo == "" {
-			continue
-		}
+	limits := &store.Auto{MaxOpen: e.Store.SettingInt(KeyAutoMaxOpen, 3), PerHour: e.Store.SettingInt(KeyAutoPerHour, 3)}
+	for _, inc := range incs {
 		if mode == "shadow" {
-			if !inc.AutoWould {
-				e.Store.MarkAutoWould(inc.ID)
-			}
+			e.Store.MarkAutoWould(inc.ID)
 			continue
 		}
-		counts := e.Store.StateCounts()
-		if counts[store.StateApproved]+counts[store.StateSent] >= e.Store.SettingInt(KeyAutoMaxOpen, 3) ||
-			e.Store.DispatchesSince(time.Now().Add(-time.Hour)) >= e.Store.SettingInt(KeyAutoPerHour, 3) {
+		// The store looks at the incident, the source, the mode and the
+		// limits once more as it approves: any may have changed since.
+		switch err := e.approve(inc.ID, "auto", "", limits); {
+		case errors.Is(err, store.ErrAutoFull):
 			return
-		}
-		if err := e.Approve(inc.ID, "auto", ""); err != nil && !errors.Is(err, store.ErrState) {
+		case err != nil && !errors.Is(err, store.ErrState):
 			e.Log.Warn("auto mode", "incident", inc.ID, "err", err)
 		}
 	}

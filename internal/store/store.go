@@ -321,7 +321,7 @@ func (s *Store) PollFailed(src Source, pollErr error) error {
 }
 
 // ErrStale is given when what was read of a source can not be recorded:
-// the source was changed or deleted since it was read.
+// the source was changed, deleted or read by another poll since.
 var ErrStale = errors.New("the source was changed or deleted meanwhile")
 
 // RecordPoll records what was read of src, and with cursor not nil that
@@ -333,7 +333,13 @@ var ErrStale = errors.New("the source was changed or deleted meanwhile")
 func (s *Store) RecordPoll(src Source, occs []Occurrence, cursor *string, cooldown time.Duration) error {
 	return s.tx(func(tx *sql.Tx) error {
 		var version int64
-		if err := tx.QueryRow(`SELECT version FROM sources WHERE id=?`, src.ID).Scan(&version); err != nil || version != src.Version {
+		var at string
+		if err := tx.QueryRow(`SELECT version,cursor FROM sources WHERE id=?`, src.ID).Scan(&version, &at); err != nil || version != src.Version {
+			return ErrStale
+		}
+		// Another poll from the same cursor got here first: these lines
+		// are counted already.
+		if cursor != nil && at != src.Cursor {
 			return ErrStale
 		}
 		for _, o := range occs {
@@ -634,6 +640,12 @@ func (s *Store) Rule(id int64) (Rule, error) {
 	return Rule{}, sql.ErrNoRows
 }
 
+// SetRuleExpiry changes when a rule stops holding; 0 is never.
+func (s *Store) SetRuleExpiry(id, expiresAt int64) error {
+	_, err := s.db.Exec(`UPDATE rules SET expires_at=? WHERE id=?`, expiresAt, id)
+	return err
+}
+
 // DeleteRule removes a rule; what it suppressed is judged again.
 func (s *Store) DeleteRule(id int64) error {
 	return s.tx(func(tx *sql.Tx) error {
@@ -644,15 +656,63 @@ func (s *Store) DeleteRule(id int64) error {
 // ExpireRules releases what rules past their time suppressed. The rules
 // stay listed, as expired.
 func (s *Store) ExpireRules() error {
-	_, err := s.db.Exec(`UPDATE incidents SET state=?, rule_id=0, verdict='', reason='' WHERE state=? AND rule_id IN
-		(SELECT id FROM rules WHERE expires_at<>0 AND expires_at<=?)`, StateNew, StateSuppressed, now())
-	return err
+	return s.tx(func(tx *sql.Tx) error {
+		held, err := suppressedBy(tx, `expires_at<>0 AND expires_at<=?`, now())
+		if err != nil || len(held) == 0 {
+			return err
+		}
+		return rematch(tx, held)
+	})
+}
+
+// held is an incident a rule suppresses.
+type held struct {
+	id, sourceID int64
+	fingerprint  string
+}
+
+// suppressedBy gives the incidents suppressed by the rules that where selects.
+func suppressedBy(tx *sql.Tx, where string, args ...any) ([]held, error) {
+	rows, err := tx.Query(`SELECT id,source_id,fingerprint FROM incidents WHERE state=? AND rule_id IN (SELECT id FROM rules WHERE `+where+`)`,
+		append([]any{StateSuppressed}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []held
+	for rows.Next() {
+		var h held
+		if err := rows.Scan(&h.id, &h.sourceID, &h.fingerprint); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// rematch is for incidents whose rule is gone or out of time: one that
+// another rule in force covers stays suppressed, by that rule, and only
+// the others are judged again. Two rules can cover one error, one made
+// for its source and one for every source.
+func rematch(tx *sql.Tx, incidents []held) error {
+	for _, h := range incidents {
+		var err error
+		if other := matchRule(tx, h.sourceID, h.fingerprint); other != 0 {
+			_, err = tx.Exec(`UPDATE incidents SET rule_id=? WHERE id=?`, other, h.id)
+		} else {
+			_, err = tx.Exec(`UPDATE incidents SET state=?, rule_id=0, verdict='', reason='' WHERE id=?`, StateNew, h.id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func releaseRules(tx *sql.Tx, where string, args ...any) error {
 	sub := `(SELECT id FROM rules WHERE ` + where + `)`
-	if _, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=0, verdict='', reason='' WHERE state=? AND rule_id IN `+sub,
-		append([]any{StateNew, StateSuppressed}, args...)...); err != nil {
+	held, err := suppressedBy(tx, where, args...)
+	if err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0 WHERE suggested_rule_id IN `+sub, args...); err != nil {
@@ -661,8 +721,10 @@ func releaseRules(tx *sql.Tx, where string, args ...any) error {
 	if _, err := tx.Exec(`DELETE FROM rule_fingerprints WHERE rule_id IN `+sub, args...); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`DELETE FROM rules WHERE `+where, args...)
-	return err
+	if _, err := tx.Exec(`DELETE FROM rules WHERE `+where, args...); err != nil {
+		return err
+	}
+	return rematch(tx, held) // with the rules gone: they cover nothing now
 }
 
 // ---- dispatches ----
@@ -676,10 +738,54 @@ func scanDispatch(r scanner) (Dispatch, error) {
 	return x, err
 }
 
+// KeyAutoMode is the setting that holds auto mode: off, shadow or on.
+const KeyAutoMode = "auto_mode"
+
+// Auto is what auto mode may do, as the settings say when it approves.
+type Auto struct{ MaxOpen, PerHour int }
+
+// autoWhere is what an incident must be for auto mode to send it: one
+// triage called a bug in the code, covered by no rule that triage
+// suggested, not a regression, from a source that allows it.
+const autoWhere = `i.state='` + StateProposed + `' AND i.verdict='code_bug' AND i.suggested_rule_id=0 AND i.regression=0
+	AND EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1 AND s.repo<>'')`
+
+// AutoCandidates lists what auto mode may send, the longest waiting
+// first. With unmarked, only those shadow mode has not marked yet.
+func (s *Store) AutoCandidates(unmarked bool, limit int) ([]Incident, error) {
+	q := `SELECT ` + incidentCols + incidentFrom + `WHERE ` + autoWhere
+	if unmarked {
+		q += ` AND i.auto_would=0`
+	}
+	rows, err := s.db.Query(q+` ORDER BY i.last_seen, i.id LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Incident
+	for rows.Next() {
+		x, err := scanIncident(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// ErrAutoFull is given when auto mode has as many fixes under way, or
+// has sent as many this hour, as it may.
+var ErrAutoFull = errors.New("auto mode has as much under way as it may")
+
 // Approve queues an incident for nerdr: the incident becomes approved and
 // its dispatch pending in one transaction, so that a crash can neither
 // lose the approval nor send it twice. The branch name is fixed here.
-func (s *Store) Approve(incidentID int64, d Dispatch) (Dispatch, error) {
+//
+// With auto, it is auto mode that approves, and all it goes by is looked
+// at again here, in the transaction: between its choosing the incident
+// and this, a person may have asked for a new triage, turned auto mode
+// off or changed the source.
+func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, error) {
 	err := s.tx(func(tx *sql.Tx) error {
 		var state string
 		if err := tx.QueryRow(`SELECT state FROM incidents WHERE id=?`, incidentID).Scan(&state); err != nil {
@@ -687,6 +793,21 @@ func (s *Store) Approve(incidentID int64, d Dispatch) (Dispatch, error) {
 		}
 		if !contains(decidable, state) {
 			return ErrState
+		}
+		if auto != nil {
+			var ok, open, hour int
+			var mode string
+			tx.QueryRow(`SELECT value FROM settings WHERE key=?`, KeyAutoMode).Scan(&mode)
+			tx.QueryRow(`SELECT count(*) FROM incidents i WHERE i.id=? AND `+autoWhere+`
+				AND (SELECT repo FROM sources s WHERE s.id=i.source_id)=?`, incidentID, d.Repo).Scan(&ok)
+			if mode != "on" || ok != 1 {
+				return ErrState
+			}
+			tx.QueryRow(`SELECT count(*) FROM incidents WHERE state IN (?,?)`, StateApproved, StateSent).Scan(&open)
+			tx.QueryRow(`SELECT count(*) FROM dispatches WHERE created_at>?`, now()-3600).Scan(&hour)
+			if open >= auto.MaxOpen || hour >= auto.PerHour {
+				return ErrAutoFull
+			}
 		}
 		tx.QueryRow(`SELECT coalesce(max(attempt),0)+1 FROM dispatches WHERE incident_id=?`, incidentID).Scan(&d.Attempt)
 		d.IncidentID, d.State, d.CreatedAt = incidentID, DispatchPending, now()
@@ -730,13 +851,6 @@ func (s *Store) Dispatches(incidentID int64, states ...string) ([]Dispatch, erro
 		out = append(out, x)
 	}
 	return out, rows.Err()
-}
-
-// DispatchesSince counts the dispatches made after t, for auto mode's rate limit.
-func (s *Store) DispatchesSince(t time.Time) int {
-	var n int
-	s.db.QueryRow(`SELECT count(*) FROM dispatches WHERE created_at>?`, t.Unix()).Scan(&n)
-	return n
 }
 
 // DispatchUpdate is a change to a dispatch; nil fields are left alone.

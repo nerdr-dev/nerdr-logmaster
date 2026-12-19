@@ -177,3 +177,61 @@ func TestFileRotatedToALongerFile(t *testing.T) {
 		t.Fatalf("after a rotation to a longer file: %+v", es)
 	}
 }
+
+// A file that takes the old one's place may be longer, and start with
+// the same header: it is another file all the same.
+func TestFileRotatedBehindTheSameHeader(t *testing.T) {
+	header := strings.Repeat("# service log, format v1 ..............................\n", 8) // well over 256 bytes
+	for _, how := range []string{"written over", "renamed in"} {
+		p := filepath.Join(t.TempDir(), "app.log")
+		src, _ := New(Config{Kind: "file", URL: p})
+		ctx := context.Background()
+		os.WriteFile(p, []byte(header+"2026-12-19T10:00:00Z ERROR old one\n"), 0o644)
+		_, cur, err := src.Poll(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh := header + "2026-12-20T00:00:00Z ERROR new one\n2026-12-20T00:00:01Z ERROR new two\n"
+		if how == "renamed in" {
+			// The same bytes up to the old offset even: only the file is another.
+			fresh = header + "2026-12-19T10:00:00Z ERROR old one\n2026-12-20T00:00:01Z ERROR new two\n"
+			os.WriteFile(p+".new", []byte(fresh), 0o644)
+			os.Rename(p+".new", p)
+		} else {
+			os.WriteFile(p, []byte(fresh), 0o644)
+		}
+		es, _, err := src.Poll(ctx, cur)
+		if err != nil || len(es) != 10 {
+			t.Errorf("%s: %d lines read, want the whole new file (10): %v", how, len(es), err)
+		}
+	}
+}
+
+// A line longer than is read at a time is passed, and said to be: what
+// comes after it is read.
+func TestFileOverlongLine(t *testing.T) {
+	defer func(n int64) { fileMaxRead = n }(fileMaxRead)
+	fileMaxRead = 1000
+	p := filepath.Join(t.TempDir(), "app.log")
+	src, _ := New(Config{Kind: "file", URL: p})
+	ctx := context.Background()
+	os.WriteFile(p, []byte("2026-12-19T10:00:00Z ERROR first\n"), 0o644)
+	_, cur, _ := src.Poll(ctx, "")
+
+	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
+	f.WriteString(strings.Repeat("x", 5000))
+	f.Close()
+	if es, next, err := src.Poll(ctx, cur); err != nil || len(es) != 0 || next != cur {
+		t.Fatalf("a long line still being written: %d entries, cursor %s → %s, %v", len(es), cur, next, err)
+	}
+	f, _ = os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
+	f.WriteString("\n2026-12-19T10:00:05Z ERROR after the long one\n")
+	f.Close()
+	es, cur, err := src.Poll(ctx, cur)
+	if err != nil || len(es) != 1 || !strings.Contains(es[0].Line, "skipped a line of 5001 bytes") || es[0].Level != "error" {
+		t.Fatalf("the long line: %+v, %v", es, err)
+	}
+	if es, _, _ = src.Poll(ctx, cur); len(es) != 1 || !strings.Contains(es[0].Line, "after the long one") {
+		t.Fatalf("after the long line: %+v", es)
+	}
+}

@@ -530,3 +530,161 @@ func TestPollOfAChangedSourceIsDropped(t *testing.T) {
 		}
 	}
 }
+
+// Between auto mode choosing an error and approving it, a person may
+// change what it went by: the approval itself looks again.
+func TestAutoApprovalLooksAgain(t *testing.T) {
+	limits := &store.Auto{MaxOpen: 3, PerHour: 3}
+	for name, change := range map[string]func(e *Engine, inc store.Incident, src store.Source){
+		"triage asked for again": func(e *Engine, inc store.Incident, _ store.Source) {
+			e.Store.SetState(inc.ID, store.StateNew, store.StateProposed)
+		},
+		"the source no longer allows it": func(e *Engine, _ store.Incident, src store.Source) {
+			src.Auto = false
+			e.Store.SaveSource(src)
+		},
+		"auto mode only watches": func(e *Engine, _ store.Incident, _ store.Source) {
+			e.Store.SetSetting(KeyAutoMode, "shadow")
+		},
+		"auto mode turned off": func(e *Engine, _ store.Incident, _ store.Source) {
+			e.Store.SetSetting(KeyAutoMode, "off")
+		},
+		"a rule made for it": func(e *Engine, inc store.Incident, _ store.Source) {
+			e.Store.Reject(inc.ID, "nei", false, 0)
+		},
+	} {
+		e, _, nd, src := setup(t)
+		src.Auto = true
+		e.Store.SaveSource(src)
+		src, _ = e.Store.Source(src.ID)
+		inc := proposed(t, e, src)
+		e.Store.SetSetting(KeyAutoMode, "on")
+		cands, _ := e.Store.AutoCandidates(false, 10) // auto mode has chosen it
+		if len(cands) != 1 {
+			t.Fatalf("%s: %d candidates", name, len(cands))
+		}
+		change(e, inc, src)
+		if err := e.approve(inc.ID, "auto", "", limits); err != store.ErrState {
+			t.Errorf("%s: auto mode approved all the same: %v", name, err)
+		}
+		if ds, _ := e.Store.Dispatches(inc.ID); len(ds) != 0 || len(nd.newTabs) != 0 {
+			t.Errorf("%s: queued for nerdr", name)
+		}
+	}
+}
+
+// Many newer errors auto mode may not take must not hide an older one it may.
+func TestAutoModeFindsTheOneBehindMany(t *testing.T) {
+	e, tr, nd, src := setup(t)
+	src.Auto = true
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	tr.fn = func(in triage.Input) triage.Result {
+		if strings.Contains(in.Template, "the real bug") {
+			return triage.Result{Verdict: triage.CodeBug}
+		}
+		return triage.Result{Verdict: triage.Unknown}
+	}
+	e.Store.SetSetting(KeyTriageDaily, "1000")
+	old := entry("api", "ERROR the real bug")
+	old.Time = time.Now().Add(-time.Hour)
+	lines := []logs.Entry{old}
+	words := strings.Fields("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon")
+	for _, a := range words {
+		for _, b := range words[:11] {
+			lines = append(lines, entry("api", "ERROR unsure about "+a+" and "+b))
+		}
+	}
+	e.Ingest(src, lines)
+	for i := 0; i < 60; i++ { // triage takes five a round
+		e.Tick(context.Background())
+	}
+	if n := e.Store.StateCounts()[store.StateProposed]; n != len(lines) {
+		t.Fatalf("%d of %d triaged", n, len(lines))
+	}
+	e.Store.SetSetting(KeyAutoMode, "on")
+	e.Tick(context.Background())
+	if len(nd.newTabs) != 1 || !strings.Contains(nd.newTabs[0]["task"].(string), "the real bug") {
+		t.Fatalf("the one error auto mode may take was not sent: %d sent", len(nd.newTabs))
+	}
+}
+
+// Two polls that read from the same cursor: the lines count once.
+func TestSameLinesReadTwiceCountOnce(t *testing.T) {
+	e, _, _, src := setup(t)
+	occs := e.group(src, []logs.Entry{entry("api", "ERROR boom"), entry("api", "ERROR boom")})
+	next := "100"
+	if err := e.Store.RecordPoll(src, occs, &next, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Store.RecordPoll(src, occs, &next, time.Hour); err != store.ErrStale {
+		t.Fatalf("the second poll from the same cursor: %v", err)
+	}
+	if inc := one(t, e, store.StateNew); inc.Count != 2 {
+		t.Fatalf("count %d, want 2", inc.Count)
+	}
+}
+
+// One error, two rules: one for its source and one for every source.
+// When the first goes, the second still holds.
+func TestOverlappingRules(t *testing.T) {
+	for _, how := range []string{"deleted", "expired"} {
+		e, _, _, a := setup(t)
+		id, _ := e.Store.SaveSource(store.Source{Name: "b", Kind: "file", URL: "/nowhere", Repo: "api", MinLevel: "error"})
+		b, _ := e.Store.Source(id)
+		ctx := context.Background()
+		e.Ingest(a, []logs.Entry{entry("api", "ERROR noise")})
+		e.Tick(ctx)
+		inA := one(t, e, store.StateProposed)
+		expires := int64(0)
+		if how == "expired" {
+			expires = time.Now().Unix() + 3600
+		}
+		e.Store.Reject(inA.ID, "lokalt", false, expires)
+		e.Ingest(b, []logs.Entry{entry("api", "ERROR noise")})
+		e.Tick(ctx)
+		e.Store.Reject(one(t, e, store.StateProposed).ID, "alle stader", true, 0)
+
+		rules, _ := e.Store.Rules(0)
+		var local, global store.Rule
+		for _, r := range rules {
+			if r.SourceID == 0 {
+				global = r
+			} else {
+				local = r
+			}
+		}
+		if how == "deleted" {
+			e.Store.DeleteRule(local.ID)
+		} else {
+			e.Store.SetRuleExpiry(local.ID, time.Now().Unix()-1)
+			e.Store.ExpireRules()
+		}
+		got, _ := e.Store.Incident(inA.ID)
+		if got.State != store.StateSuppressed || got.RuleID != global.ID {
+			t.Errorf("%s: the error is %s under rule %d, want suppressed under the rule for every source (%d)", how, got.State, got.RuleID, global.ID)
+		}
+		e.Store.DeleteRule(global.ID)
+		if got, _ = e.Store.Incident(inA.ID); got.State != store.StateNew {
+			t.Errorf("%s: with no rule left the error is %s", how, got.State)
+		}
+	}
+}
+
+func TestSecretsInJSONLines(t *testing.T) {
+	e, _, _, src := setup(t)
+	e.Ingest(src, []logs.Entry{
+		entry("api", `{"level":"error","msg":"login failed","password":"a long secret, with; marks","token":123456789,"user":{"api_key":["k1 k2"],"note":"Bearer abcdefghijklmnopqrstuvwxyz"}}`),
+	})
+	inc := one(t, e, store.StateNew)
+	samples, _ := e.Store.Samples(inc.ID)
+	for _, secret := range []string{"long secret", "marks", "123456789", "k1 k2", "abcdefghijklmnop"} {
+		if strings.Contains(samples[0].Text, secret) {
+			t.Errorf("%q kept: %s", secret, samples[0].Text)
+		}
+	}
+	// Still JSON: the level and the message are found.
+	if inc.Level != "error" || inc.Template != "login failed" {
+		t.Errorf("the line is no longer read as JSON: level %q, message %q", inc.Level, inc.Template)
+	}
+}

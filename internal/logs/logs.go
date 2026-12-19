@@ -238,7 +238,8 @@ var redactions = []struct {
 	{regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`), "<redacted-key>"},
 	{regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(bearer|basic)\s+[^\s"',]+`), "${1}${2} <redacted>"},
 	{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}`), "${1} <redacted>"},
-	{regexp.MustCompile(`(?i)\b(pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key|session[_-]?id|cookie)(["']?\s*[:=]\s*["']?)[^\s"',;&]+`), "${1}${2}<redacted>"},
+	// A quoted value goes whole, spaces and all.
+	{regexp.MustCompile(`(?i)\b(pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key|session[_-]?id|cookie)(["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)`), "${1}${2}<redacted>"},
 	{regexp.MustCompile(`\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}`), "<redacted-jwt>"},
 	{regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`), "<redacted-key>"},
 	{regexp.MustCompile(`\b(sk|pk|rk)[-_][A-Za-z0-9_-]{20,}`), "<redacted-key>"},
@@ -247,9 +248,53 @@ var redactions = []struct {
 	{reEmail, "<email>"},
 }
 
+// reSecretKey is a JSON key whose value is a secret whatever it looks like.
+var reSecretKey = regexp.MustCompile(`(?i)pass(word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|session[_-]?id|cookie|authorization|credential`)
+
+// redactJSON removes secrets from a decoded JSON value: the whole value
+// of a key that names a secret, and what looks like one in any string.
+func redactJSON(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, x := range v {
+			if reSecretKey.MatchString(k) {
+				v[k] = "<redacted>"
+			} else {
+				v[k] = redactJSON(x)
+			}
+		}
+	case []any:
+		for i, x := range v {
+			v[i] = redactJSON(x)
+		}
+	case string:
+		return redactText(v)
+	}
+	return v
+}
+
 // Redact removes what looks like secrets and e-mail addresses. It runs
-// before anything is stored or sent to a model.
+// before anything is stored or sent to a model. A line that is a JSON
+// object is taken as one, and is JSON after: a secret there can hold
+// spaces and commas, and be a number.
 func Redact(s string) string {
+	if t := strings.TrimSpace(s); strings.HasPrefix(t, "{") {
+		dec := json.NewDecoder(strings.NewReader(t))
+		dec.UseNumber()
+		var m map[string]any
+		if dec.Decode(&m) == nil && !dec.More() {
+			var b strings.Builder
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(false)
+			if enc.Encode(redactJSON(m)) == nil {
+				return strings.TrimSpace(b.String())
+			}
+		}
+	}
+	return redactText(s)
+}
+
+func redactText(s string) string {
 	for _, r := range redactions {
 		s = r.re.ReplaceAllString(s, r.repl)
 	}

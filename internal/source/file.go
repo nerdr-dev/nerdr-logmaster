@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -16,34 +17,39 @@ import (
 	"loggmaster/internal/logs"
 )
 
-const (
-	// fileFirstRead is how much of a file's end the first poll reads.
-	fileFirstRead = 1 << 20
-	// fileMaxRead is the most one poll or search reads.
-	fileMaxRead = 32 << 20
-)
+// fileFirstRead is how much of a file's end the first poll reads.
+const fileFirstRead = 1 << 20
+
+// fileMaxRead is the most one poll or search reads.
+var fileMaxRead int64 = 32 << 20
 
 type file struct{ cfg Config }
 
-// fileHead is how much of a file's start tells it from the one that
-// takes its place at a rotation.
-const fileHead = 256
+// fileEdge is how much of a file's start, and of what stands just before
+// the offset, tells it from a file that takes its place at a rotation.
+const fileEdge = 256
 
-// head gives a hash of the first n bytes of fh.
-func head(fh *os.File, n int64) (string, error) {
-	buf := make([]byte, n)
-	if _, err := fh.ReadAt(buf, 0); err != nil {
+// mark says which file an offset is in: a hash of the file's first bytes
+// and of those just before off, and the file's identity where the system
+// gives one. A file put in the old one's place differs in one of them,
+// even when it is longer and starts with the same header.
+func mark(fh *os.File, st os.FileInfo, off int64) (string, error) {
+	n := min(off, fileEdge)
+	buf := make([]byte, 2*n)
+	if _, err := fh.ReadAt(buf[:n], 0); err != nil {
+		return "", err
+	}
+	if _, err := fh.ReadAt(buf[n:], off-n); err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(buf)
-	return hex.EncodeToString(sum[:8]), nil
+	return hex.EncodeToString(sum[:8]) + "/" + fileID(st), nil
 }
 
-// Poll reads from the byte offset in cursor, which also holds what the
-// file started with when the offset was taken: "offset:n:hash of the
-// first n bytes". A file shorter than the offset, or starting with
-// something else, is another file, put in its place by a rotation, and is
-// read from its start.
+// Poll reads from the byte offset in cursor, "offset:mark". A file that
+// is shorter than the offset, or whose mark for it is another, is another
+// file, put in the old one's place by a rotation, and is read from its
+// start.
 func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, error) {
 	fh, err := os.Open(f.cfg.URL)
 	if err != nil {
@@ -54,8 +60,8 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 	if err != nil {
 		return nil, cursor, err
 	}
-	parts := strings.Split(cursor, ":")
-	off, err := strconv.ParseInt(parts[0], 10, 64)
+	at, was, marked := strings.Cut(cursor, ":")
+	off, err := strconv.ParseInt(at, 10, 64)
 	skip := false
 	switch {
 	case err != nil || off < 0:
@@ -63,12 +69,9 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 		skip = off > 0
 	case off > st.Size():
 		off = 0
-	case len(parts) == 3:
-		n, _ := strconv.ParseInt(parts[1], 10, 64)
-		if n > 0 && n <= off {
-			if h, err := head(fh, n); err != nil || h != parts[2] {
-				off = 0
-			}
+	case marked && off > 0:
+		if m, err := mark(fh, st, off); err != nil || m != was {
+			off = 0
 		}
 	}
 	entries, n, err := f.read(fh, off, skip)
@@ -77,12 +80,12 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 	}
 	off += n
 	next := strconv.FormatInt(off, 10)
-	if hn := min(off, fileHead); hn > 0 {
-		h, err := head(fh, hn)
+	if off > 0 {
+		m, err := mark(fh, st, off)
 		if err != nil {
 			return nil, cursor, err
 		}
-		next += ":" + strconv.FormatInt(hn, 10) + ":" + h
+		next += ":" + m
 	}
 	return entries, next, nil
 }
@@ -139,11 +142,23 @@ func (f *file) read(fh *os.File, off int64, skipFirst bool) ([]logs.Entry, int64
 	)
 	for first := true; ; first = false {
 		line, err := r.ReadString('\n')
-		if err != nil { // no newline: an unfinished line, read next time
-			if err == io.EOF {
-				return out, n, nil
-			}
+		if err != nil && err != io.EOF {
 			return nil, 0, err
+		}
+		if err != nil { // no newline
+			if n > 0 || int64(len(line)) < fileMaxRead {
+				return out, n, nil // an unfinished line, or the most read at a time: read on from it next time
+			}
+			// One line, longer than is read at a time: waiting for its end
+			// would be waiting for ever, with nothing after it read. Pass
+			// it, and say so where errors are seen.
+			long, ended, err := toLineEnd(fh)
+			if err != nil || !ended {
+				return out, 0, err // still being written
+			}
+			n = int64(len(line)) + long
+			return append(out, logs.Entry{Time: time.Now(), Stream: f.cfg.URL, Service: f.cfg.ServiceLabel, Level: "error",
+				Line: fmt.Sprintf("loggmaster: skipped a line of %d bytes in %s: longer than the %d bytes read at a time", n, f.cfg.URL, fileMaxRead)}), n, nil
 		}
 		n += int64(len(line))
 		if first && skipFirst { // the tail of a line the offset cut in two
@@ -154,6 +169,26 @@ func (f *file) read(fh *os.File, off int64, skipFirst bool) ([]logs.Entry, int64
 			last = t
 		}
 		out = append(out, logs.Entry{Time: last, Line: line, Stream: f.cfg.URL, Service: f.cfg.ServiceLabel})
+	}
+}
+
+// toLineEnd reads fh to the end of the line it stands in, and gives how
+// many bytes that was, the newline included; ended is false when the file
+// ended first.
+func toLineEnd(fh *os.File) (n int64, ended bool, err error) {
+	r := bufio.NewReaderSize(fh, 1<<16)
+	for {
+		part, err := r.ReadSlice('\n')
+		n += int64(len(part))
+		switch err {
+		case nil:
+			return n, true, nil
+		case bufio.ErrBufferFull:
+		case io.EOF:
+			return n, false, nil
+		default:
+			return n, false, err
+		}
 	}
 }
 
