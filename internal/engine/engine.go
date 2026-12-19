@@ -34,7 +34,8 @@ const (
 	KeyAutoMaxOpen   = "auto_max_open"  // auto mode waits while this many fixes are under way
 	KeyAutoPerHour   = "auto_per_hour"  // and sends at most this many an hour
 	KeyTriageEnabled = "triage_enabled" // "1" or "0"
-	KeyTriageModel   = "triage_model"
+	KeyTriageAgent   = "triage_agent"   // claude or codex: the command that judges
+	KeyTriageModel   = "triage_model"   // "" is the agent's own
 	KeyTriageDaily   = "triage_daily_cap"
 	KeyCooldownHours = "cooldown_hours" // after a merge, how long the error may still occur before it is a regression
 )
@@ -56,9 +57,9 @@ const (
 	maxService  = 100
 )
 
-// Triager judges an incident. *triage.Claude is one.
+// Triager judges an incident. *triage.CLI is one.
 type Triager interface {
-	Triage(ctx context.Context, model string, in triage.Input) (triage.Result, error)
+	Triage(ctx context.Context, agent, model string, in triage.Input) (triage.Result, error)
 }
 
 // Nerdr is the part of the nerdr client the engine uses.
@@ -305,15 +306,17 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 	}
 	in := triage.Input{Source: inc.SourceName, Service: inc.Service, Level: inc.Level, Template: inc.Template, Sample: sample, Count: inc.Count,
 		Rules: nearestRules(rules, inc.Template)}
-	model := e.Store.Setting(KeyTriageModel, triage.DefaultModel)
+	agent := e.Store.Setting(KeyTriageAgent, triage.DefaultAgent)
+	model := e.Store.Setting(KeyTriageModel, "")
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	res, err := e.Triager.Triage(ctx, model, in)
+	res, err := e.Triager.Triage(ctx, agent, model, in)
+	used := strings.TrimSpace(agent + " " + model)
 	if err != nil {
-		e.Store.LogTriage(inc.ID, model, res.In, res.Out, "", err.Error())
+		e.Store.LogTriage(inc.ID, used, res.In, res.Out, "", err.Error())
 		return err
 	}
-	e.Store.LogTriage(inc.ID, model, res.In, res.Out, res.Verdict, "")
+	e.Store.LogTriage(inc.ID, used, res.In, res.Out, res.Verdict, "")
 	state := store.StateProposed
 	if res.RuleID == 0 && (res.Verdict == triage.Operational || res.Verdict == triage.NotAnError) {
 		state = store.StateOther

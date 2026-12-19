@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -388,11 +389,11 @@ func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
 // ---- settings ----
 
 var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview, engine.KeyAutoMode,
-	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageModel, engine.KeyTriageDaily, engine.KeyCooldownHours}
+	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageDaily, engine.KeyCooldownHours}
 
 var settingDefaults = map[string]string{
 	engine.KeyTaskTemplate: engine.DefaultTaskTemplate, engine.KeyNerdrReview: "0", engine.KeyAutoMode: "off", engine.KeyAutoMaxOpen: "3",
-	engine.KeyAutoPerHour: "3", engine.KeyTriageEnabled: "1", engine.KeyTriageModel: triage.DefaultModel, engine.KeyTriageDaily: "200",
+	engine.KeyAutoPerHour: "3", engine.KeyTriageEnabled: "1", engine.KeyTriageAgent: triage.DefaultAgent, engine.KeyTriageDaily: "200",
 	engine.KeyCooldownHours: "24",
 }
 
@@ -403,7 +404,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	y, m, d := time.Now().Date()
 	runs, in, out, _, _ := s.Store.TriageStats(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
-	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Runs": runs, "In": in, "Out": out})
+	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents})
 }
 
 func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
@@ -427,7 +428,11 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 				back(w, r, "/settings", "", fmt.Errorf("%q er ikkje eit tal", v))
 				return
 			}
-		case engine.KeyTaskTemplate, engine.KeyTriageModel:
+		case engine.KeyTriageAgent:
+			if !slices.Contains(triage.Agents, v) {
+				v = triage.DefaultAgent
+			}
+		case engine.KeyTaskTemplate:
 			if v == "" {
 				v = settingDefaults[k]
 			}

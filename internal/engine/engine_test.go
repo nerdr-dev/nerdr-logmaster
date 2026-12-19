@@ -23,7 +23,7 @@ type fakeTriager struct {
 	fn    func(triage.Input) triage.Result
 }
 
-func (f *fakeTriager) Triage(_ context.Context, _ string, in triage.Input) (triage.Result, error) {
+func (f *fakeTriager) Triage(_ context.Context, _, _ string, in triage.Input) (triage.Result, error) {
 	f.calls++
 	return f.fn(in), nil
 }

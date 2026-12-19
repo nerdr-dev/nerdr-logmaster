@@ -8,8 +8,10 @@ After=network-online.target
 ExecStart=%h/bin/loggmaster
 Environment=LOGGMASTER_LISTEN=127.0.0.1:8377
 Environment=LOGGMASTER_NERDR_FOLDER=%h/develop
-# Credentials for triage and for Loki, kept out of this file:
-# ANTHROPIC_API_KEY=…, LOKI_TOKEN=…
+# Triage runs the claude or codex command, as you are signed in to it:
+# the service needs a PATH that has it, and nerdr.
+Environment=PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin
+# Credentials for Loki, kept out of this file: LOKI_TOKEN=…
 EnvironmentFile=-%h/.config/loggmaster/env
 Restart=on-failure
 RestartSec=5

@@ -5,7 +5,7 @@ og sender dei du godkjenner til [nerdr](https://nerdr.app), som fiksar dei.
 
 - **Kjelder:** Loki og loggfiler. Kvar kjelde peikar på repoet der feila hennar skal fiksast.
 - **Gruppering:** Same feil står éin gong, sjølv om ID-ar, tal, tidspunkt og namn i teksten varierer.
-- **Vurdering:** Ein Claude-modell vurderer kvar ny feiltype: kodefeil, driftsfeil, ikkje ein feil, eller usikker.
+- **Vurdering:** Ein agent (`claude` eller `codex`) vurderer kvar ny feiltype: kodefeil, driftsfeil, ikkje ein feil, eller usikker.
 - **Feilliste:** Du godkjenner (feilen går til nerdr) eller avviser (feilen går i lista over ting som ikkje skal fiksast).
 - **Skal ikkje fiksast:** Agenten slår opp i lista og seier frå når ein ny feil liknar på ein avvist. Du stadfestar.
 - **Automodus:** Sender kodefeil til nerdr utan å spørja. Av som standard, med skuggemodus for å prøva han først.
@@ -26,17 +26,22 @@ Opna adressa i nettlesaren og legg til ei kjelde under **Kjelder**.
 | `-db` | `LOGGMASTER_DB` | `~/.local/share/loggmaster/loggmaster.db` | Databasefila |
 | `-nerdr-folder` | `LOGGMASTER_NERDR_FOLDER` | (ingen) | Mappa nerdr køyrer for. Utan ho kan ingenting sendast |
 | `-nerdr-bin` | `LOGGMASTER_NERDR_BIN` | `nerdr` | nerdr-kommandoen |
-| `-no-triage` | | av | Kall aldri Claude API: alle nye feil går uvurderte til feillista |
+| `-no-triage` | | av | Køyr aldri ein agent for vurdering: alle nye feil går uvurderte til feillista |
 
 **Loggmaster må startast utanfor nerdr**, til dømes som systemd-teneste
 (`deploy/loggmaster.service`). nerdr sitt API avviser program som nerdr
 sjølv har starta, så frå ein terminal eller agent i ei nerdr-fane får
 loggmaster ikkje kontakt. Ein nerdr må køyra for mappa.
 
-**Vurderinga treng tilgang til Claude API:** set `ANTHROPIC_API_KEY` for
-tenesta, eller logg inn med `ant auth login` som same brukar. Utan tilgang
-blir nye feil ståande under «Ventar på vurdering», og kan godkjennast og
-avvisast derifrå. Modellen vel du under Innstillingar.
+**Vurderinga køyrer `claude` eller `codex` som kommando**, slik nerdr
+gjer: éin køyring per ny feiltype, utan verktøy (`claude -p` eller
+`codex exec`), med innlogginga du alt har i kommandoen. Ingen API-nøkkel
+blir brukt, og ein `ANTHROPIC_API_KEY` eller `OPENAI_API_KEY` i miljøet
+blir ikkje sendt vidare til agenten. Kommandoen må finnast i `PATH` til
+tenesta, som ofte er kortare enn i skalet ditt, og du må vera logga inn i
+han som same brukar. Går vurderinga ikkje, blir nye feil ståande under
+«Ventar på vurdering», og kan godkjennast og avvisast derifrå. Agent og
+modell vel du under Innstillingar.
 
 **Nettsida har ingen innlogging.** Server ho berre på ei adresse du stolar
 på nettverket til: `127.0.0.1`, eller ei Tailscale-adresse.
@@ -45,8 +50,8 @@ på nettverket til: `127.0.0.1`, eller ei Tailscale-adresse.
 
 Køyr éin loggmaster heime og éin på jobb, kvar ved sida av sin nerdr og med
 sin eigen database. Loggar, reglar og feil blir då aldri blanda, og
-jobbloggar forlèt ikkje jobbnettet (bortsett frå utdraga som går til Claude
-API for vurdering: slå av vurdering om det ikkje er lov).
+jobbloggar forlèt ikkje jobbnettet (bortsett frå utdraga som agenten sender til
+leverandøren sin for vurdering: slå av vurdering om det ikkje er lov).
 
 ## Tryggleik
 
@@ -68,6 +73,6 @@ go test ./...
 ```
 
 `internal/logs` normaliserer og lagar fingeravtrykk, `internal/source` les
-frå Loki og filer, `internal/store` er SQLite, `internal/triage` spør
-Claude, `internal/nerdr` snakkar med `nerdr api`, `internal/engine` bind
+frå Loki og filer, `internal/store` er SQLite, `internal/triage` køyrer
+agenten, `internal/nerdr` snakkar med `nerdr api`, `internal/engine` bind
 det saman, og `internal/web` er nettsida.

@@ -35,7 +35,7 @@ func main() {
 	dbPath := flag.String("db", env("LOGGMASTER_DB", filepath.Join(home, ".local", "share", "loggmaster", "loggmaster.db")), "the database file")
 	folder := flag.String("nerdr-folder", env("LOGGMASTER_NERDR_FOLDER", ""), "the folder nerdr runs for; without it nothing can be sent to nerdr")
 	bin := flag.String("nerdr-bin", env("LOGGMASTER_NERDR_BIN", "nerdr"), "the nerdr command")
-	noTriage := flag.Bool("no-triage", false, "never call the Claude API: every new error goes to the error list unjudged")
+	noTriage := flag.Bool("no-triage", false, "never run an agent to judge errors: every new error goes to the error list unjudged")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -60,7 +60,7 @@ func run(log *slog.Logger, listen, dbPath, folder, bin string, noTriage bool) er
 
 	eng := &engine.Engine{Store: st, Log: log}
 	if !noTriage {
-		eng.Triager = triage.NewClaude()
+		eng.Triager = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "triage")}
 	}
 	if folder != "" {
 		client := nerdr.New(bin, folder)
