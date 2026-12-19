@@ -3,6 +3,8 @@ package source
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -23,8 +25,25 @@ const (
 
 type file struct{ cfg Config }
 
-// Poll reads from the byte offset in cursor. A file shorter than the
-// offset was rotated, and is read from its start.
+// fileHead is how much of a file's start tells it from the one that
+// takes its place at a rotation.
+const fileHead = 256
+
+// head gives a hash of the first n bytes of fh.
+func head(fh *os.File, n int64) (string, error) {
+	buf := make([]byte, n)
+	if _, err := fh.ReadAt(buf, 0); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(buf)
+	return hex.EncodeToString(sum[:8]), nil
+}
+
+// Poll reads from the byte offset in cursor, which also holds what the
+// file started with when the offset was taken: "offset:n:hash of the
+// first n bytes". A file shorter than the offset, or starting with
+// something else, is another file, put in its place by a rotation, and is
+// read from its start.
 func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, error) {
 	fh, err := os.Open(f.cfg.URL)
 	if err != nil {
@@ -35,20 +54,37 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 	if err != nil {
 		return nil, cursor, err
 	}
-	off, err := strconv.ParseInt(cursor, 10, 64)
+	parts := strings.Split(cursor, ":")
+	off, err := strconv.ParseInt(parts[0], 10, 64)
 	skip := false
 	switch {
-	case err != nil:
+	case err != nil || off < 0:
 		off = max(0, st.Size()-fileFirstRead)
 		skip = off > 0
 	case off > st.Size():
 		off = 0
+	case len(parts) == 3:
+		n, _ := strconv.ParseInt(parts[1], 10, 64)
+		if n > 0 && n <= off {
+			if h, err := head(fh, n); err != nil || h != parts[2] {
+				off = 0
+			}
+		}
 	}
 	entries, n, err := f.read(fh, off, skip)
 	if err != nil {
 		return nil, cursor, err
 	}
-	return entries, strconv.FormatInt(off+n, 10), nil
+	off += n
+	next := strconv.FormatInt(off, 10)
+	if hn := min(off, fileHead); hn > 0 {
+		h, err := head(fh, hn)
+		if err != nil {
+			return nil, cursor, err
+		}
+		next += ":" + strconv.FormatInt(hn, 10) + ":" + h
+	}
+	return entries, next, nil
 }
 
 func (f *file) Search(ctx context.Context, q Query) ([]logs.Entry, bool, error) {

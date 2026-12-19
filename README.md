@@ -5,7 +5,7 @@ og sender dei du godkjenner til [nerdr](https://nerdr.app), som fiksar dei.
 
 - **Kjelder:** Loki og loggfiler. Kvar kjelde peikar på repoet der feila hennar skal fiksast.
 - **Gruppering:** Same feil står éin gong, sjølv om ID-ar, tal, tidspunkt og namn i teksten varierer.
-- **Vurdering:** Ein agent (`claude` eller `codex`) vurderer kvar ny feiltype: kodefeil, driftsfeil, ikkje ein feil, eller usikker.
+- **Vurdering:** Ein agent (`claude`) vurderer kvar ny feiltype: kodefeil, driftsfeil, ikkje ein feil, eller usikker.
 - **Feilliste:** Du godkjenner (feilen går til nerdr) eller avviser (feilen går i lista over ting som ikkje skal fiksast).
 - **Skal ikkje fiksast:** Agenten slår opp i lista og seier frå når ein ny feil liknar på ein avvist. Du stadfestar.
 - **Automodus:** Sender kodefeil til nerdr utan å spørja. Av som standard, med skuggemodus for å prøva han først.
@@ -33,9 +33,12 @@ Opna adressa i nettlesaren og legg til ei kjelde under **Kjelder**.
 sjølv har starta, så frå ein terminal eller agent i ei nerdr-fane får
 loggmaster ikkje kontakt. Ein nerdr må køyra for mappa.
 
-**Vurderinga køyrer `claude` eller `codex` som kommando**, slik nerdr
-gjer: éin køyring per ny feiltype, utan verktøy (`claude -p` eller
-`codex exec`), med innlogginga du alt har i kommandoen. Ingen API-nøkkel
+**Vurderinga køyrer `claude` som kommando**, slik nerdr gjer: éi køyring
+per ny feiltype, utan verktøy (`claude -p --tools ""`), med innlogginga du
+alt har i kommandoen. `codex` kan ikkje veljast: loggtekst er skriven av
+kven som helst som får tenesta til å logga noko, så agenten som les han,
+må vera utan verktøy, og codex (0.178) tilbyr framleis modellen skal- og
+agentverktøy når alt som kan slåast av, er slått av. Ingen API-nøkkel
 blir brukt, og ein `ANTHROPIC_API_KEY` eller `OPENAI_API_KEY` i miljøet
 blir ikkje sendt vidare til agenten. Kommandoen må finnast i `PATH` til
 tenesta, som ofte er kortare enn i skalet ditt, og du må vera logga inn i

@@ -73,6 +73,9 @@ type Engine struct {
 	Triager Triager // nil: nothing is triaged
 	Nerdr   Nerdr   // nil: nerdr is not set up
 	Log     *slog.Logger
+	// Open, when set, makes the source to read src from, in place of
+	// source.New: for tests.
+	Open func(src store.Source) (source.Source, error)
 
 	mu           sync.Mutex
 	polling      map[int64]bool
@@ -145,27 +148,41 @@ func (e *Engine) pollDue(ctx context.Context) {
 	}
 }
 
-// Poll reads what is new in src and records it. The cursor moves only
-// when what was read is stored.
+// Poll reads what is new in src and records it. What was read and the
+// cursor past it are stored together or not at all, and not at all when
+// the source was changed or deleted while it was read.
 func (e *Engine) Poll(ctx context.Context, src store.Source) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	s, err := source.New(sourceConfig(src))
+	s, err := e.open(src)
 	var entries []logs.Entry
-	next := src.Cursor
+	var next string
 	if err == nil {
 		entries, next, err = s.Poll(ctx, src.Cursor)
 	}
 	if err == nil {
-		err = e.Ingest(src, entries)
+		err = e.Store.RecordPoll(src, e.group(src, entries), &next, e.cooldown())
+	}
+	if errors.Is(err, store.ErrStale) {
+		return nil // the next poll reads it as it is now
 	}
 	if err != nil {
-		next = src.Cursor
-	}
-	if serr := e.Store.Polled(src.ID, next, err); serr != nil && err == nil {
-		err = serr
+		if serr := e.Store.PollFailed(src, err); serr != nil {
+			e.Log.Error("record failed poll", "err", serr)
+		}
 	}
 	return err
+}
+
+func (e *Engine) open(src store.Source) (source.Source, error) {
+	if e.Open != nil {
+		return e.Open(src)
+	}
+	return source.New(sourceConfig(src))
+}
+
+func (e *Engine) cooldown() time.Duration {
+	return time.Duration(e.Store.SettingInt(KeyCooldownHours, 24)) * time.Hour
 }
 
 // clean removes secrets from an entry before anything else looks at it,
@@ -180,9 +197,14 @@ func clean(en *logs.Entry) {
 	logs.Parse(en)
 }
 
-// Ingest groups entries by fingerprint and records each group. Secrets
-// are removed before anything else looks at a line.
+// Ingest records entries as read from src, as a poll does but for the cursor.
 func (e *Engine) Ingest(src store.Source, entries []logs.Entry) error {
+	return e.Store.RecordPoll(src, e.group(src, entries), nil, e.cooldown())
+}
+
+// group groups entries by fingerprint, in the order they were first
+// seen. Secrets are removed before anything else looks at a line.
+func (e *Engine) group(src store.Source, entries []logs.Entry) []store.Occurrence {
 	groups := map[string]*store.Occurrence{}
 	var order []string
 	for _, en := range logs.Fold(entries) {
@@ -205,13 +227,11 @@ func (e *Engine) Ingest(src store.Source, entries []logs.Entry) error {
 			g.Sample = g.Sample[:maxSample] + "\n… (cut)"
 		}
 	}
-	cooldown := time.Duration(e.Store.SettingInt(KeyCooldownHours, 24)) * time.Hour
+	out := make([]store.Occurrence, 0, len(order))
 	for _, fp := range order {
-		if err := e.Store.Record(src.ID, *groups[fp], cooldown); err != nil {
-			return err
-		}
+		out = append(out, *groups[fp])
 	}
-	return nil
+	return out
 }
 
 // searchRead is how many lines a search with a level asked for reads to

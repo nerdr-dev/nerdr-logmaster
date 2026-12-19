@@ -146,3 +146,32 @@ func TestFoldEndsGoTraceAtStructuredLine(t *testing.T) {
 		t.Fatalf("folded to %d entries: %q", len(out), out)
 	}
 }
+
+func TestFoldKeepsJSONEventsApart(t *testing.T) {
+	now := time.Now()
+	var in []Entry
+	for _, l := range []string{
+		`{"level":"info","msg":"fine"}`,
+		"",
+		`  {"level":"error","msg":"indented, and its own event"}`,
+		"INFO plain line",
+		`  {"level":"error","msg":"after a plain one"}`,
+		"  at com.acme.Api.handle(Api.java:12)",
+	} {
+		in = append(in, Entry{Time: now, Line: l, Stream: "s"})
+	}
+	out := Fold(in)
+	var errs int
+	for _, e := range out {
+		Parse(&e)
+		if e.Level == "error" {
+			errs++
+		}
+		if strings.Count(e.Line, `"msg"`) > 1 || (strings.Contains(e.Line, "plain line") && strings.Contains(e.Line, "msg")) {
+			t.Errorf("two events folded into one: %q", e.Line)
+		}
+	}
+	if errs != 2 {
+		t.Fatalf("%d errors found, want 2: %q", errs, out)
+	}
+}

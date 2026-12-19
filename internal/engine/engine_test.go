@@ -483,3 +483,50 @@ func TestSearchFiltersLevelBeforeTheLimit(t *testing.T) {
 		t.Fatalf("search with more matches than shown: %d entries, cut %v", len(got), cut)
 	}
 }
+
+// slowSource is a source whose poll waits to be let go.
+type slowSource struct {
+	started, release chan struct{}
+	entries          []logs.Entry
+}
+
+func (s *slowSource) Poll(context.Context, string) ([]logs.Entry, string, error) {
+	close(s.started)
+	<-s.release
+	return s.entries, "1800000000000000000", nil // as Loki's cursor: a time in nanoseconds
+}
+func (s *slowSource) Search(context.Context, source.Query) ([]logs.Entry, bool, error) {
+	return nil, false, nil
+}
+
+// A poll that ends after the user changed or deleted its source records
+// nothing: neither the old place's lines nor its cursor.
+func TestPollOfAChangedSourceIsDropped(t *testing.T) {
+	for _, change := range []string{"edited", "deleted"} {
+		e, _, _, src := setup(t)
+		slow := &slowSource{started: make(chan struct{}), release: make(chan struct{}), entries: []logs.Entry{entry("api", "ERROR from the old place")}}
+		e.Open = func(store.Source) (source.Source, error) { return slow, nil }
+		done := make(chan error)
+		go func() { done <- e.Poll(context.Background(), src) }()
+		<-slow.started
+		if change == "edited" {
+			edited := src
+			edited.URL = "/another/file.log"
+			if _, err := e.Store.SaveSource(edited); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := e.Store.DeleteSource(src.ID); err != nil {
+			t.Fatal(err)
+		}
+		close(slow.release)
+		if err := <-done; err != nil {
+			t.Fatalf("%s: %v", change, err)
+		}
+		if n := e.Store.StateCounts(); len(n) != 0 {
+			t.Errorf("%s: lines of the old place were recorded: %v", change, n)
+		}
+		if got, err := e.Store.Source(src.ID); change == "edited" && (err != nil || got.Cursor != "") {
+			t.Errorf("the old place's cursor was kept for the new: %q %v", got.Cursor, err)
+		}
+	}
+}

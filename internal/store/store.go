@@ -53,6 +53,7 @@ type Source struct {
 	Auto         bool   // auto mode may send this source's errors to nerdr
 	TaskTemplate string // replaces the default task text when not empty
 	Cursor       string
+	Version      int64 // goes up with every change the user makes to it
 	LastPollAt   int64
 	LastError    string
 }
@@ -131,7 +132,7 @@ CREATE TABLE IF NOT EXISTS sources(
   service_label TEXT NOT NULL DEFAULT '', repo TEXT NOT NULL DEFAULT '', min_level TEXT NOT NULL DEFAULT 'error',
   poll_seconds INTEGER NOT NULL DEFAULT 30, enabled INTEGER NOT NULL DEFAULT 1, auto INTEGER NOT NULL DEFAULT 0,
   task_template TEXT NOT NULL DEFAULT '', cursor TEXT NOT NULL DEFAULT '', last_poll_at INTEGER NOT NULL DEFAULT 0,
-  last_error TEXT NOT NULL DEFAULT '');
+  last_error TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS incidents(
   id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, fingerprint TEXT NOT NULL, service TEXT NOT NULL DEFAULT '',
   level TEXT NOT NULL DEFAULT '', template TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
@@ -229,14 +230,14 @@ func (s *Store) SetSettings(values map[string]string) error {
 
 // ---- sources ----
 
-const sourceCols = `id,name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,cursor,last_poll_at,last_error`
+const sourceCols = `id,name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,cursor,last_poll_at,last_error,version`
 
 type scanner interface{ Scan(...any) error }
 
 func scanSource(r scanner) (Source, error) {
 	var x Source
 	err := r.Scan(&x.ID, &x.Name, &x.Kind, &x.URL, &x.Query, &x.TokenEnv, &x.Tenant, &x.ServiceLabel, &x.Repo, &x.MinLevel,
-		&x.PollSeconds, &x.Enabled, &x.Auto, &x.TaskTemplate, &x.Cursor, &x.LastPollAt, &x.LastError)
+		&x.PollSeconds, &x.Enabled, &x.Auto, &x.TaskTemplate, &x.Cursor, &x.LastPollAt, &x.LastError, &x.Version)
 	return x, err
 }
 
@@ -262,7 +263,9 @@ func (s *Store) Source(id int64) (Source, error) {
 }
 
 // SaveSource creates x, or with an ID updates what the user edits of it.
-// A change of where it reads from starts its cursor afresh.
+// A change of where it reads from starts its cursor afresh. Every change
+// gives the source a new version, so that a poll begun before it is not
+// recorded after it.
 func (s *Store) SaveSource(x Source) (int64, error) {
 	if x.ID == 0 {
 		r, err := s.db.Exec(`INSERT INTO sources(name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template)
@@ -273,7 +276,7 @@ func (s *Store) SaveSource(x Source) (int64, error) {
 		}
 		return r.LastInsertId()
 	}
-	_, err := s.db.Exec(`UPDATE sources SET
+	_, err := s.db.Exec(`UPDATE sources SET version=version+1,
 		cursor=CASE WHEN kind=? AND url=? THEN cursor ELSE '' END,
 		name=?,kind=?,url=?,query=?,token_env=?,tenant=?,service_label=?,repo=?,min_level=?,poll_seconds=?,enabled=?,auto=?,task_template=?,last_error=''
 		WHERE id=?`, x.Kind, x.URL, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
@@ -311,14 +314,39 @@ func (s *Store) DeleteSource(id int64) error {
 	})
 }
 
-// Polled records the outcome of a poll.
-func (s *Store) Polled(id int64, cursor string, pollErr error) error {
-	msg := ""
-	if pollErr != nil {
-		msg = pollErr.Error()
-	}
-	_, err := s.db.Exec(`UPDATE sources SET cursor=?, last_poll_at=?, last_error=? WHERE id=?`, cursor, now(), msg, id)
+// PollFailed records that a poll of src failed. The cursor stays.
+func (s *Store) PollFailed(src Source, pollErr error) error {
+	_, err := s.db.Exec(`UPDATE sources SET last_poll_at=?, last_error=? WHERE id=? AND version=?`, now(), pollErr.Error(), src.ID, src.Version)
 	return err
+}
+
+// ErrStale is given when what was read of a source can not be recorded:
+// the source was changed or deleted since it was read.
+var ErrStale = errors.New("the source was changed or deleted meanwhile")
+
+// RecordPoll records what was read of src, and with cursor not nil that
+// the poll went well and where the next one goes on: all of it or none.
+// src is the source as it was when it was read: if the user has changed
+// or deleted it since, nothing is recorded, and ErrStale is given. Lines
+// from where it read before must not be counted for where it reads now,
+// and a cursor for the old place means something else in the new.
+func (s *Store) RecordPoll(src Source, occs []Occurrence, cursor *string, cooldown time.Duration) error {
+	return s.tx(func(tx *sql.Tx) error {
+		var version int64
+		if err := tx.QueryRow(`SELECT version FROM sources WHERE id=?`, src.ID).Scan(&version); err != nil || version != src.Version {
+			return ErrStale
+		}
+		for _, o := range occs {
+			if err := record(tx, src.ID, o, cooldown); err != nil {
+				return err
+			}
+		}
+		if cursor == nil {
+			return nil
+		}
+		_, err := tx.Exec(`UPDATE sources SET cursor=?, last_poll_at=?, last_error='' WHERE id=?`, *cursor, now(), src.ID)
+		return err
+	})
 }
 
 // ---- incidents ----
@@ -389,12 +417,12 @@ type Occurrence struct {
 
 const samplesKept = 5
 
-// Record adds an occurrence to its incident, making the incident if this
+// record adds an occurrence to its incident, making the incident if this
 // is the first. A new incident a rule covers starts suppressed, any other
 // as new. One whose fix was merged comes back to the error list as a
 // regression when it is seen later than cooldown after the merge.
-func (s *Store) Record(sourceID int64, o Occurrence, cooldown time.Duration) error {
-	return s.tx(func(tx *sql.Tx) error {
+func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) error {
+	{
 		var id, mergedAt int64
 		var state string
 		err := tx.QueryRow(`SELECT id,state,merged_at FROM incidents WHERE source_id=? AND fingerprint=?`, sourceID, o.Fingerprint).Scan(&id, &state, &mergedAt)
@@ -427,7 +455,7 @@ func (s *Store) Record(sourceID int64, o Occurrence, cooldown time.Duration) err
 		}
 		_, err = tx.Exec(`DELETE FROM samples WHERE incident_id=? AND id NOT IN (SELECT id FROM samples WHERE incident_id=? ORDER BY id DESC LIMIT ?)`, id, id, samplesKept)
 		return err
-	})
+	}
 }
 
 type queryer interface {

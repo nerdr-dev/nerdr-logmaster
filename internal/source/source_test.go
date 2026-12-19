@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -147,5 +148,32 @@ func TestLokiSharedTimestampAcrossPages(t *testing.T) {
 	found, more, err := l.Search(context.Background(), Query{From: now.Add(-time.Hour), To: now, Limit: 2})
 	if err != nil || len(found) != 2 || !more {
 		t.Fatalf("search: %d entries, more %v, %v", len(found), more, err)
+	}
+}
+
+// A rotation may leave a new file that is already longer than what was
+// read of the old one: it is read from its start all the same.
+func TestFileRotatedToALongerFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	src, _ := New(Config{Kind: "file", URL: p})
+	ctx := context.Background()
+	os.WriteFile(p, []byte("2026-12-19T10:00:00Z ERROR old one\n"), 0o644)
+	es, cur, err := src.Poll(ctx, "")
+	if err != nil || len(es) != 1 {
+		t.Fatalf("first poll: %v %+v", err, es)
+	}
+	// Nothing new, and more of the same file: read on from where it was.
+	if es, cur, _ = src.Poll(ctx, cur); len(es) != 0 {
+		t.Fatalf("read again: %+v", es)
+	}
+	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
+	f.WriteString("2026-12-19T10:00:01Z ERROR old two\n")
+	f.Close()
+	if es, cur, _ = src.Poll(ctx, cur); len(es) != 1 || !strings.Contains(es[0].Line, "old two") {
+		t.Fatalf("appended line: %+v", es)
+	}
+	os.WriteFile(p, []byte("2026-12-20T00:00:00Z ERROR new one\n2026-12-20T00:00:01Z ERROR new two\n2026-12-20T00:00:02Z ERROR new three\n"), 0o644)
+	if es, _, _ = src.Poll(ctx, cur); len(es) != 3 || !strings.Contains(es[0].Line, "new one") {
+		t.Fatalf("after a rotation to a longer file: %+v", es)
 	}
 }

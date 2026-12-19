@@ -280,12 +280,17 @@ func Fold(entries []Entry) []Entry {
 	last := map[string]int{}    // stream → index in out of its open entry
 	mode := map[string]string{} // stream → "py" or "go" while such a trace is open
 	lines := map[string]int{}
+	whole := map[string]bool{} // stream → its open entry is a JSON event
 	for _, e := range entries {
 		i, open := last[e.Stream]
 		if open && e.Time.Sub(out[i].Time) <= foldGap && lines[e.Stream] < foldMaxLines {
 			m := mode[e.Stream]
-			cont := reContinuation.MatchString(e.Line) || e.Line == ""
+			// An event in JSON or logfmt is whole in its one line: nothing
+			// continues a JSON event, and such a line continues nothing,
+			// indented or not.
+			cont := (reContinuation.MatchString(e.Line) || e.Line == "") && !structured(e.Line) && !whole[e.Stream]
 			switch {
+			case whole[e.Stream] || structured(e.Line):
 			case cont:
 			case m == "py": // the line after the indented frames is the error itself
 				cont, mode[e.Stream] = true, ""
@@ -307,6 +312,8 @@ func Fold(entries []Entry) []Entry {
 		default:
 			mode[e.Stream] = ""
 		}
+		t := strings.TrimSpace(e.Line)
+		whole[e.Stream] = strings.HasPrefix(t, "{") && json.Valid([]byte(t))
 		out = append(out, e)
 		last[e.Stream] = len(out) - 1
 		lines[e.Stream] = 1

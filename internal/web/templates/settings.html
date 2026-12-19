@@ -38,7 +38,7 @@
     <div class="row">
       <div><label for="triage_agent">Agent</label><select id="triage_agent" name="triage_agent">
         {{range .D.TriageAgents}}<option value="{{.}}" {{if eq (index $.D.V "triage_agent") .}}selected{{end}}>{{.}}</option>{{end}}</select>
-        <p class="hint">Kommandoen blir køyrd slik du er logga inn i han på denne maskina, utan verktøy. Ingen API-nøkkel blir brukt.</p></div>
+        <p class="hint">Kommandoen blir køyrd slik du er logga inn i han på denne maskina, utan verktøy. Ingen API-nøkkel blir brukt. Codex kan ikkje veljast, fordi han ikkje kan køyrast heilt utan verktøy.</p></div>
       <div><label for="triage_model">Modell</label><input type="text" id="triage_model" name="triage_model" value="{{index .D.V "triage_model"}}">
         <p class="hint">Tom: agenten sin eigen. T.d. haiku eller sonnet for claude.</p></div>
       <div><label for="triage_daily_cap">Mest så mange vurderingar per dag</label><input type="number" id="triage_daily_cap" name="triage_daily_cap" min="0" value="{{index .D.V "triage_daily_cap"}}"></div>
