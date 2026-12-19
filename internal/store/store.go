@@ -650,6 +650,11 @@ func attach(tx *sql.Tx, ruleID, scope int64, fp string) error {
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO rule_fingerprints(rule_id,fingerprint) VALUES(?,?)`, ruleID, fp); err != nil {
 		return err
 	}
+	// What auto mode approved of this and nerdr has not been asked for
+	// is taken back first, and so falls under the rule too.
+	if _, err := recallWhere(tx, `i.fingerprint=? AND (?=0 OR i.source_id=?)`, fp, scope, scope); err != nil {
+		return err
+	}
 	args := []any{StateSuppressed, ruleID, fp, scope, scope}
 	for _, st := range decidable {
 		args = append(args, st)
@@ -992,7 +997,8 @@ type DispatchUpdate struct {
 // away must not all go at once when it is back. ErrAutoFull then, and
 // the dispatch waits; ErrState when it is no longer pending.
 func (s *Store) Request(id int64, perHour int) error {
-	return s.tx(func(tx *sql.Tx) error {
+	recalled := false
+	err := s.tx(func(tx *sql.Tx) error {
 		var actor string
 		if err := tx.QueryRow(`SELECT actor FROM dispatches WHERE id=? AND state=?`, id, DispatchPending).Scan(&actor); errors.Is(err, sql.ErrNoRows) {
 			return ErrState
@@ -1002,10 +1008,12 @@ func (s *Store) Request(id int64, perHour int) error {
 		if actor == "auto" {
 			// Auto mode turned off, or the source's leave taken away,
 			// since it was approved: it is not sent, and goes back.
+			// (The recall is to stand: said only once it is written.)
 			if back, err := recallAuto(tx, id); err != nil {
 				return err
 			} else if back > 0 {
-				return ErrRecalled
+				recalled = true
+				return nil
 			}
 			limit, err := settingTx(tx, KeyAutoPerHour, perHour)
 			if err != nil {
@@ -1022,6 +1030,10 @@ func (s *Store) Request(id int64, perHour int) error {
 		_, err := tx.Exec(`UPDATE dispatches SET state=?, requested_at=? WHERE id=?`, DispatchRequested, now(), id)
 		return err
 	})
+	if err == nil && recalled {
+		return ErrRecalled
+	}
+	return err
 }
 
 // ErrRecalled is given for a dispatch auto mode approved and may no
@@ -1047,9 +1059,14 @@ func recallAuto(tx *sql.Tx, id int64) (int, error) {
 	} else if err != nil {
 		return 0, err
 	}
+	return recallWhere(tx, `(?=0 OR d.id=?) AND (?<>'on' OR NOT EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1))`, id, id, mode)
+}
+
+// recallWhere takes back the dispatches auto mode approved and nerdr has
+// not been asked for that where holds of (d the dispatch, i its error).
+func recallWhere(tx *sql.Tx, where string, args ...any) (int, error) {
 	rows, err := tx.Query(`SELECT d.id, d.incident_id, d.created_at FROM dispatches d JOIN incidents i ON i.id=d.incident_id
-		WHERE d.state=? AND d.actor='auto' AND (?=0 OR d.id=?)
-		AND (?<>'on' OR NOT EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1))`, DispatchPending, id, id, mode)
+		WHERE d.state=? AND d.actor='auto' AND `+where, append([]any{DispatchPending}, args...)...)
 	if err != nil {
 		return 0, err
 	}

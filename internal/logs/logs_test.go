@@ -196,3 +196,18 @@ func TestRedactQuotedWithEscapes(t *testing.T) {
 		t.Errorf("got %s", out)
 	}
 }
+
+// A quoted secret whose quote never ends, in a line cut short, goes to
+// the end of the line.
+func TestRedactUnendedQuote(t *testing.T) {
+	for _, in := range []string{
+		`level=error password="sensitive tail`,
+		`level=error password='sensitive tail`,
+		`level=error password="sensitive tail\`,
+		`level=error password='sensitive \' tail\`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+}

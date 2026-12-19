@@ -1306,3 +1306,69 @@ func TestAutoQueueIsRecalled(t *testing.T) {
 		}
 	}
 }
+
+// A recall found when nerdr is about to be asked stands: the dispatch is
+// gone, the error waits for a person, and the approval still counts in
+// the hour.
+func TestRecallAtRequestStands(t *testing.T) {
+	e, _, nd, src := setup(t)
+	ctx := context.Background()
+	src.Auto = true
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	e.Store.SetSetting(KeyAutoMode, "on")
+	e.Store.SetSetting(KeyAutoPerHour, "1")
+	nd.down = true
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke")})
+	e.Tick(ctx)
+	e.Tick(ctx)
+	ds, _ := e.Store.Dispatches(0, store.DispatchPending)
+	if len(ds) != 1 {
+		t.Fatalf("%d wait for nerdr, want 1", len(ds))
+	}
+	e.Store.SetSetting(KeyAutoMode, "off")
+	if err := e.Store.Request(ds[0].ID, 3); !errors.Is(err, store.ErrRecalled) {
+		t.Fatalf("Request gave %v, want the recall", err)
+	}
+	if ds, _ := e.Store.Dispatches(0, store.DispatchPending, store.DispatchRequested); len(ds) != 0 {
+		t.Fatal("the dispatch is there still")
+	}
+	one(t, e, store.StateProposed)
+	e.Store.SetSetting(KeyAutoMode, "on")
+	e.Tick(ctx)
+	one(t, e, store.StateProposed) // the hour's one approval is spent
+}
+
+// A rule for all sources stops what auto mode approved of the same error
+// in another source and nerdr has not been asked for.
+func TestRuleForAllSourcesRecallsAutoSends(t *testing.T) {
+	e, _, nd, src := setup(t)
+	ctx := context.Background()
+	src.Auto = true
+	e.Store.SaveSource(src)
+	src, _ = e.Store.Source(src.ID)
+	id, err := e.Store.SaveSource(store.Source{Name: "stage", Kind: "file", URL: "/nowhere2", Repo: "api", MinLevel: "error", PollSeconds: 3600})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := e.Store.Source(id)
+	e.Store.SetSetting(KeyAutoMode, "on")
+	nd.down = true
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke")})
+	e.Ingest(other, []logs.Entry{entry("api", "ERROR alpha broke")})
+	e.Tick(ctx)
+	e.Tick(ctx)
+	one(t, e, store.StateApproved)
+	if err := e.Store.Reject(one(t, e, store.StateProposed).ID, "not ours", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.Store.StateCounts()[store.StateSuppressed]; n != 2 {
+		t.Fatalf("%d suppressed, want both: %v", n, e.Store.StateCounts())
+	}
+	nd.down = false
+	e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
+	e.Tick(ctx)
+	if len(nd.newTabs) != 0 {
+		t.Fatal("sent all the same")
+	}
+}
