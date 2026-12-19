@@ -277,3 +277,15 @@ func TestRedactEscapedEndsInBackslash(t *testing.T) {
 		t.Errorf("the next field went too: %s", out)
 	}
 }
+
+// The field around a cut value may have the other kind of quote.
+func TestRedactEscapedOtherQuoteAround(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="password=\'abc" note="token=\'sensitive tail\'"`,
+		`level=error msg='password=\"abc' note='token=\"sensitive tail\"'`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || strings.Contains(out, "abc") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+}

@@ -246,9 +246,10 @@ var reEscapedSecret = regexp.MustCompile(`(?i)\b` + secretName + `(?:\\*["'])?\s
 // at the same quote behind depth backslashes and an even number of the
 // value's own, which is a value that ends in backslashes, where an odd
 // number is a quote inside it. With no such end on the line (a line cut
-// short), or with a quote behind fewer backslashes first (the field
-// around the value ended before the value did), it goes to the end of
-// the line.
+// short), or with a quote of either kind behind fewer backslashes first
+// (the field around the value, whichever quote it has, ended before the
+// value did; or the value has an apostrophe, which is not told from
+// that), it goes to the end of the line.
 func redactEscaped(s string) string {
 	var b strings.Builder
 	for {
@@ -267,7 +268,7 @@ func redactEscaped(s string) string {
 			case s[i] == '\\':
 				run++
 				continue
-			case s[i] == quote && run < depth:
+			case (s[i] == '"' || s[i] == '\'') && run < depth:
 				break scan
 			case s[i] == quote && (run-depth)%(2*(depth+1)) == 0:
 				end = i + 1
