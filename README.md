@@ -1,81 +1,82 @@
 # loggmaster
 
-Loggmaster les loggar, finn feil, lèt ein agent vurdera kva som er kodefeil,
-og sender dei du godkjenner til [nerdr](https://nerdr.app), som fiksar dei.
+Loggmaster reads logs, finds errors, has an agent triage which of them are
+bugs in the code, and sends those you approve to [nerdr](https://nerdr.app),
+which fixes them.
 
-- **Kjelder:** Loki og loggfiler. Kvar kjelde peikar på repoet der feila hennar skal fiksast.
-- **Gruppering:** Same feil står éin gong, sjølv om ID-ar, tal, tidspunkt og namn i teksten varierer.
-- **Vurdering:** Ein agent (`claude`) vurderer kvar ny feiltype: kodefeil, driftsfeil, ikkje ein feil, eller usikker.
-- **Feilliste:** Du godkjenner (feilen går til nerdr) eller avviser (feilen går i lista over ting som ikkje skal fiksast).
-- **Skal ikkje fiksast:** Agenten slår opp i lista og seier frå når ein ny feil liknar på ein avvist. Du stadfestar.
-- **Automodus:** Sender kodefeil til nerdr utan å spørja. Av som standard, med skuggemodus for å prøva han først.
-- **Loggsøk:** Filtrer på tid, tekst og nivå, eller skriv LogQL direkte.
+- **Sources:** Loki and log files. Each source names the repo where its errors are to be fixed.
+- **Grouping:** The same error is listed once, though IDs, numbers, times and names in its text vary.
+- **Triage:** An agent (`claude`) triages each new kind of error: a code bug, operational, not an error, or unsure.
+- **Error list:** You approve (the error goes to nerdr) or reject (the error goes into the do-not-fix list).
+- **Do not fix:** The agent looks in the list and says so when a new error looks like a rejected one. You confirm.
+- **Auto mode:** Sends code bugs to nerdr without asking. Off by default, with a shadow mode to try it first.
+- **Log search:** Filter on time, text and level, or write LogQL directly.
 
-## Køyr
+## Run
 
 ```sh
 go build -o loggmaster ./cmd/loggmaster
 ./loggmaster -listen 127.0.0.1:8377 -nerdr-folder ~/develop
 ```
 
-Opna adressa i nettlesaren og legg til ei kjelde under **Kjelder**.
+Open the address in a browser and add a source under **Sources**.
 
-| Flagg | Miljøvariabel | Standard | |
+| Flag | Environment variable | Default | |
 |---|---|---|---|
-| `-listen` | `LOGGMASTER_LISTEN` | `127.0.0.1:8377` | Adressa nettsida blir servert på |
-| `-db` | `LOGGMASTER_DB` | `~/.local/share/loggmaster/loggmaster.db` | Databasefila |
-| `-nerdr-folder` | `LOGGMASTER_NERDR_FOLDER` | (ingen) | Mappa nerdr køyrer for. Utan ho kan ingenting sendast |
-| `-nerdr-bin` | `LOGGMASTER_NERDR_BIN` | `nerdr` | nerdr-kommandoen |
-| `-no-triage` | | av | Køyr aldri ein agent for vurdering: alle nye feil går uvurderte til feillista |
+| `-listen` | `LOGGMASTER_LISTEN` | `127.0.0.1:8377` | The address the web client is served on |
+| `-db` | `LOGGMASTER_DB` | `~/.local/share/loggmaster/loggmaster.db` | The database file |
+| `-nerdr-folder` | `LOGGMASTER_NERDR_FOLDER` | (none) | The folder nerdr runs for. Without it nothing can be sent |
+| `-nerdr-bin` | `LOGGMASTER_NERDR_BIN` | `nerdr` | The nerdr command |
+| `-no-triage` | | off | Never run an agent for triage: every new error goes to the error list not triaged |
 
-**Loggmaster må startast utanfor nerdr**, til dømes som systemd-teneste
-(`deploy/loggmaster.service`). nerdr sitt API avviser program som nerdr
-sjølv har starta, så frå ein terminal eller agent i ei nerdr-fane får
-loggmaster ikkje kontakt. Ein nerdr må køyra for mappa.
+**Loggmaster must be started outside nerdr**, as a systemd service for
+example (`deploy/loggmaster.service`). nerdr's API refuses programs that
+nerdr itself started, so from a terminal or an agent in a nerdr tab
+loggmaster gets no contact. A nerdr must be running for the folder.
 
-**Vurderinga køyrer `claude` som kommando**, slik nerdr gjer: éi køyring
-per ny feiltype, utan verktøy (`claude -p --tools ""`), med innlogginga du
-alt har i kommandoen. `codex` kan ikkje veljast: loggtekst er skriven av
-kven som helst som får tenesta til å logga noko, så agenten som les han,
-må vera utan verktøy, og codex (0.178) tilbyr framleis modellen skal- og
-agentverktøy når alt som kan slåast av, er slått av. Ingen API-nøkkel
-blir brukt, og ein `ANTHROPIC_API_KEY` eller `OPENAI_API_KEY` i miljøet
-blir ikkje sendt vidare til agenten. Kommandoen må finnast i `PATH` til
-tenesta, som ofte er kortare enn i skalet ditt, og du må vera logga inn i
-han som same brukar. Går vurderinga ikkje, blir nye feil ståande under
-«Ventar på vurdering», og kan godkjennast og avvisast derifrå. Agent og
-modell vel du under Innstillingar.
+**Triage runs `claude` as a command**, as nerdr does: one run per new kind
+of error, with no tools (`claude -p --tools ""`), with the sign-in you
+already have in the command. `codex` cannot be chosen: log text is written
+by whoever gets the service to log something, so the agent that reads it
+must have no tools, and codex (0.178) still offers the model shell and
+agent tools when all that can be turned off is turned off. No API key is
+used, and an `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in the environment is
+not passed on to the agent. The command must be in the service's `PATH`,
+which is often shorter than your shell's, and you must be signed in to it
+as the same user. When triage does not run, new errors stay under "Waiting
+for triage", and can be approved and rejected from there. You choose the
+agent and model under Settings.
 
-**Nettsida har ingen innlogging.** Server ho berre på ei adresse du stolar
-på nettverket til: `127.0.0.1`, eller ei Tailscale-adresse.
+**The web client has no login.** Serve it only on an address whose network
+you trust: `127.0.0.1`, or a Tailscale address.
 
-## Éin installasjon per stad
+## One installation per place
 
-Køyr éin loggmaster heime og éin på jobb, kvar ved sida av sin nerdr og med
-sin eigen database. Loggar, reglar og feil blir då aldri blanda, og
-jobbloggar forlèt ikkje jobbnettet (bortsett frå utdraga som agenten sender til
-leverandøren sin for vurdering: slå av vurdering om det ikkje er lov).
+Run one loggmaster at home and one at work, each beside its own nerdr and
+with its own database. Logs, rules and errors are then never mixed, and
+work logs do not leave the work network (other than the excerpts the agent
+sends to its provider for triage: turn triage off if that is not allowed).
 
-## Tryggleik
+## Security
 
-- Løyndomar (passord, token, nøklar, JWT) og e-postadresser blir fjerna frå
-  logglinjene før noko blir lagra eller sendt til ein modell. Filteret er
-  mønsterbasert og fangar ikkje alt.
-- Loggtekst kan vera skriven av ein angripar. I oppgåva til nerdr står alt
-  som kjem frå loggane i ei merkt blokk som agenten får beskjed om å lesa
-  som data. Det reduserer risikoen, men fjernar han ikkje: gje agentane i
-  nerdr berre dei tilgangane dei treng, og la «aldri merge» vera sikra av
-  greinvern i repoet, ikkje berre av oppgåveteksten.
-- Automodus tek aldri feil som kom tilbake etter ein fiks, feil agenten er
-  usikker på, eller feil som liknar på noko du har avvist.
+- Secrets (passwords, tokens, keys, JWTs) and email addresses are removed
+  from the log lines before anything is stored or sent to a model. The
+  filter goes by patterns and does not catch everything.
+- Log text may be written by an attacker. In the task for nerdr, all that
+  comes from the logs stands in a marked block that the agent is told to
+  read as data. That lowers the risk and does not remove it: give the
+  agents in nerdr only the access they need, and let "never merge" be
+  held by branch protection in the repo, not by the task text alone.
+- Auto mode never takes errors that came back after a fix, errors the agent
+  is unsure of, or errors that look like something you rejected.
 
-## Utvikling
+## Development
 
 ```sh
 go test ./...
 ```
 
-`internal/logs` normaliserer og lagar fingeravtrykk, `internal/source` les
-frå Loki og filer, `internal/store` er SQLite, `internal/triage` køyrer
-agenten, `internal/nerdr` snakkar med `nerdr api`, `internal/engine` bind
-det saman, og `internal/web` er nettsida.
+`internal/logs` normalizes and fingerprints, `internal/source` reads from
+Loki and files, `internal/store` is SQLite, `internal/triage` runs the
+agent, `internal/nerdr` talks to `nerdr api`, `internal/engine` ties it
+together, and `internal/web` is the web client.

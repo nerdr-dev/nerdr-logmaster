@@ -12,7 +12,7 @@ import (
 var input = Input{Source: "prod", Service: "api", Level: "error", Count: 12,
 	Template: "NullPointerException: Cannot invoke Order.getId() because order is null",
 	Sample:   "ERROR NullPointerException: Cannot invoke Order.getId() because order is null\n\tat com.acme.Orders.total(Orders.java:41)\n\tat com.acme.Api.handle(Api.java:12)",
-	Rules:    []Rule{{ID: 7, Title: "Betalingstenesta svarar seint", Reason: "ikkje vår kode", Template: "upstream billing timed out"}}}
+	Rules:    []Rule{{ID: 7, Title: "Billing answers late", Reason: "not our code", Template: "upstream billing timed out"}}}
 
 // script puts a command in a folder of its own that prints out and, with
 // fail, exits with an error; it keeps what it was given in the folder.
@@ -30,14 +30,14 @@ func script(t *testing.T, out string, fail bool) (bin, dir string) {
 }
 
 func TestClaudeCommand(t *testing.T) {
-	bin, dir := script(t, `{"is_error":false,"result":"x","structured_output":{"verdict":"code_bug","matching_rule_id":0,"title":"Ordre  manglar","reason":"fordi"},"usage":{"input_tokens":2,"cache_creation_input_tokens":100,"output_tokens":30}}`, false)
+	bin, dir := script(t, `{"is_error":false,"result":"x","structured_output":{"verdict":"code_bug","matching_rule_id":0,"title":"Order  missing","reason":"because"},"usage":{"input_tokens":2,"cache_creation_input_tokens":100,"output_tokens":30}}`, false)
 	t.Setenv("ANTHROPIC_API_KEY", "sk-not-to-be-used")
 	c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{"claude": bin}}
 	res, err := c.Triage(context.Background(), "claude", "haiku", input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Verdict != CodeBug || res.RuleID != 0 || res.Title != "Ordre manglar" || res.In != 102 || res.Out != 30 {
+	if res.Verdict != CodeBug || res.RuleID != 0 || res.Title != "Order missing" || res.In != 102 || res.Out != 30 {
 		t.Fatalf("result %+v", res)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))

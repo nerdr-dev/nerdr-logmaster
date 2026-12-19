@@ -1,53 +1,53 @@
-{{define "title"}}Innstillingar{{end}}
+{{define "title"}}Settings{{end}}
 {{define "content"}}
-<h1>Innstillingar</h1>
+<h1>Settings</h1>
 <form method="post" action="/settings" style="max-width:820px">
   <div class="panel">
-    <h2>Oppgåva til nerdr</h2>
-    <label for="task_template">Oppgåvemal</label>
+    <h2>The task for nerdr</h2>
+    <label for="task_template">Task template</label>
     <textarea id="task_template" name="task_template" rows="9">{{index .D.V "task_template"}}</textarea>
-    <p class="hint">Teksten agenten i nerdr får når ein feil blir sendt. Felt: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>. Det loggane seier om feilen blir lagt til under malen, merkt som data. Ei kjelde kan ha sin eigen mal.</p>
+    <p class="hint">The text the agent in nerdr gets when an error is sent. Fields: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>. What the logs say about the error is added below the template, marked as data. A source can have a template of its own.</p>
     <div class="row">
-      <div><label for="nerdr_agent">Agent</label><input type="text" id="nerdr_agent" name="nerdr_agent" value="{{index .D.V "nerdr_agent"}}" placeholder="nerdr sitt val">
-        <p class="hint">T.d. claude eller codex.</p></div>
-      <div><label for="nerdr_model">Modell</label><input type="text" id="nerdr_model" name="nerdr_model" value="{{index .D.V "nerdr_model"}}" placeholder="agenten sitt val"></div>
+      <div><label for="nerdr_agent">Agent</label><input type="text" id="nerdr_agent" name="nerdr_agent" value="{{index .D.V "nerdr_agent"}}" placeholder="nerdr's choice">
+        <p class="hint">E.g. claude or codex.</p></div>
+      <div><label for="nerdr_model">Model</label><input type="text" id="nerdr_model" name="nerdr_model" value="{{index .D.V "nerdr_model"}}" placeholder="the agent's choice"></div>
     </div>
-    <label class="check"><input type="checkbox" name="nerdr_review" value="1" {{if eq (index .D.V "nerdr_review") "1"}}checked{{end}}> Be nerdr om code review når agenten er ferdig</label>
-    <p class="hint">Då startar loggmaster nerdr sin eigen review, uavhengig av kva som står i malen. Ber malen òg agenten om review, kan det bli to.</p>
+    <label class="check"><input type="checkbox" name="nerdr_review" value="1" {{if eq (index .D.V "nerdr_review") "1"}}checked{{end}}> Ask nerdr for a code review when the agent is done</label>
+    <p class="hint">loggmaster then starts nerdr's own review, whatever the template says. If the template asks the agent for a review too, there may be two.</p>
   </div>
 
   <div class="panel">
-    <h2>Automodus</h2>
-    <label for="auto_mode">Modus</label>
+    <h2>Auto mode</h2>
+    <label for="auto_mode">Mode</label>
     <select id="auto_mode" name="auto_mode">
-      <option value="off" {{if eq (index .D.V "auto_mode") "off"}}selected{{end}}>Av: du godkjenner kvar feil</option>
-      <option value="shadow" {{if eq (index .D.V "auto_mode") "shadow"}}selected{{end}}>Skugge: merk kva som ville blitt sendt, men send ingenting</option>
-      <option value="on" {{if eq (index .D.V "auto_mode") "on"}}selected{{end}}>På: send til nerdr utan å spørja</option>
+      <option value="off" {{if eq (index .D.V "auto_mode") "off"}}selected{{end}}>Off: you approve each error</option>
+      <option value="shadow" {{if eq (index .D.V "auto_mode") "shadow"}}selected{{end}}>Shadow: mark what would have been sent, but send nothing</option>
+      <option value="on" {{if eq (index .D.V "auto_mode") "on"}}selected{{end}}>On: send to nerdr without asking</option>
     </select>
-    <p class="hint">Automodus tek berre feil agenten har vurdert som kodefeil, frå kjelder som tillèt det. Feil som kom tilbake etter ein fiks, feil agenten er usikker på og feil som liknar på noko du har avvist, ventar alltid på deg.</p>
+    <p class="hint">Auto mode takes only errors the agent triaged as code bugs, from sources that allow it. Errors that came back after a fix, errors the agent is unsure of and errors that look like something you rejected always wait for you.</p>
     <div class="row">
-      <div><label for="auto_max_open">Mest så mange fiksar i gang samstundes</label><input type="number" id="auto_max_open" name="auto_max_open" min="0" value="{{index .D.V "auto_max_open"}}"></div>
-      <div><label for="auto_per_hour">Mest så mange sendingar i timen</label><input type="number" id="auto_per_hour" name="auto_per_hour" min="0" value="{{index .D.V "auto_per_hour"}}"></div>
+      <div><label for="auto_max_open">At most this many fixes under way at once</label><input type="number" id="auto_max_open" name="auto_max_open" min="0" value="{{index .D.V "auto_max_open"}}"></div>
+      <div><label for="auto_per_hour">At most this many sent an hour</label><input type="number" id="auto_per_hour" name="auto_per_hour" min="0" value="{{index .D.V "auto_per_hour"}}"></div>
     </div>
   </div>
 
   <div class="panel">
-    <h2>Vurdering</h2>
-    <label class="check"><input type="checkbox" name="triage_enabled" value="1" {{if eq (index .D.V "triage_enabled") "1"}}checked{{end}}> La agenten vurdera nye feil</label>
-    <p class="hint">Av: alle nye feil går rett til feillista, uvurderte.</p>
+    <h2>Triage</h2>
+    <label class="check"><input type="checkbox" name="triage_enabled" value="1" {{if eq (index .D.V "triage_enabled") "1"}}checked{{end}}> Let the agent triage new errors</label>
+    <p class="hint">Off: every new error goes straight to the error list, not triaged.</p>
     <div class="row">
       <div><label for="triage_agent">Agent</label><select id="triage_agent" name="triage_agent">
         {{range .D.TriageAgents}}<option value="{{.}}" {{if eq (index $.D.V "triage_agent") .}}selected{{end}}>{{.}}</option>{{end}}</select>
-        <p class="hint">Kommandoen blir køyrd slik du er logga inn i han på denne maskina, utan verktøy. Ingen API-nøkkel blir brukt. Codex kan ikkje veljast, fordi han ikkje kan køyrast heilt utan verktøy.</p></div>
-      <div><label for="triage_model">Modell</label><input type="text" id="triage_model" name="triage_model" value="{{index .D.V "triage_model"}}">
-        <p class="hint">Tom: agenten sin eigen. T.d. haiku eller sonnet for claude.</p></div>
-      <div><label for="triage_daily_cap">Mest så mange vurderingar per dag</label><input type="number" id="triage_daily_cap" name="triage_daily_cap" min="0" value="{{index .D.V "triage_daily_cap"}}"></div>
+        <p class="hint">The command is run as you are signed in to it on this machine, with no tools. No API key is used. Codex cannot be chosen, because it cannot be run wholly without tools.</p></div>
+      <div><label for="triage_model">Model</label><input type="text" id="triage_model" name="triage_model" value="{{index .D.V "triage_model"}}">
+        <p class="hint">Empty: the agent's own. E.g. haiku or sonnet for claude.</p></div>
+      <div><label for="triage_daily_cap">At most this many triage runs a day</label><input type="number" id="triage_daily_cap" name="triage_daily_cap" min="0" value="{{index .D.V "triage_daily_cap"}}"></div>
     </div>
-    <p class="hint">I dag: {{.D.Runs}} vurderingar, {{.D.In}} token inn og {{.D.Out}} ut.</p>
-    <label for="cooldown_hours">Timar frå ein fiks er merga til feilen skal vera borte</label>
+    <p class="hint">Today: {{.D.Runs}} triage runs, {{.D.In}} tokens in and {{.D.Out}} out.</p>
+    <label for="cooldown_hours">Hours from a fix is merged until the error should be gone</label>
     <input type="number" id="cooldown_hours" name="cooldown_hours" min="0" value="{{index .D.V "cooldown_hours"}}" style="max-width:160px">
-    <p class="hint">Tida det tek å rulla ut ein fiks. Dukkar feilen opp seinare enn dette, kjem han tilbake til feillista som «kom tilbake etter fiks».</p>
+    <p class="hint">The time it takes to roll a fix out. If the error shows up later than this, it comes back to the error list as "came back after a fix".</p>
   </div>
-  <div class="actions"><button class="primary">Lagra</button></div>
+  <div class="actions"><button class="primary">Save</button></div>
 </form>
 {{end}}

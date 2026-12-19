@@ -31,16 +31,16 @@ type Server struct {
 }
 
 var stateLabels = map[string]string{
-	store.StateNew: "Ventar på vurdering", store.StateProposed: "Ventar på deg", store.StateOther: "Ikkje kodefeil",
-	store.StateSuppressed: "Skal ikkje fiksast", store.StateApproved: "På veg til nerdr", store.StateSent: "Hos nerdr",
-	store.StateMerged: "Fiks merga", store.StateFailed: "Sending feila", store.StateClosed: "Fana lukka utan fiks",
-	store.DispatchPending: "Ventar på nerdr", store.DispatchRequested: "Bedt om fane", store.DispatchOpen: "Fane open",
-	store.DispatchDone: "Merga",
+	store.StateNew: "Waiting for triage", store.StateProposed: "Waiting for you", store.StateOther: "Not a code bug",
+	store.StateSuppressed: "Do not fix", store.StateApproved: "On its way to nerdr", store.StateSent: "With nerdr",
+	store.StateMerged: "Fix merged", store.StateFailed: "Sending failed", store.StateClosed: "Tab closed with no fix",
+	store.DispatchPending: "Waiting for nerdr", store.DispatchRequested: "Tab asked for", store.DispatchOpen: "Tab open",
+	store.DispatchDone: "Merged",
 }
 
 var verdictLabels = map[string]string{
-	triage.CodeBug: "Kodefeil", triage.Operational: "Driftsfeil", triage.NotAnError: "Ikkje ein feil",
-	triage.Unknown: "Usikker", "untriaged": "Ikkje vurdert", "": "",
+	triage.CodeBug: "Code bug", triage.Operational: "Operational", triage.NotAnError: "Not an error",
+	triage.Unknown: "Unsure", "untriaged": "Not triaged", "": "",
 }
 
 var funcs = template.FuncMap{
@@ -48,25 +48,25 @@ var funcs = template.FuncMap{
 		if t == 0 {
 			return "–"
 		}
-		return time.Unix(t, 0).Format("02.01.2006 15:04")
+		return time.Unix(t, 0).Format("2006-01-02 15:04")
 	},
 	"ago": func(t int64) string {
 		d := time.Since(time.Unix(t, 0))
 		switch {
 		case t == 0:
-			return "aldri"
+			return "never"
 		case d < time.Minute:
-			return "no nettopp"
+			return "just now"
 		case d < time.Hour:
-			return fmt.Sprintf("%d min sidan", int(d.Minutes()))
+			return fmt.Sprintf("%d min ago", int(d.Minutes()))
 		case d < 48*time.Hour:
-			return fmt.Sprintf("%d t sidan", int(d.Hours()))
+			return fmt.Sprintf("%d h ago", int(d.Hours()))
 		}
-		return fmt.Sprintf("%d d sidan", int(d.Hours()/24))
+		return fmt.Sprintf("%d d ago", int(d.Hours()/24))
 	},
 	"state":   func(s string) string { return stateLabels[s] },
 	"verdict": func(s string) string { return verdictLabels[s] },
-	"clock":   func(t time.Time) string { return t.Format("02.01 15:04:05") },
+	"clock":   func(t time.Time) string { return t.Format("01-02 15:04:05") },
 }
 
 // Handler gives the web client's routes.
@@ -106,7 +106,7 @@ func sameOrigin(next http.Handler) http.Handler {
 				ok = origin == "" || (err == nil && u.Host == r.Host)
 			}
 			if !ok {
-				http.Error(w, "Førespurnaden kom frå ei anna side og er avvist.", http.StatusForbidden)
+				http.Error(w, "The request came from another site and is refused.", http.StatusForbidden)
 				return
 			}
 		}
@@ -137,7 +137,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name, nav string
 	p.TriageOK, p.TriageWhy = s.Engine.TriageOn()
 	if p.TriageOK {
 		if _, _, _, lastErr, at := s.Store.TriageStats(time.Now()); lastErr != "" && time.Since(time.Unix(at, 0)) < 15*time.Minute {
-			p.TriageOK, p.TriageWhy = false, "siste forsøk feila: "+lastErr
+			p.TriageOK, p.TriageWhy = false, "the last run failed: "+lastErr
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -171,12 +171,12 @@ var views = []struct {
 	Key, Label string
 	States     []string
 }{
-	{"feil", "Feilliste", []string{store.StateProposed, store.StateFailed, store.StateClosed}},
-	{"ventar", "Ventar på vurdering", []string{store.StateNew}},
-	{"nerdr", "Hos nerdr", []string{store.StateApproved, store.StateSent}},
-	{"fiksa", "Fiksa", []string{store.StateMerged}},
-	{"andre", "Ikkje kodefeil", []string{store.StateOther}},
-	{"undertrykt", "Skal ikkje fiksast", []string{store.StateSuppressed}},
+	{"errors", "Error list", []string{store.StateProposed, store.StateFailed, store.StateClosed}},
+	{"waiting", "Waiting for triage", []string{store.StateNew}},
+	{"nerdr", "With nerdr", []string{store.StateApproved, store.StateSent}},
+	{"fixed", "Fixed", []string{store.StateMerged}},
+	{"other", "Not a code bug", []string{store.StateOther}},
+	{"suppressed", "Do not fix", []string{store.StateSuppressed}},
 }
 
 func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
@@ -187,7 +187,7 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	}
 	view := views[0]
 	for _, v := range views {
-		if v.Key == r.URL.Query().Get("vis") {
+		if v.Key == r.URL.Query().Get("view") {
 			view = v
 		}
 	}
@@ -206,7 +206,7 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sources, _ := s.Store.Sources()
-	s.render(w, r, "incidents", "feil", map[string]any{"Tabs": tabs, "View": view.Key, "Incidents": incs, "NoSources": len(sources) == 0})
+	s.render(w, r, "incidents", "errors", map[string]any{"Tabs": tabs, "View": view.Key, "Incidents": incs, "NoSources": len(sources) == 0})
 }
 
 func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
@@ -236,7 +236,7 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 			d["Rule"] = rule
 		}
 	}
-	s.render(w, r, "incident", "feil", d)
+	s.render(w, r, "incident", "errors", d)
 }
 
 func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
@@ -247,11 +247,11 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("action") {
 	case "approve":
 		err = s.Engine.Approve(n, "user", r.FormValue("task"))
-		msg = "Godkjend. Feilen blir sendt til nerdr."
+		msg = "Approved. The error is sent to nerdr."
 	case "reject":
 		reason := strings.TrimSpace(r.FormValue("reason"))
 		if reason == "" {
-			err = errors.New("skriv kvifor feilen ikkje skal fiksast: grunnen er det agenten og du les seinare")
+			err = errors.New("say why the error is not to be fixed: the reason is what the agent and you read later")
 			break
 		}
 		var expires int64
@@ -259,23 +259,23 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 			expires = time.Now().Add(time.Duration(days) * 24 * time.Hour).Unix()
 		}
 		err = s.Store.Reject(n, reason, r.FormValue("scope") == "all", expires)
-		msg = "Avvist. Feilen står no i lista over ting som ikkje skal fiksast."
+		msg = "Rejected. The error is now in the do-not-fix list."
 	case "merge":
 		ruleID, _ := strconv.ParseInt(r.FormValue("rule"), 10, 64)
 		err = s.Store.AddToRule(n, ruleID)
-		msg = "Lagt til i regelen."
+		msg = "Added to the rule."
 	case "retriage":
 		err = s.Store.SetState(n, store.StateNew, store.StateProposed, store.StateOther)
-		msg = "Feilen blir vurdert på nytt."
+		msg = "The error is triaged again."
 	case "promote":
 		err = s.Store.SetState(n, store.StateProposed, store.StateOther)
-		msg = "Flytta til feillista."
+		msg = "Moved to the error list."
 	default:
 		http.NotFound(w, r)
 		return
 	}
 	if errors.Is(err, store.ErrState) {
-		err = errors.New("feilen har alt skifta tilstand, så dette kan ikkje gjerast no")
+		err = errors.New("the error has changed state already, so this cannot be done now")
 	}
 	back(w, r, here, msg, err)
 }
@@ -289,22 +289,22 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	sources, _ := s.Store.Sources()
 	now := time.Now()
 	from, to := now.Add(-time.Hour), now.Add(time.Minute)
-	if t, err := time.ParseInLocation(timeInput, q.Get("fra"), time.Local); err == nil {
+	if t, err := time.ParseInLocation(timeInput, q.Get("from"), time.Local); err == nil {
 		from = t
 	}
-	if t, err := time.ParseInLocation(timeInput, q.Get("til"), time.Local); err == nil {
+	if t, err := time.ParseInLocation(timeInput, q.Get("to"), time.Local); err == nil {
 		to = t
 	}
-	srcID, _ := strconv.ParseInt(q.Get("kjelde"), 10, 64)
+	srcID, _ := strconv.ParseInt(q.Get("source"), 10, 64)
 	d := map[string]any{"Sources": sources, "Source": srcID, "From": from.Format(timeInput), "To": to.Format(timeInput),
-		"Contains": q.Get("tekst"), "Level": q.Get("nivaa"), "Raw": q.Get("logql")}
+		"Contains": q.Get("text"), "Level": q.Get("level"), "Raw": q.Get("logql")}
 	if srcID != 0 {
 		const limit = 500
 		src, err := s.Store.Source(srcID)
 		var entries []logs.Entry
 		var cut bool
 		if err == nil {
-			entries, cut, err = s.Engine.Search(r.Context(), src, source.Query{From: from, To: to, Contains: q.Get("tekst"), Raw: q.Get("logql")}, q.Get("nivaa"), limit)
+			entries, cut, err = s.Engine.Search(r.Context(), src, source.Query{From: from, To: to, Contains: q.Get("text"), Raw: q.Get("logql")}, q.Get("level"), limit)
 		}
 		if err != nil {
 			d["Error"] = err.Error()
@@ -326,7 +326,7 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ruleDelete(w http.ResponseWriter, r *http.Request) {
-	back(w, r, "/rules", "Regelen er sletta. Feila han dekte blir vurderte på nytt.", s.Store.DeleteRule(id(r)))
+	back(w, r, "/rules", "The rule is deleted. The errors it covered are triaged again.", s.Store.DeleteRule(id(r)))
 }
 
 // ---- sources ----
@@ -364,26 +364,26 @@ func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch {
 	case src.Name == "":
-		err = errors.New("kjelda treng eit namn")
+		err = errors.New("the source needs a name")
 	case src.MinLevel != "warn" && src.MinLevel != "error" && src.MinLevel != "fatal":
-		err = errors.New("ukjent nivå")
+		err = errors.New("unknown level")
 	default:
 		_, err = source.New(source.Config{Kind: src.Kind, URL: src.URL, Query: src.Query})
 	}
 	if err == nil {
 		if _, err = s.Store.SaveSource(src); err != nil && strings.Contains(err.Error(), "UNIQUE") {
-			err = fmt.Errorf("det finst alt ei kjelde som heiter %q", src.Name)
+			err = fmt.Errorf("there is a source named %q already", src.Name)
 		}
 	}
 	if err != nil {
 		back(w, r, here, "", err)
 		return
 	}
-	back(w, r, "/sources", "Kjelda er lagra.", nil)
+	back(w, r, "/sources", "The source is saved.", nil)
 }
 
 func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
-	back(w, r, "/sources", "Kjelda og feila hennar er sletta.", s.Store.DeleteSource(id(r)))
+	back(w, r, "/sources", "The source and its errors are deleted.", s.Store.DeleteSource(id(r)))
 }
 
 // ---- settings ----
@@ -425,7 +425,7 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 			}
 		case engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageDaily, engine.KeyCooldownHours:
 			if n, err := strconv.Atoi(v); err != nil || n < 0 {
-				back(w, r, "/settings", "", fmt.Errorf("%q er ikkje eit tal", v))
+				back(w, r, "/settings", "", fmt.Errorf("%q is not a number", v))
 				return
 			}
 		case engine.KeyTriageAgent:
@@ -443,5 +443,5 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		back(w, r, "/settings", "", err)
 		return
 	}
-	back(w, r, "/settings", "Innstillingane er lagra.", nil)
+	back(w, r, "/settings", "The settings are saved.", nil)
 }

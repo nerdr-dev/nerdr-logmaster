@@ -1,20 +1,20 @@
-{{define "title"}}Feil{{end}}
+{{define "title"}}Errors{{end}}
 {{define "content"}}
-<h1>Feil</h1>
-<p class="lead">Feil funne i loggane, grupperte slik at same feil står éin gong. Feillista er det som ventar på deg: godkjenn for å senda til nerdr, eller avvis for å leggja feilen i lista over ting som ikkje skal fiksast.</p>
+<h1>Errors</h1>
+<p class="lead">Errors found in the logs, grouped so that the same error is listed once. The error list is what waits for you: approve to send an error to nerdr, or reject to put it in the do-not-fix list.</p>
 <div class="tabs">
-  {{range .D.Tabs}}<a href="/?vis={{.Key}}" {{if .Active}}class="on"{{end}}>{{.Label}}<b>{{.N}}</b></a>{{end}}
+  {{range .D.Tabs}}<a href="/?view={{.Key}}" {{if .Active}}class="on"{{end}}>{{.Label}}<b>{{.N}}</b></a>{{end}}
 </div>
 {{if .D.Incidents}}
 <table>
-<tr><th>Feil</th><th>Kjelde</th><th>Vurdering</th><th>Tal</th><th>Sist sett</th></tr>
+<tr><th>Error</th><th>Source</th><th>Triage</th><th>Count</th><th>Last seen</th></tr>
 {{range .D.Incidents}}
 <tr>
   <td><a href="/incident/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</a>
-    {{if .Regression}}<span class="chip bad">kom tilbake etter fiks</span>{{end}}
-    {{if .SuggestedRuleID}}<span class="chip warn">liknar på ein avvist feil</span>{{end}}
-    {{if .AutoWould}}<span class="chip warn">automodus ville sendt</span>{{end}}
-    {{if ne .State "proposed"}}{{if eq $.D.View "feil"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
+    {{if .Regression}}<span class="chip bad">came back after a fix</span>{{end}}
+    {{if .SuggestedRuleID}}<span class="chip warn">looks like a rejected error</span>{{end}}
+    {{if .AutoWould}}<span class="chip warn">auto mode would have sent</span>{{end}}
+    {{if ne .State "proposed"}}{{if eq $.D.View "errors"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
     {{if .Title}}<div class="sub">{{.Template}}</div>{{end}}</td>
   <td class="nowrap">{{.SourceName}}{{if .Service}}<div class="sub">{{.Service}}</div>{{end}}</td>
   <td class="nowrap">{{if .Verdict}}<span class="chip">{{verdict .Verdict}}</span>{{end}}</td>
@@ -25,9 +25,9 @@
 </table>
 {{else}}
 <div class="empty">
-  {{if .D.NoSources}}Ingen loggkjelder enno. <a href="/sources/new">Legg til ei kjelde</a> for å koma i gang.
-  {{else if eq .D.View "feil"}}Ingen feil ventar på deg.
-  {{else}}Ingenting her.{{end}}
+  {{if .D.NoSources}}No log sources yet. <a href="/sources/new">Add a source</a> to get started.
+  {{else if eq .D.View "errors"}}No errors wait for you.
+  {{else}}Nothing here.{{end}}
 </div>
 {{end}}
 {{end}}

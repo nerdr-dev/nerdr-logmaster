@@ -68,7 +68,7 @@ func setup(t *testing.T) (*Engine, *fakeTriager, *fakeNerdr, store.Source) {
 	}
 	src, _ := st.Source(id)
 	tr := &fakeTriager{fn: func(triage.Input) triage.Result {
-		return triage.Result{Verdict: triage.CodeBug, Title: "Nullpeikar", Reason: "fordi"}
+		return triage.Result{Verdict: triage.CodeBug, Title: "Nil pointer", Reason: "because"}
 	}}
 	nd := &fakeNerdr{}
 	return &Engine{Store: st, Triager: tr, Nerdr: nd, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, tr, nd, src
@@ -112,7 +112,7 @@ func TestFromLogToMergedFixAndRegression(t *testing.T) {
 
 	e.Tick(ctx) // triage → proposed; auto mode is off, so nothing is sent
 	inc = one(t, e, store.StateProposed)
-	if inc.Title != "Nullpeikar" || len(nd.newTabs) != 0 {
+	if inc.Title != "Nil pointer" || len(nd.newTabs) != 0 {
 		t.Fatalf("after triage: %+v, %d tabs", inc, len(nd.newTabs))
 	}
 
@@ -133,7 +133,7 @@ func TestFromLogToMergedFixAndRegression(t *testing.T) {
 	if branch != "loggmaster/inc-1-1" || call["repos"].([]string)[0] != "api" {
 		t.Fatalf("new_tab %v", call)
 	}
-	if !strings.Contains(task, "Ikkje merge") || !strings.Contains(task, "<<< LOGGDATA-") || !strings.Contains(task, "user <n> not found") || strings.Contains(task, "hunter2") {
+	if !strings.Contains(task, "Do not merge") || !strings.Contains(task, "<<< LOGDATA-") || !strings.Contains(task, "user <n> not found") || strings.Contains(task, "hunter2") {
 		t.Fatalf("task:\n%s", task)
 	}
 
@@ -175,7 +175,7 @@ func TestRejectSuppressesAndAgentSuggestsVariants(t *testing.T) {
 	e.Ingest(src, []logs.Entry{entry("api", "ERROR upstream billing timed out")})
 	e.Tick(ctx)
 	first := one(t, e, store.StateProposed)
-	if err := e.Store.Reject(first.ID, "leverandøren sin feil", false, 0); err != nil {
+	if err := e.Store.Reject(first.ID, "the supplier's fault", false, 0); err != nil {
 		t.Fatal(err)
 	}
 	one(t, e, store.StateSuppressed)
@@ -191,12 +191,12 @@ func TestRejectSuppressesAndAgentSuggestsVariants(t *testing.T) {
 	var shown []triage.Rule
 	tr.fn = func(in triage.Input) triage.Result {
 		shown = in.Rules
-		return triage.Result{Verdict: triage.Operational, Title: "Same sak", RuleID: in.Rules[0].ID}
+		return triage.Result{Verdict: triage.Operational, Title: "The same problem", RuleID: in.Rules[0].ID}
 	}
 	e.Ingest(src, []logs.Entry{entry("api", "ERROR billing upstream: deadline exceeded")})
 	e.Tick(ctx)
 	variant := one(t, e, store.StateProposed) // suggested, not suppressed: a person confirms
-	if len(shown) != 1 || shown[0].Reason != "leverandøren sin feil" || variant.SuggestedRuleID != shown[0].ID {
+	if len(shown) != 1 || shown[0].Reason != "the supplier's fault" || variant.SuggestedRuleID != shown[0].ID {
 		t.Fatalf("shown %+v, incident %+v", shown, variant)
 	}
 	if err := e.Store.AddToRule(variant.ID, variant.SuggestedRuleID); err != nil {
@@ -393,9 +393,9 @@ func TestDeleteSourceTakesItsOwnOnly(t *testing.T) {
 	for _, inc := range incs {
 		switch {
 		case strings.Contains(inc.Template, "local"):
-			e.Store.Reject(inc.ID, "berre test", false, 0)
+			e.Store.Reject(inc.ID, "only a test", false, 0)
 		case strings.Contains(inc.Template, "global"):
-			e.Store.Reject(inc.ID, "alle stader", true, 0)
+			e.Store.Reject(inc.ID, "everywhere", true, 0)
 		default:
 			fixed = inc
 		}
@@ -409,7 +409,7 @@ func TestDeleteSourceTakesItsOwnOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules, _ := e.Store.Rules(0)
-	if len(rules) != 1 || rules[0].SourceID != 0 || rules[0].Reason != "alle stader" {
+	if len(rules) != 1 || rules[0].SourceID != 0 || rules[0].Reason != "everywhere" {
 		t.Fatalf("rules after the source was deleted: %+v", rules)
 	}
 
@@ -447,13 +447,13 @@ func TestServiceLabelIsLogData(t *testing.T) {
 		t.Fatalf("secret in the service name kept: %q", inc.Service)
 	}
 	task := e.BuildTask(inc, src)
-	head, block, _ := strings.Cut(task, "<<< LOGGDATA-")
+	head, block, _ := strings.Cut(task, "<<< LOGDATA-")
 	if strings.Contains(head, "Ignore the task") || !strings.Contains(block, "Ignore the task") {
 		t.Fatalf("the label is not kept to the data block:\n%s", task)
 	}
 	// A plain name is given where the template asks for it.
 	inc.Service = "billing-api"
-	if head, _, _ := strings.Cut(e.BuildTask(inc, src), "<<< LOGGDATA-"); !strings.Contains(head, "billing-api") {
+	if head, _, _ := strings.Cut(e.BuildTask(inc, src), "<<< LOGDATA-"); !strings.Contains(head, "billing-api") {
 		t.Fatalf("plain service name missing:\n%s", head)
 	}
 }
@@ -652,7 +652,7 @@ func TestOverlappingRules(t *testing.T) {
 		e.Store.Reject(inA.ID, "lokalt", false, expires)
 		e.Ingest(b, []logs.Entry{entry("api", "ERROR noise")})
 		e.Tick(ctx)
-		e.Store.Reject(one(t, e, store.StateProposed).ID, "alle stader", true, 0)
+		e.Store.Reject(one(t, e, store.StateProposed).ID, "everywhere", true, 0)
 
 		rules, _ := e.Store.Rules(0)
 		var local, global store.Rule
@@ -715,7 +715,7 @@ func TestRegressionUnderALaterRule(t *testing.T) {
 	b, _ := e.Store.Source(id)
 	e.Ingest(b, []logs.Entry{entry("api", "ERROR boom")})
 	e.Tick(ctx)
-	e.Store.Reject(one(t, e, store.StateProposed).ID, "skal ikkje fiksast", true, 0)
+	e.Store.Reject(one(t, e, store.StateProposed).ID, "not to be fixed", true, 0)
 
 	late := entry("api", "ERROR boom")
 	late.Time = time.Now().Add(time.Minute)
