@@ -137,3 +137,21 @@ func TestLive(t *testing.T) {
 		}
 	}
 }
+
+func TestCopilotCommand(t *testing.T) {
+	bin, dir := script(t, `{"type":"session.start","data":{}}`+"\n"+`{"type":"assistant.message","data":{"content":"Here it is:\n{\"verdict\":\"operational\",\"matching_rule_id\":7,\"title\":\"Billing is slow\",\"reason\":\"the same\"}"}}`+"\n"+`{"type":"result","exitCode":0}`, false)
+	c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{"copilot": bin}}
+	res, err := c.Triage(context.Background(), "copilot", "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != Operational || res.RuleID != 7 || res.Title != "Billing is slow" {
+		t.Fatalf("result %+v", res)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	for _, want := range []string{"--available-tools=" + noTool, "--deny-tool=shell", "--disable-builtin-mcps", "--no-custom-instructions", "LOG DATA"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("copilot was run without %s", want)
+		}
+	}
+}

@@ -7,7 +7,7 @@ which fixes them.
 - **Sources:** Loki and log files. One source can watch many repos.
 - **Repos:** For each error the repos to fix it in come from a label of the log stream, else from the source's map of services to repos, else from the source's default. nerdr makes one tab with all of them, and you can change them when you approve.
 - **Grouping:** The same error is listed once, though IDs, numbers, times and names in its text vary.
-- **Triage:** An agent (`claude`) triages each new kind of error: a code bug, operational, not an error, or unsure.
+- **Triage:** An agent (`claude` or `copilot`) triages each new kind of error: a code bug, operational, not an error, or unsure.
 - **Error list:** You approve (the error goes to nerdr) or reject (the error goes into the do-not-fix list).
 - **Do not fix:** The agent looks in the list and says so when a new error looks like a rejected one. You confirm.
 - **Auto mode:** Sends code bugs to nerdr without asking. Off by default, with a shadow mode to try it first.
@@ -35,9 +35,12 @@ example (`deploy/loggmaster.service`). nerdr's API refuses programs that
 nerdr itself started, so from a terminal or an agent in a nerdr tab
 loggmaster gets no contact. A nerdr must be running for the folder.
 
-**Triage runs `claude` as a command**, as nerdr does: one run per new kind
-of error, with no tools (`claude -p --tools ""`), with the sign-in you
-already have in the command. `codex` cannot be chosen: log text is written
+**Triage runs `claude` or `copilot` as a command**, as nerdr does: one run
+per new kind of error, with no tools (`claude -p --tools ""`, or `copilot
+-p` shown no tool it has), with the sign-in you already have in the
+command. No window is shown: the answer is read by loggmaster, and the
+agent you see working is the one nerdr starts in the fix tab, which can be
+any agent nerdr has. `codex` cannot be chosen for triage: log text is written
 by whoever gets the service to log something, so the agent that reads it
 must have no tools, and codex (0.178) still offers the model shell and
 agent tools when all that can be turned off is turned off. No API key is
