@@ -1,0 +1,40 @@
+{{define "title"}}Errors{{end}}
+{{define "content"}}
+<h1>Errors</h1>
+<p class="lead">Errors found in the logs, grouped so that the same error is listed once. The error list is what waits for you: approve to send an error to nerdr, or reject to put it in the do-not-fix list.</p>
+<div class="tabs">
+  {{range .D.Tabs}}<a href="/?view={{.Key}}" class="t-{{.Key}}{{if .Active}} on{{end}}{{if not .N}} zero{{end}}"><b>{{.N}}</b><span>{{.Label}}</span></a>{{end}}
+</div>
+{{if .D.Incidents}}
+<table>
+<tr><th>Error</th><th>Source</th><th>Triage</th><th>Count</th><th>Last seen</th></tr>
+{{range .D.Incidents}}
+<tr class="row-{{.Level}}">
+  <td><a href="/incident/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</a>
+    {{if .Regression}}<span class="chip bad">came back after a fix</span>{{end}}
+    {{if .SuggestedRuleID}}<span class="chip warn">looks like a rejected error</span>{{end}}
+    {{if .AutoWould}}<span class="chip warn">auto mode would have sent</span>{{end}}
+    {{if ne .State "proposed"}}{{if eq $.D.View "errors"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
+    {{if .Title}}<div class="sub">{{.Template}}</div>{{end}}</td>
+  <td class="nowrap">{{.SourceName}}{{if .Service}}<div class="sub">{{.Service}}</div>{{end}}</td>
+  <td class="nowrap">{{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
+  <td class="num">{{.Count}}</td>
+  <td class="nowrap">{{ago .LastSeen}}</td>
+</tr>
+{{end}}
+</table>
+{{if gt .D.Pages 1}}
+<div class="pager">
+  {{if gt .D.Page 1}}<a href="/?view={{.D.View}}&page={{.D.Prev}}">← Newer</a>{{else}}<span>← Newer</span>{{end}}
+  <b>Page {{.D.Page}} of {{.D.Pages}}</b>
+  {{if lt .D.Page .D.Pages}}<a href="/?view={{.D.View}}&page={{.D.Next}}">Older →</a>{{else}}<span>Older →</span>{{end}}
+</div>
+{{end}}
+{{else}}
+<div class="empty">
+  {{if .D.NoSources}}No log sources yet. <a href="/sources/new">Add a source</a> to get started.
+  {{else if eq .D.View "errors"}}No errors wait for you.
+  {{else}}Nothing here.{{end}}
+</div>
+{{end}}
+{{end}}

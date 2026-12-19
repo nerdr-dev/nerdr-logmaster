@@ -1,0 +1,53 @@
+{{define "title"}}Settings{{end}}
+{{define "content"}}
+<h1>Settings</h1>
+<form method="post" action="/settings" style="max-width:820px">
+  <div class="panel">
+    <h2>The task for nerdr</h2>
+    <label for="task_template">Task template</label>
+    <textarea id="task_template" name="task_template" rows="9">{{index .D.V "task_template"}}</textarea>
+    <p class="hint">The text the agent in nerdr gets when an error is sent. Fields: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>. What the logs say about the error is added below the template, marked as data. A source can have a template of its own.</p>
+    <div class="row">
+      <div><label for="nerdr_agent">Agent</label><input type="text" id="nerdr_agent" name="nerdr_agent" value="{{index .D.V "nerdr_agent"}}" placeholder="nerdr's choice">
+        <p class="hint">E.g. claude or codex.</p></div>
+      <div><label for="nerdr_model">Model</label><input type="text" id="nerdr_model" name="nerdr_model" value="{{index .D.V "nerdr_model"}}" placeholder="the agent's choice"></div>
+    </div>
+    <label class="check"><input type="checkbox" name="nerdr_review" value="1" {{if eq (index .D.V "nerdr_review") "1"}}checked{{end}}> Ask nerdr for a code review when the agent is done</label>
+    <p class="hint">loggmaster then starts nerdr's own review, whatever the template says. If the template asks the agent for a review too, there may be two.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Auto mode</h2>
+    <label for="auto_mode">Mode</label>
+    <select id="auto_mode" name="auto_mode">
+      <option value="on" {{if eq (index .D.V "auto_mode") "on"}}selected{{end}}>On: send to nerdr without asking (the default)</option>
+      <option value="shadow" {{if eq (index .D.V "auto_mode") "shadow"}}selected{{end}}>Shadow: mark what would have been sent, but send nothing</option>
+      <option value="off" {{if eq (index .D.V "auto_mode") "off"}}selected{{end}}>Off: you approve each error</option>
+    </select>
+    <p class="hint">Auto mode takes only errors the agent triaged as code bugs, from sources that allow it. Errors that came back after a fix, errors the agent is unsure of and errors that look like something you rejected always wait for you.</p>
+    <div class="row">
+      <div><label for="auto_max_open">At most this many fixes under way at once</label><input type="number" id="auto_max_open" name="auto_max_open" min="0" value="{{index .D.V "auto_max_open"}}"></div>
+      <div><label for="auto_per_hour">At most this many sent an hour</label><input type="number" id="auto_per_hour" name="auto_per_hour" min="0" value="{{index .D.V "auto_per_hour"}}"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Triage</h2>
+    <label class="check"><input type="checkbox" name="triage_enabled" value="1" {{if eq (index .D.V "triage_enabled") "1"}}checked{{end}}> Let the agent triage new errors</label>
+    <p class="hint">Off: every new error goes straight to the error list, not triaged.</p>
+    <div class="row">
+      <div><label for="triage_agent">Agent</label><select id="triage_agent" name="triage_agent">
+        {{range .D.TriageAgents}}<option value="{{.}}" {{if eq (index $.D.V "triage_agent") .}}selected{{end}}>{{.}}{{if index $.D.WithTools .}} (has tools){{end}}</option>{{end}}</select>
+        <p class="hint">The command is run in the background, as you are signed in to it on this machine. No API key in the environment is used; opencode uses the providers you set up in it, a key stored there included. claude and copilot run with no tools: whatever a log line says, they can only answer. codex and opencode cannot be run so: codex is held by its own read-only sandbox with no network, and can still read files, so a log line that talks it round can get what you can read into the answer. opencode is denied all but reading files, and the same goes for it. Start loggmaster with <code>-triage-sandbox</code> to put a sandbox of your own round the agent.</p></div>
+      <div><label for="triage_model">Model</label><input type="text" id="triage_model" name="triage_model" value="{{index .D.V "triage_model"}}">
+        <p class="hint">Empty: the agent's own. E.g. haiku or sonnet for claude.</p></div>
+      <div><label for="triage_daily_cap">At most this many triage runs a day</label><input type="number" id="triage_daily_cap" name="triage_daily_cap" min="0" value="{{index .D.V "triage_daily_cap"}}"></div>
+    </div>
+    <p class="hint">Today: {{.D.Runs}} triage runs, {{.D.In}} tokens in and {{.D.Out}} out.</p>
+    <label for="cooldown_hours">Hours from a fix is merged until the error should be gone</label>
+    <input type="number" id="cooldown_hours" name="cooldown_hours" min="0" value="{{index .D.V "cooldown_hours"}}" style="max-width:160px">
+    <p class="hint">The time it takes to roll a fix out. If the error shows up later than this, it comes back to the error list as "came back after a fix".</p>
+  </div>
+  <div class="actions"><button class="primary">Save</button></div>
+</form>
+{{end}}

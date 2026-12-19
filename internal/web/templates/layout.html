@@ -1,0 +1,34 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} · loggmaster</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><div class="bar">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" fill="none"><defs><linearGradient id="lg" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#7c5cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect x="1.5" y="1.5" width="29" height="29" rx="8" stroke="url(#lg)" stroke-width="2"/><path d="M6 17h5l3-8 4 14 3-9 2 3h3" stroke="url(#lg)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>loggmaster</span></a>
+  <nav>
+    <a href="/" {{if eq .Nav "errors"}}class="on"{{end}}><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>Errors</a>
+    <a href="/logs" {{if eq .Nav "logs"}}class="on"{{end}}><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h14"/></svg>Logs</a>
+    <a href="/rules" {{if eq .Nav "rules"}}class="on"{{end}}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg>Do not fix</a>
+    <a href="/sources" {{if eq .Nav "sources"}}class="on"{{end}}><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>Sources</a>
+    <a href="/settings" {{if eq .Nav "settings"}}class="on"{{end}}><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Settings</a>
+  </nav>
+  <div class="status">
+    {{if not .NerdrSet}}<span class="chip warn" title="Start loggmaster with -nerdr-folder">nerdr: not set up</span>
+    {{else if .NerdrOK}}<span class="chip ok">nerdr: connected</span>
+    {{else}}<span class="chip bad" title="{{.NerdrWhy}}">nerdr: disconnected</span>{{end}}
+    {{if .TriageOK}}<span class="chip ok">triage: on</span>{{else}}<span class="chip warn" title="{{.TriageWhy}}">triage: off</span>{{end}}
+    {{if eq .AutoMode "on"}}<span class="chip bad">auto mode: on</span>{{else if eq .AutoMode "shadow"}}<span class="chip warn">auto mode: shadow</span>{{else}}<span class="chip">auto mode: off</span>{{end}}
+  </div>
+</div></header>
+<main>
+{{if .Err}}<div class="flash err">{{.Err}}</div>{{end}}
+{{if .Msg}}<div class="flash">{{.Msg}}</div>{{end}}
+{{if and .NerdrSet (not .NerdrOK)}}<div class="flash err">No contact with nerdr: {{.NerdrWhy}}. Approved errors wait until the connection is up.</div>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>{{end}}

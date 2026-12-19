@@ -1,0 +1,67 @@
+{{define "title"}}{{if .D.S.ID}}{{.D.S.Name}}{{else}}New source{{end}}{{end}}
+{{define "content"}}
+<h1>{{if .D.S.ID}}{{.D.S.Name}}{{else}}New source{{end}}</h1>
+<form method="post" action="/sources" class="panel" style="max-width:820px">
+  <input type="hidden" name="id" value="{{.D.S.ID}}">
+  <div class="row">
+    <div><label for="name">Name</label><input type="text" id="name" name="name" value="{{.D.S.Name}}" required></div>
+    <div><label for="kind">Type</label>
+      <select id="kind" name="kind">
+        <option value="loki" {{if eq .D.S.Kind "loki"}}selected{{end}}>Loki</option>
+        <option value="file" {{if eq .D.S.Kind "file"}}selected{{end}}>File</option>
+      </select></div>
+  </div>
+  <label for="url">Address</label>
+  <input type="text" id="url" name="url" value="{{.D.S.URL}}" required placeholder="http://loki.internal:3100">
+  <p class="hint">Loki: the server's address. File: the full path of the log file on the machine loggmaster runs on.</p>
+
+  <label for="query">LogQL query (Loki)</label>
+  <input type="text" id="query" name="query" value="{{.D.S.Query}}" placeholder='{namespace="prod"}'>
+  <p class="hint">Which streams to read. The level filter below is applied afterwards, so the query need not filter on errors.</p>
+
+  <div class="row">
+    <div><label for="service_label">Service</label><input type="text" id="service_label" name="service_label" value="{{.D.S.ServiceLabel}}" placeholder="app">
+      <p class="hint">Loki: the label that names the service (empty: service_name, service, app, container, job). File: the service's name.</p></div>
+    <div><label for="min_level">Lowest level</label>
+      <select id="min_level" name="min_level">
+        <option value="warn" {{if eq .D.S.MinLevel "warn"}}selected{{end}}>Warning</option>
+        <option value="error" {{if eq .D.S.MinLevel "error"}}selected{{end}}>Error</option>
+        <option value="fatal" {{if eq .D.S.MinLevel "fatal"}}selected{{end}}>Fatal</option>
+      </select></div>
+    <div><label for="poll_seconds">Read every (seconds)</label><input type="number" id="poll_seconds" name="poll_seconds" min="5" value="{{.D.S.PollSeconds}}"></div>
+  </div>
+
+  <div class="row">
+    <div><label for="token_env">Token from environment variable (Loki)</label><input type="text" id="token_env" name="token_env" value="{{.D.S.TokenEnv}}" placeholder="LOKI_TOKEN">
+      <p class="hint">The variable's name, not the token itself. The token is never stored here.</p></div>
+    <div><label for="tenant">Tenant (X-Scope-OrgID)</label><input type="text" id="tenant" name="tenant" value="{{.D.S.Tenant}}"></div>
+  </div>
+
+  <h2>Which repos an error is fixed in</h2>
+  <p class="hint">A source can watch many repos. For each error the repos are found in this order: the repo label in the logs, the first line of the map that fits the service, the default. nerdr makes one tab with all of them.{{if .D.Repos}} nerdr knows: {{range $i, $r := .D.Repos}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}.{{end}}</p>
+  <div class="row">
+    <div><label for="repo_label">Repo label (Loki)</label><input type="text" id="repo_label" name="repo_label" value="{{.D.S.RepoLabel}}" placeholder="repo">
+      <p class="hint">A label of the log stream whose value is the repo's name in nerdr. Only stream labels are read, never the text of a log line.</p></div>
+    <div><label for="repo">Default repos</label><input type="text" id="repo" name="repo" value="{{.D.S.Repo}}" placeholder="api, shared">
+      <p class="hint">Used when neither the label nor the map names any. Several are separated by commas.</p></div>
+  </div>
+  <label for="repo_map">Service to repo map</label>
+  <textarea id="repo_map" name="repo_map" rows="5" style="min-height:0" placeholder="checkout = shop-backend&#10;web-* = shop-frontend, design-system&#10;* = platform">{{.D.S.RepoMap}}</textarea>
+  <p class="hint">One line per service: <code>service = repo, repo</code>. <code>*</code> in the service stands for any text. The first line that fits is used.</p>
+
+  <label for="task_template">A task template of this source's own</label>
+  <textarea id="task_template" name="task_template" rows="7" placeholder="{{.D.DefaultTemplate}}">{{.D.S.TaskTemplate}}</textarea>
+  <p class="hint">Empty: the template in the settings is used. Fields: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>.</p>
+
+  <label class="check"><input type="checkbox" name="enabled" value="1" {{if .D.S.Enabled}}checked{{end}}> Read from this source</label>
+  <label class="check"><input type="checkbox" name="auto" value="1" {{if .D.S.Auto}}checked{{end}}> Allow auto mode for this source</label>
+  <p class="hint">Auto mode sends only errors from sources that allow it, and only when it is turned on in the settings.</p>
+
+  <div class="actions"><button class="primary">Save</button> <a href="/sources">Cancel</a></div>
+</form>
+{{if .D.S.ID}}
+<form method="post" action="/sources/{{.D.S.ID}}/delete" onsubmit="return confirm('Delete the source and all its errors?')">
+  <button class="danger">Delete the source</button>
+</form>
+{{end}}
+{{end}}

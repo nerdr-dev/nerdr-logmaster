@@ -1,0 +1,23 @@
+{{define "title"}}Do not fix{{end}}
+{{define "content"}}
+<h1>Do not fix</h1>
+<p class="lead">Errors you rejected. An error with the same fingerprint is kept off the error list. The agent looks here when it triages new errors, and says so when a new error looks like one of these, for you to confirm.</p>
+{{if .D.Rules}}
+<table>
+<tr><th>Error</th><th>Reason</th><th>Applies to</th><th>Variants</th><th>Made</th><th></th></tr>
+{{range .D.Rules}}
+<tr>
+  <td>{{.Title}}{{if ne .Title .Template}}<div class="sub">{{.Template}}</div>{{end}}</td>
+  <td>{{.Reason}}</td>
+  <td class="nowrap">{{if .SourceID}}{{.SourceName}}{{else}}All sources{{end}}
+    {{if .ExpiresAt}}<div class="sub">{{if lt .ExpiresAt $.D.Now}}<span class="chip bad">expired</span>{{else}}until {{ts .ExpiresAt}}{{end}}</div>{{end}}</td>
+  <td class="num">{{.Prints}}</td>
+  <td class="nowrap">{{ts .CreatedAt}}</td>
+  <td><form method="post" action="/rules/{{.ID}}/delete" class="inline" onsubmit="return confirm('Delete the rule? The errors it covers are triaged again.')"><button class="danger">Delete</button></form></td>
+</tr>
+{{end}}
+</table>
+{{else}}
+<div class="empty">The list is empty. An error you reject in the error list ends up here.</div>
+{{end}}
+{{end}}
