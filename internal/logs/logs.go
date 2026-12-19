@@ -233,6 +233,53 @@ func Fingerprint(e *Entry) (fp, template string) {
 	return hex.EncodeToString(sum[:8]), template
 }
 
+// secretName is a name whose value is a secret.
+const secretName = `(?:[a-z0-9]+[_-])*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key|session[_-]?id|cookie)`
+
+// reEscapedSecret is a secret's name and the opening of its value when
+// the value's quote is escaped, as it is inside a quoted field: \"...\".
+var reEscapedSecret = regexp.MustCompile(`(?i)\b` + secretName + `(?:\\*["'])?\s*[:=]\s*(\\+)(["'])`)
+
+// redactEscaped redacts the secrets whose value opens with an escaped
+// quote. Such a value ends at the same quote behind as many backslashes
+// as the opening one: a quote inside it has more. With no such end on
+// the line (a line cut short, or a value that ends in a backslash) it
+// goes to the end of the line.
+func redactEscaped(s string) string {
+	var b strings.Builder
+	for {
+		m := reEscapedSecret.FindStringSubmatchIndex(s)
+		if m == nil {
+			b.WriteString(s)
+			return b.String()
+		}
+		depth, quote := m[3]-m[2], s[m[4]]
+		b.WriteString(s[:m[2]])
+		b.WriteString("<redacted>")
+		end, run := -1, 0
+		for i := m[1]; i < len(s) && s[i] != '\n'; i++ {
+			switch {
+			case s[i] == '\\':
+				run++
+				continue
+			case s[i] == quote && run == depth:
+				end = i + 1
+			}
+			if end >= 0 {
+				break
+			}
+			run = 0
+		}
+		if end < 0 {
+			if end = strings.IndexByte(s[m[1]:], '\n'); end < 0 {
+				return b.String()
+			}
+			end += m[1]
+		}
+		s = s[end:]
+	}
+}
+
 var redactions = []struct {
 	re   *regexp.Regexp
 	repl string
@@ -241,12 +288,10 @@ var redactions = []struct {
 	{regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(bearer|basic)\s+[^\s"',]+`), "${1}${2} <redacted>"},
 	{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}`), "${1} <redacted>"},
 	// A quoted value goes whole, spaces and all, and one whose quote
-	// never ends (a line cut short) to the end of the line. Inside a
-	// quoted field the value's own quotes are escaped, \"...\", and
-	// what is escaped inside that again is not worked out: such a value
-	// goes to the last quote of the line. The name may have words
+	// never ends (a line cut short) to the end of the line. A value whose
+	// quote is escaped has gone in redactEscaped. The name may have words
 	// before it: access_token, refresh_token, db-password.
-	{regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key|session[_-]?id|cookie))((?:\\*["'])?\s*[:=]\s*)(\\+["'][^\n]*["']|\\+["'][^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|"[^\n]*|'[^\n]*|[^\s"',;&]+)`), "${1}${2}<redacted>"},
+	{regexp.MustCompile(`(?i)\b(` + secretName + `)((?:\\*["'])?\s*[:=]\s*)("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|"[^\n]*|'[^\n]*|[^\s"',;&]+)`), "${1}${2}<redacted>"},
 	{regexp.MustCompile(`\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}`), "<redacted-jwt>"},
 	{regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`), "<redacted-key>"},
 	{regexp.MustCompile(`\b(sk|pk|rk)[-_][A-Za-z0-9_-]{20,}`), "<redacted-key>"},
@@ -315,6 +360,7 @@ func Redact(s string) string {
 }
 
 func redactText(s string) string {
+	s = redactEscaped(s)
 	for _, r := range redactions {
 		s = r.re.ReplaceAllString(s, r.repl)
 	}

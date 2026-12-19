@@ -788,10 +788,15 @@ func rematch(tx *sql.Tx, incidents []held) error {
 // unsuggest sends the errors triage held up against one of the rules
 // that where selects back to triage: what an error was called with the
 // rule in sight is no verdict without it, and must neither let auto mode
-// send it nor leave it pointing at a rule no one is shown.
+// send it nor leave it pointing at a rule no one is shown. The verdict
+// goes with it, title and reason too, so that no one approves the error
+// on it while it waits to be judged anew.
 func unsuggest(tx *sql.Tx, where string, args ...any) error {
-	_, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0, auto_would=0,
-		state=CASE WHEN state='`+StateProposed+`' THEN '`+StateNew+`' ELSE state END
+	back := func(col, to string) string {
+		return col + `=CASE WHEN state='` + StateProposed + `' THEN ` + to + ` ELSE ` + col + ` END`
+	}
+	_, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0, auto_would=0, `+
+		back("verdict", "''")+`, `+back("title", "''")+`, `+back("reason", "''")+`, `+back("state", "'"+StateNew+"'")+`
 		WHERE suggested_rule_id IN (SELECT id FROM rules WHERE `+where+`)`, args...)
 	return err
 }

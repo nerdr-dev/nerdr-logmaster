@@ -1428,6 +1428,12 @@ func TestRuleGoneSendsSuggestedBackToTriage(t *testing.T) {
 	if err := e.Store.DeleteRule(rule); err != nil {
 		t.Fatal(err)
 	}
+	// Until it is judged anew nothing of the old verdict is left to approve it on.
+	for _, inc := range mustIncidents(t, e) {
+		if inc.State != store.StateNew || inc.Verdict != "" || inc.Reason != "" || inc.Title == "The same problem" {
+			t.Errorf("error %d is %s, %q, %q, %q with the rule gone", inc.ID, inc.State, inc.Verdict, inc.Title, inc.Reason)
+		}
+	}
 	e.Tick(ctx)
 	e.Tick(ctx)
 	if ds, _ := e.Store.Dispatches(0, store.DispatchPending, store.DispatchRequested); len(ds) != 0 || len(nd.newTabs) != 0 {
@@ -1465,6 +1471,14 @@ func TestSuggestedRuleRunsOut(t *testing.T) {
 				t.Fatalf("%s: no rule was suggested", name)
 			}
 			time.Sleep(2100 * time.Millisecond)
+			if err := e.Store.ExpireRules(); err != nil {
+				t.Fatal(err)
+			}
+			for _, inc := range mustIncidents(t, e) {
+				if inc.State != store.StateNew || inc.Verdict != "" || inc.Reason != "" || inc.Title == "The same problem" {
+					t.Errorf("error %d is %s, %q, %q, %q with the rule run out", inc.ID, inc.State, inc.Verdict, inc.Title, inc.Reason)
+				}
+			}
 		}
 		e.Tick(ctx)
 		e.Tick(ctx)

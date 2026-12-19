@@ -240,3 +240,22 @@ func TestRedactEscapedTwice(t *testing.T) {
 		}
 	}
 }
+
+// A line cut short inside a later field leaves no quote to trust as the
+// end of an escaped secret: nothing of either value is left.
+func TestRedactEscapedOnCutLine(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="password=\"abc\"" token="sensitive tail`,
+		`level=error msg="password=\"abc\\\"sensitive tail`,
+		`level=error msg="{\"password\":\"abc\\\"sensitive tail\\\" more`,
+		`level=error msg="password=\"abc\"" note="x" token="sensitive tail`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || strings.Contains(out, "abc") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+	// The line after a cut one is its own.
+	if out := Redact("msg=\"password=\\\"abc\nuser=kim"); strings.Contains(out, "abc") || !strings.Contains(out, "user=kim") {
+		t.Errorf("gave %s", out)
+	}
+}
