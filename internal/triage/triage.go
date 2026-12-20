@@ -272,7 +272,7 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
 	if runErr != nil && cmd.ProcessState == nil && ctx.Err() == nil { // it never started
-		return Result{}, fmt.Errorf("the command %s is not in PATH of loggmaster (%v): install it, sign in to it, and give the service a PATH that has it", c.bin(agent), runErr)
+		return Result{}, fmt.Errorf("the command %s is not in PATH of logmaster (%v): install it, sign in to it, and give the service a PATH that has it", c.bin(agent), runErr)
 	}
 
 	var res Result
@@ -362,7 +362,7 @@ func judgement(text string, shown []Rule) (verdict string, ruleID int64, title, 
 }
 
 // noTool is the one tool copilot is told it may see: no tool has the name.
-const noTool = "loggmaster_no_tool"
+const noTool = "logmaster_no_tool"
 
 // copilotAnswer reads what `copilot -p --output-format json` printed:
 // events, one a line, of which the last message of the assistant is the

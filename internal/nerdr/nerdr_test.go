@@ -78,7 +78,7 @@ func TestClient(t *testing.T) {
 		t.Fatalf("not connected: %s", why)
 	}
 	var res struct{ Branch string }
-	if err := c.Call(ctx, "new_tab", map[string]any{"repos": []string{"api"}, "branch": "loggmaster/inc-1-1", "task": "fix"}, &res); err != nil || res.Branch != "loggmaster/inc-1-1" {
+	if err := c.Call(ctx, "new_tab", map[string]any{"repos": []string{"api"}, "branch": "logmaster/inc-1-1", "task": "fix"}, &res); err != nil || res.Branch != "logmaster/inc-1-1" {
 		t.Fatalf("new_tab: %v %+v", err, res)
 	}
 	ev := next(t, c)

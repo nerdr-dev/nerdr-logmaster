@@ -119,14 +119,14 @@ func TestAgentFailuresAreSaid(t *testing.T) {
 	}
 }
 
-// With LOGGMASTER_LIVE=1 the real command judges a real error.
+// With LOGMASTER_LIVE=1 the real command judges a real error.
 func TestLive(t *testing.T) {
-	if os.Getenv("LOGGMASTER_LIVE") == "" {
-		t.Skip("set LOGGMASTER_LIVE=1 to run the real claude")
+	if os.Getenv("LOGMASTER_LIVE") == "" {
+		t.Skip("set LOGMASTER_LIVE=1 to run the real claude")
 	}
 	for _, agent := range liveAgents() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		res, err := (&CLI{Dir: filepath.Join(t.TempDir(), "work")}).Triage(ctx, agent, os.Getenv("LOGGMASTER_LIVE_MODEL_"+strings.ToUpper(agent)), input)
+		res, err := (&CLI{Dir: filepath.Join(t.TempDir(), "work")}).Triage(ctx, agent, os.Getenv("LOGMASTER_LIVE_MODEL_"+strings.ToUpper(agent)), input)
 		cancel()
 		if err != nil {
 			t.Errorf("%s: %v", agent, err)
@@ -272,9 +272,9 @@ func TestAnswerFieldsOnceAndExact(t *testing.T) {
 	}
 }
 
-// liveAgents are those TestLive runs: all, or the one LOGGMASTER_LIVE names.
+// liveAgents are those TestLive runs: all, or the one LOGMASTER_LIVE names.
 func liveAgents() []string {
-	if a := os.Getenv("LOGGMASTER_LIVE"); a != "1" {
+	if a := os.Getenv("LOGMASTER_LIVE"); a != "1" {
 		return []string{a}
 	}
 	return Agents

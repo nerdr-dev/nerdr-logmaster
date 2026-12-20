@@ -1,6 +1,6 @@
-# loggmaster
+# logmaster
 
-Loggmaster reads logs, finds errors, has an agent triage which of them are
+Logmaster reads logs, finds errors, has an agent triage which of them are
 bugs in the code, and sends those you approve to [nerdr](https://nerdr.app),
 which fixes them.
 
@@ -16,29 +16,38 @@ which fixes them.
 ## Run
 
 ```sh
-go build -o loggmaster ./cmd/loggmaster
-./loggmaster -listen 127.0.0.1:8377 -nerdr-folder ~/develop
+go build -o logmaster ./cmd/logmaster
+./logmaster -listen 127.0.0.1:8377 -nerdr-folder ~/develop
 ```
 
 Open the address in a browser and add a source under **Sources**.
 
 | Flag | Environment variable | Default | |
 |---|---|---|---|
-| `-listen` | `LOGGMASTER_LISTEN` | `127.0.0.1:8377` | The address the web client is served on |
-| `-db` | `LOGGMASTER_DB` | `~/.local/share/loggmaster/loggmaster.db` | The database file |
-| `-nerdr-folder` | `LOGGMASTER_NERDR_FOLDER` | (none) | The folder nerdr runs for. Without it nothing can be sent |
-| `-nerdr-bin` | `LOGGMASTER_NERDR_BIN` | `nerdr` | The nerdr command |
-| `-triage-sandbox` | `LOGGMASTER_TRIAGE_SANDBOX` | (none) | A command the triage agent is started through, such as `my-sandbox --` |
+| `-listen` | `LOGMASTER_LISTEN` | `127.0.0.1:8377` | The address the web client is served on |
+| `-db` | `LOGMASTER_DB` | `~/.local/share/logmaster/logmaster.db` | The database file |
+| `-nerdr-folder` | `LOGMASTER_NERDR_FOLDER` | (none) | The folder nerdr runs for. Without it nothing can be sent |
+| `-nerdr-bin` | `LOGMASTER_NERDR_BIN` | `nerdr` | The nerdr command |
+| `-triage-sandbox` | `LOGMASTER_TRIAGE_SANDBOX` | (none) | A command the triage agent is started through, such as `my-sandbox --` |
 | `-no-triage` | | off | Never run an agent for triage: every new error goes to the error list not triaged |
 
-**Loggmaster must be started outside nerdr**, as a systemd service for
-example (`deploy/loggmaster.service`). nerdr's API refuses programs that
+The program was called loggmaster before. The `LOGGMASTER_` variables are
+still read where the `LOGMASTER_` one is not set, and a database at
+`~/.local/share/loggmaster/loggmaster.db` is still used while there is none
+at the new path. The service file now reads `~/.config/logmaster/env`: move
+an env file you have in `~/.config/loggmaster/`, and write the names in it
+as `LOGMASTER_`. An old name there loses to the new name the service file
+sets, so a `LOGGMASTER_NERDR_FOLDER` left in it would be passed over for
+the service file's folder.
+
+**Logmaster must be started outside nerdr**, as a systemd service for
+example (`deploy/logmaster.service`). nerdr's API refuses programs that
 nerdr itself started, so from a terminal or an agent in a nerdr tab
-loggmaster gets no contact. A nerdr must be running for the folder.
+logmaster gets no contact. A nerdr must be running for the folder.
 
 **Triage runs the agent as a command in the background**, as nerdr does:
 one run per new kind of error, with the sign-in you already have in the
-command. No window is shown: the answer is read by loggmaster, and the
+command. No window is shown: the answer is read by logmaster, and the
 agent you see working is the one nerdr starts in the fix tab, which can be
 any agent nerdr has. No API key in the environment is used: an
 `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is not passed on to the agent, and
@@ -71,7 +80,7 @@ you trust: `127.0.0.1`, or a Tailscale address.
 
 ## One installation per place
 
-Run one loggmaster at home and one at work, each beside its own nerdr and
+Run one logmaster at home and one at work, each beside its own nerdr and
 with its own database. Logs, rules and errors are then never mixed, and
 work logs do not leave the work network (other than the excerpts the agent
 sends to its provider for triage: turn triage off if that is not allowed).

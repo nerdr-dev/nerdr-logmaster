@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"loggmaster/internal/logs"
+	"logmaster/internal/logs"
 )
 
 // fileFirstRead is how much of a file's end the first poll reads.
@@ -198,7 +198,7 @@ func (f *file) read(fh *os.File, off int64, skipFirst bool) (out []logs.Entry, n
 			}
 			n = int64(len(line)) + long
 			return append(out, logs.Entry{Time: time.Now(), Stream: f.cfg.URL, Service: f.cfg.ServiceLabel, Level: "error",
-				Line: fmt.Sprintf("loggmaster: skipped a line of %d bytes in %s: longer than the %d bytes read at a time", n, f.cfg.URL, fileMaxRead)}), n, nil, nil
+				Line: fmt.Sprintf("logmaster: skipped a line of %d bytes in %s: longer than the %d bytes read at a time", n, f.cfg.URL, fileMaxRead)}), n, nil, nil
 		}
 		n += int64(len(line))
 		if tail = append(tail, line...); len(tail) > fileEdge {

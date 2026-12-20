@@ -1,4 +1,4 @@
-module loggmaster
+module logmaster
 
 go 1.27.4
 

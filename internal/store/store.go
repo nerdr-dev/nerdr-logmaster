@@ -1,4 +1,4 @@
-// Package store keeps loggmaster's state in SQLite: the sources, the
+// Package store keeps logmaster's state in SQLite: the sources, the
 // incidents found in their logs, the do-not-fix rules, what was sent to
 // nerdr, and the settings.
 package store
@@ -961,7 +961,7 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 		}
 		tx.QueryRow(`SELECT coalesce(max(attempt),0)+1 FROM dispatches WHERE incident_id=?`, incidentID).Scan(&d.Attempt)
 		d.IncidentID, d.State, d.CreatedAt = incidentID, DispatchPending, now()
-		d.Branch = fmt.Sprintf("loggmaster/inc-%d-%d", incidentID, d.Attempt)
+		d.Branch = fmt.Sprintf("logmaster/inc-%d-%d", incidentID, d.Attempt)
 		r, err := tx.Exec(`INSERT INTO dispatches(incident_id,attempt,branch,repo,agent,model,task,review,actor,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 			d.IncidentID, d.Attempt, d.Branch, d.Repo, d.Agent, d.Model, d.Task, d.Review, d.Actor, d.State, d.CreatedAt)
 		if err != nil {

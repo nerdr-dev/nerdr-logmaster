@@ -1,18 +1,20 @@
 # A systemd user service: copy to ~/.config/systemd/user/, adjust the
-# paths, then: systemctl --user enable --now loggmaster
+# paths, then: systemctl --user enable --now logmaster
 [Unit]
-Description=loggmaster
+Description=logmaster
 After=network-online.target
 
 [Service]
-ExecStart=%h/bin/loggmaster
-Environment=LOGGMASTER_LISTEN=127.0.0.1:8377
-Environment=LOGGMASTER_NERDR_FOLDER=%h/develop
+ExecStart=%h/bin/logmaster
+Environment=LOGMASTER_LISTEN=127.0.0.1:8377
+Environment=LOGMASTER_NERDR_FOLDER=%h/develop
 # Triage runs the claude command, as you are signed in to it:
 # the service needs a PATH that has it, and nerdr.
 Environment=PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin
 # Credentials for Loki, kept out of this file: LOKI_TOKEN=…
-EnvironmentFile=-%h/.config/loggmaster/env
+# A LOGMASTER_ variable set above is not changed by the old LOGGMASTER_
+# name in this file: write the names in it with one G.
+EnvironmentFile=-%h/.config/logmaster/env
 Restart=on-failure
 RestartSec=5
 
