@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"loggmaster/internal/engine"
-	"loggmaster/internal/logs"
-	"loggmaster/internal/store"
+	"logmaster/internal/engine"
+	"logmaster/internal/logs"
+	"logmaster/internal/store"
 )
 
 func TestRefusedSettingsChangeNothing(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"loggmaster/internal/logs"
+	"logmaster/internal/logs"
 )
 
 // Config is how a source is reached, as stored and edited by the user.

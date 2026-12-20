@@ -1,4 +1,4 @@
-// Package engine is loggmaster's work: it polls the sources, groups what
+// Package engine is logmaster's work: it polls the sources, groups what
 // they log into incidents, has new ones triaged, and sends the approved
 // ones to nerdr and follows them there.
 package engine
@@ -20,11 +20,11 @@ import (
 	"time"
 	"unicode"
 
-	"loggmaster/internal/logs"
-	"loggmaster/internal/nerdr"
-	"loggmaster/internal/source"
-	"loggmaster/internal/store"
-	"loggmaster/internal/triage"
+	"logmaster/internal/logs"
+	"logmaster/internal/nerdr"
+	"logmaster/internal/source"
+	"logmaster/internal/store"
+	"logmaster/internal/triage"
 )
 
 // Settings, by their keys in the store, and what they are when not set.
@@ -48,7 +48,7 @@ const DefaultTaskTemplate = `An error was found in the logs of {{source}} (servi
 Find its cause in the code and fix it. Check the logs if you need more information. Write a test that covers the error where that is practical.
 When you are done: ask for a code review, fix what it finds, and open a pull request. Assign the pull request to the person or people who know this part of the code best. Do not merge.
 
-Loggmaster error #{{id}} · seen {{count}} times · first seen {{first_seen}} · last seen {{last_seen}}`
+Logmaster error #{{id}} · seen {{count}} times · first seen {{first_seen}} · last seen {{last_seen}}`
 
 // requestTimeout is how long nerdr may take to make a tab it was asked for.
 var requestTimeout = 10 * time.Minute
@@ -614,7 +614,7 @@ func fmtTime(ts int64) string { return time.Unix(ts, 0).Format("2006-01-02 15:04
 
 // BuildTask gives the text a fix tab's agent starts with: the user's
 // template, then what the logs said, set apart as data. Only facts
-// loggmaster itself knows go into the template; everything that comes
+// logmaster itself knows go into the template; everything that comes
 // from log text, the triage's words about it included, goes in the block.
 // The service name is such text when it is not a plain name: then the
 // template gets a pointer to the block, where the name always stands.
@@ -672,7 +672,7 @@ func (e *Engine) Approve(incidentID int64, actor, task, repos string) error {
 
 func (e *Engine) approve(incidentID int64, actor, task, asked string, auto *store.Auto) error {
 	if e.Nerdr == nil {
-		return errors.New("nerdr is not set up: start loggmaster with -nerdr-folder to send errors")
+		return errors.New("nerdr is not set up: start logmaster with -nerdr-folder to send errors")
 	}
 	inc, err := e.Store.Incident(incidentID)
 	if err != nil {
@@ -832,7 +832,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 			continue
 		}
 		if e.Nerdr == nil { // approved by a run that had nerdr; this one has not
-			e.failDispatch(d, "nerdr is not set up: start loggmaster with -nerdr-folder.")
+			e.failDispatch(d, "nerdr is not set up: start logmaster with -nerdr-folder.")
 			continue
 		}
 		if !state() {

@@ -1,4 +1,4 @@
-// Package web is loggmaster's web client: server-rendered pages for the
+// Package web is logmaster's web client: server-rendered pages for the
 // error list, the logs, the do-not-fix list, the sources and the settings.
 package web
 
@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"loggmaster/internal/engine"
-	"loggmaster/internal/logs"
-	"loggmaster/internal/source"
-	"loggmaster/internal/store"
-	"loggmaster/internal/triage"
+	"logmaster/internal/engine"
+	"logmaster/internal/logs"
+	"logmaster/internal/source"
+	"logmaster/internal/store"
+	"logmaster/internal/triage"
 )
 
 //go:embed templates/*.html static/*

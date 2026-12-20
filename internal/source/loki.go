@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"loggmaster/internal/logs"
+	"logmaster/internal/logs"
 )
 
 // lokiPage is how many lines are asked for at a time.

@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"loggmaster/internal/logs"
-	"loggmaster/internal/nerdr"
-	"loggmaster/internal/source"
-	"loggmaster/internal/store"
-	"loggmaster/internal/triage"
+	"logmaster/internal/logs"
+	"logmaster/internal/nerdr"
+	"logmaster/internal/source"
+	"logmaster/internal/store"
+	"logmaster/internal/triage"
 )
 
 type fakeTriager struct {
@@ -138,7 +138,7 @@ func TestFromLogToMergedFixAndRegression(t *testing.T) {
 	call := nd.newTabs[0]
 	branch := call["branch"].(string)
 	task := call["task"].(string)
-	if branch != "loggmaster/inc-1-1" || call["repos"].([]string)[0] != "api" {
+	if branch != "logmaster/inc-1-1" || call["repos"].([]string)[0] != "api" {
 		t.Fatalf("new_tab %v", call)
 	}
 	if !strings.Contains(task, "Do not merge") || !strings.Contains(task, "<<< LOGDATA-") || !strings.Contains(task, "user <n> not found") || strings.Contains(task, "hunter2") {
@@ -294,7 +294,7 @@ func TestNerdrRefusalAndCrashRecovery(t *testing.T) {
 	// between asking and writing it down: no second tab is asked for.
 	nd.refuse = ""
 	e.Approve(inc.ID, "user", "", "")
-	nd.tabs = []nerdr.Tab{{ID: "t9", Branches: []nerdr.Branch{{Repo: "api", Branch: "loggmaster/inc-1-2"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t9", Branches: []nerdr.Branch{{Repo: "api", Branch: "logmaster/inc-1-2"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateSent)
 	if len(nd.newTabs) != 0 {
@@ -334,7 +334,7 @@ func TestNoGivingUpWithoutNerdrsState(t *testing.T) {
 		t.Fatalf("gave up with no word from nerdr: %+v", ds[0])
 	}
 	nd.down = false
-	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: "loggmaster/inc-1-1"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: "logmaster/inc-1-1"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateSent)
 
@@ -359,7 +359,7 @@ func TestBranchInAnotherRepoIsNotOurs(t *testing.T) {
 	ctx := context.Background()
 	inc := proposed(t, e, src)
 	// Another repository has a branch of the same name, merged even.
-	nd.tabs = []nerdr.Tab{{ID: "t7", Branches: []nerdr.Branch{{Repo: "web", Branch: "loggmaster/inc-1-1", PRState: "MERGED"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t7", Branches: []nerdr.Branch{{Repo: "web", Branch: "logmaster/inc-1-1", PRState: "MERGED"}}}}
 	e.Approve(inc.ID, "user", "", "")
 	e.Tick(ctx)
 	if len(nd.newTabs) != 1 {
@@ -379,7 +379,7 @@ func TestReviewAskedOnceFromState(t *testing.T) {
 	// The agent finished while we were not connected: no agent event
 	// comes, the state at reconnect is all there is.
 	nd.tabs = []nerdr.Tab{{ID: "t1", Agents: []nerdr.Agent{{ID: "t1", State: "done"}, {ID: "r1", State: "done", Reviewer: true}},
-		Branches: []nerdr.Branch{{Repo: "api", Branch: "loggmaster/inc-1-1"}}}}
+		Branches: []nerdr.Branch{{Repo: "api", Branch: "logmaster/inc-1-1"}}}}
 	e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
 	e.HandleEvent(ctx, nerdr.Event{Event: "lost"})
 	e.HandleEvent(ctx, nerdr.Event{Event: "agent", TabID: "t1", Agent: &nerdr.Agent{ID: "t1", State: "done"}})
@@ -409,7 +409,7 @@ func TestDeleteSourceTakesItsOwnOnly(t *testing.T) {
 		}
 	}
 	e.Approve(fixed.ID, "user", "", "")
-	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: fmt.Sprintf("loggmaster/inc-%d-1", fixed.ID), PRState: "MERGED"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: fmt.Sprintf("logmaster/inc-%d-1", fixed.ID), PRState: "MERGED"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateMerged)
 
@@ -715,7 +715,7 @@ func TestRegressionUnderALaterRule(t *testing.T) {
 	e.Store.SetSetting(KeyCooldownHours, "0")
 	inc := proposed(t, e, a)
 	e.Approve(inc.ID, "user", "", "")
-	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: "loggmaster/inc-1-1", PRState: "MERGED"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: "logmaster/inc-1-1", PRState: "MERGED"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateMerged)
 

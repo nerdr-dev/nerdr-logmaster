@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{template "title" .}} · loggmaster</title>
+<title>{{template "title" .}} · logmaster</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header><div class="bar">
-  <a class="brand" href="/"><svg viewBox="0 0 32 32" fill="none"><defs><linearGradient id="lg" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#7c5cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect x="1.5" y="1.5" width="29" height="29" rx="8" stroke="url(#lg)" stroke-width="2"/><path d="M6 17h5l3-8 4 14 3-9 2 3h3" stroke="url(#lg)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>loggmaster</span></a>
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" fill="none"><defs><linearGradient id="lg" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#7c5cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect x="1.5" y="1.5" width="29" height="29" rx="8" stroke="url(#lg)" stroke-width="2"/><path d="M6 17h5l3-8 4 14 3-9 2 3h3" stroke="url(#lg)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>logmaster</span></a>
   <nav>
     <a href="/" {{if eq .Nav "errors"}}class="on"{{end}}><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>Errors</a>
     <a href="/logs" {{if eq .Nav "logs"}}class="on"{{end}}><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h14"/></svg>Logs</a>
@@ -17,7 +17,7 @@
     <a href="/settings" {{if eq .Nav "settings"}}class="on"{{end}}><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Settings</a>
   </nav>
   <div class="status">
-    {{if not .NerdrSet}}<span class="chip warn" title="Start loggmaster with -nerdr-folder">nerdr: not set up</span>
+    {{if not .NerdrSet}}<span class="chip warn" title="Start logmaster with -nerdr-folder">nerdr: not set up</span>
     {{else if .NerdrOK}}<span class="chip ok">nerdr: connected</span>
     {{else}}<span class="chip bad" title="{{.NerdrWhy}}">nerdr: disconnected</span>{{end}}
     {{if .TriageOK}}<span class="chip ok">triage: on</span>{{else}}<span class="chip warn" title="{{.TriageWhy}}">triage: off</span>{{end}}
