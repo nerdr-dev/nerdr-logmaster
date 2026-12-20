@@ -211,3 +211,95 @@ func TestRedactUnendedQuote(t *testing.T) {
 		}
 	}
 }
+
+// A quoted secret inside a quoted field has its quotes escaped.
+func TestRedactQuotedInsideQuoted(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="login failed password=\"sensitive tail\"" user=kim`,
+		`level=error msg="login failed password=\"sensitive tail`,
+		`level=error msg="login failed password=\'sensitive tail\' again"`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || !strings.Contains(out, "login failed") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+	if out := Redact(`level=error msg="login failed password=\"sensitive tail\"" user=kim`); !strings.Contains(out, "user=kim") {
+		t.Errorf("the next field went too: %s", out)
+	}
+}
+
+// JSON inside a quoted field, and a quote escaped twice inside a value.
+func TestRedactEscapedTwice(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="{\"password\":\"sensitive tail\"}"`,
+		`level=error msg="password=\"abc\\\"sensitive-tail\""`,
+		`level=error msg="{\"password\":\"sensitive tail`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+}
+
+// A line cut short inside a later field leaves no quote to trust as the
+// end of an escaped secret: nothing of either value is left.
+func TestRedactEscapedOnCutLine(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="password=\"abc\"" token="sensitive tail`,
+		`level=error msg="password=\"abc\\\"sensitive tail`,
+		`level=error msg="{\"password\":\"abc\\\"sensitive tail\\\" more`,
+		`level=error msg="password=\"abc\"" note="x" token="sensitive tail`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || strings.Contains(out, "abc") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+	// The line after a cut one is its own.
+	if out := Redact("msg=\"password=\\\"abc\nuser=kim"); strings.Contains(out, "abc") || !strings.Contains(out, "user=kim") {
+		t.Errorf("gave %s", out)
+	}
+}
+
+// A value that ends in a backslash ends all the same, and the secret
+// after it on the line goes too.
+func TestRedactEscapedEndsInBackslash(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="password=\"abc\\\\\" token=\"sensitive tail\""`,
+		`level=error msg="password=\"abc\\\\\" note=\"x\" token=\"sensitive tail\""`,
+		`level=error msg="password=\"abc\\\"def\\\\\" token=\"sensitive tail\""`,
+		`level=error msg="password=\"abc" token="sensitive tail"`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || strings.Contains(out, "abc") || strings.Contains(out, "def") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+	if out := Redact(`msg="password=\"abc\\\\\" user=kim"`); strings.Contains(out, "abc") || !strings.Contains(out, "user=kim") {
+		t.Errorf("the next field went too: %s", out)
+	}
+}
+
+// The field around a cut value may have the other kind of quote.
+func TestRedactEscapedOtherQuoteAround(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="password=\'abc" note="token=\'sensitive tail\'"`,
+		`level=error msg='password=\"abc' note='token=\"sensitive tail\"'`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || strings.Contains(out, "abc") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+}
+
+// In a quoted field the space before the value may be written out.
+func TestRedactEscapedSpaceBeforeValue(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="{\"password\":\n  \"sensitive tail\"}"`,
+		`level=error msg="{\"password\":\t\"sensitive tail\"}"`,
+		`level=error msg="{\"password\"\n:\r\n\t \"sensitive tail\"}"`,
+		`level=error msg="{\\\"password\\\":\\n\\\"sensitive tail\\\"}"`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+}

@@ -321,6 +321,10 @@ func (e *Engine) Search(ctx context.Context, src store.Source, q source.Query, m
 // settings do not say.
 const autoPerHour = 3
 
+// autoMaxOpen is how many fixes auto mode has under way at once when the
+// settings have no number.
+const autoMaxOpen = 3
+
 // TriageOn says whether new incidents are triaged, and if not, why.
 func (e *Engine) TriageOn() (bool, string) {
 	on, why, err := e.triageOn()
@@ -722,7 +726,7 @@ func (e *Engine) autoSend() {
 	}
 	// The store picks them, oldest first, so that many newer errors auto
 	// mode may not take never stand in the way of one it may.
-	limits := &store.Auto{MaxOpen: 3, PerHour: autoPerHour} // when the settings have none
+	limits := &store.Auto{MaxOpen: autoMaxOpen, PerHour: autoPerHour} // when the settings have none
 	var last store.Incident
 	for {
 		// In pages, to the end: those nothing names a repo for are
@@ -842,7 +846,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 		// Written down first: a request that may have been sent is never
 		// sent again, only waited for. What auto mode approved waits
 		// here when auto mode has sent its share this hour.
-		if err := e.Store.Request(d.ID, autoPerHour); err != nil {
+		if err := e.Store.Request(d.ID, autoMaxOpen, autoPerHour); err != nil {
 			if !errors.Is(err, store.ErrAutoFull) && !errors.Is(err, store.ErrState) && !errors.Is(err, store.ErrRecalled) {
 				e.Log.Error("update dispatch", "err", err)
 			}
