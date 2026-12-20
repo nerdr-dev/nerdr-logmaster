@@ -790,10 +790,11 @@ func rematch(tx *sql.Tx, incidents []held) error {
 // rule in sight is no verdict without it, and must neither let auto mode
 // send it nor leave it pointing at a rule no one is shown. The verdict
 // goes with it, title and reason too, so that no one approves the error
-// on it while it waits to be judged anew.
+// on it while it waits to be judged anew: also from one a person has
+// already asked to have judged again, which is new with the old verdict.
 func unsuggest(tx *sql.Tx, where string, args ...any) error {
 	back := func(col, to string) string {
-		return col + `=CASE WHEN state='` + StateProposed + `' THEN ` + to + ` ELSE ` + col + ` END`
+		return col + `=CASE WHEN state IN ('` + StateProposed + `','` + StateNew + `') THEN ` + to + ` ELSE ` + col + ` END`
 	}
 	_, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0, auto_would=0, `+
 		back("verdict", "''")+`, `+back("title", "''")+`, `+back("reason", "''")+`, `+back("state", "'"+StateNew+"'")+`

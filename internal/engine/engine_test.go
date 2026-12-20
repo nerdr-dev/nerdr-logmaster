@@ -1489,3 +1489,37 @@ func TestSuggestedRuleRunsOut(t *testing.T) {
 		}
 	}
 }
+
+// Asked to be judged again before the rule it was held up against goes,
+// an error has nothing of the old verdict left when the rule is gone.
+func TestRuleGoneAfterJudgeAgainAsked(t *testing.T) {
+	e, tr, _, src := setup(t)
+	ctx := context.Background()
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR upstream billing timed out")})
+	e.Tick(ctx)
+	if err := e.Store.Reject(one(t, e, store.StateProposed).ID, "the supplier's fault", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	var rule int64
+	tr.fn = func(in triage.Input) triage.Result {
+		rule = in.Rules[0].ID
+		return triage.Result{Verdict: triage.CodeBug, Title: "The same problem", Reason: "As the rule says", RuleID: rule}
+	}
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR billing upstream: deadline exceeded")})
+	e.Tick(ctx)
+	inc := one(t, e, store.StateProposed)
+	if inc.SuggestedRuleID != rule || rule == 0 {
+		t.Fatalf("rule %d suggested, want %d", inc.SuggestedRuleID, rule)
+	}
+	if err := e.Store.SetState(inc.ID, store.StateNew, store.StateProposed, store.StateOther); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Store.DeleteRule(rule); err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range mustIncidents(t, e) {
+		if got.ID == inc.ID && (got.State != store.StateNew || got.SuggestedRuleID != 0 || got.Verdict != "" || got.Title != "" || got.Reason != "") {
+			t.Errorf("the error is %s, rule %d, %q, %q, %q", got.State, got.SuggestedRuleID, got.Verdict, got.Title, got.Reason)
+		}
+	}
+}

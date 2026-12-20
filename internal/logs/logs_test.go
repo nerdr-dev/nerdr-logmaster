@@ -289,3 +289,17 @@ func TestRedactEscapedOtherQuoteAround(t *testing.T) {
 		}
 	}
 }
+
+// In a quoted field the space before the value may be written out.
+func TestRedactEscapedSpaceBeforeValue(t *testing.T) {
+	for _, in := range []string{
+		`level=error msg="{\"password\":\n  \"sensitive tail\"}"`,
+		`level=error msg="{\"password\":\t\"sensitive tail\"}"`,
+		`level=error msg="{\"password\"\n:\r\n\t \"sensitive tail\"}"`,
+		`level=error msg="{\\\"password\\\":\\n\\\"sensitive tail\\\"}"`,
+	} {
+		if out := Redact(in); strings.Contains(out, "sensitive") || strings.Contains(out, "tail") || !strings.Contains(out, "level=error") {
+			t.Errorf("%s gave %s", in, out)
+		}
+	}
+}

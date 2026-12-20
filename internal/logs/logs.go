@@ -238,7 +238,11 @@ const secretName = `(?:[a-z0-9]+[_-])*(?:pass(?:word|wd)?|pwd|secret|token|api[_
 
 // reEscapedSecret is a secret's name and the opening of its value when
 // the value's quote is escaped, as it is inside a quoted field: \"...\".
-var reEscapedSecret = regexp.MustCompile(`(?i)\b` + secretName + `(?:\\*["'])?\s*[:=]\s*(\\+)(["'])`)
+var reEscapedSecret = regexp.MustCompile(`(?i)\b` + secretName + `(?:\\*["'])?` + escapedSpace + `[:=]` + escapedSpace + `(\\+)(["'])`)
+
+// escapedSpace is the space around the sign between name and value in a
+// quoted field, where a line break or a tab is written out: \n, \t.
+const escapedSpace = `(?:\s|\\+[ntrfv])*`
 
 // redactEscaped redacts the secrets whose value opens with an escaped
 // quote. With depth backslashes before that quote, each backslash the
