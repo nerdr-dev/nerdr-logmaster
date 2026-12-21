@@ -482,6 +482,39 @@ func TestAnotherPullOnTheBranch(t *testing.T) {
 		t.Fatalf("an open pull request GitHub found was put aside for the closed one the client named: %+v", b)
 	}
 
+	// With one repo: the client's closed one, GitHub's other one open
+	// and then merged, with no more said by the client. It is followed
+	// to its merge, and then asked for no more.
+	h := NewFiles(t.TempDir())
+	h.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/api"}, "branch": "logmaster/inc-8-1", "task": "x"}, nil)
+	os.WriteFile(filepath.Join(h.dir, "logmaster-inc-8-1.status.json"), []byte(`{"state":"open","prs":[{"url":"https://example.test/api/pull/1","state":"closed"}]}`), 0o600)
+	os.Chtimes(filepath.Join(h.dir, "logmaster-inc-8-1.status.json"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
+	h.Lookup, h.Pull = f.Lookup, f.Pull
+	one := func() Branch {
+		t.Helper()
+		h.mu.Lock()
+		for k, was := range h.looked {
+			was.at = time.Now().Add(-time.Hour)
+			h.looked[k] = was
+		}
+		h.mu.Unlock()
+		h.Refresh(ctx)
+		var st State
+		h.Call(ctx, "state", nil, &st)
+		return st.Tabs[0].Branches[0]
+	}
+	if b := one(); b.PRState != "open" || b.PRURL != "https://example.test/api/pull/2" {
+		t.Fatalf("the other one, open: %+v", b)
+	}
+	answer["acme/api"] = StatusPull{URL: "https://example.test/api/pull/2", State: "merged"}
+	if b := one(); b.PRState != "merged" || b.PRURL != "https://example.test/api/pull/2" {
+		t.Fatalf("the other one, merged: %+v", b)
+	}
+	was := asked["acme/api"]
+	if one(); asked["acme/api"] != was {
+		t.Fatal("merged, it was asked for again")
+	}
+
 	// A folder that is there and cannot be listed is what is wrong,
 	// until it is read again.
 	if os.Getuid() != 0 {
@@ -493,6 +526,18 @@ func TestAnotherPullOnTheBranch(t *testing.T) {
 		os.Chmod(g.dir, 0o700)
 		if g.Call(ctx, "state", nil, &gs); len(g.Problems()) != 0 {
 			t.Fatalf("with the folder read again: %q", g.Problems())
+		}
+		// Nor are its files archived, or taken for gone, meanwhile.
+		os.Chmod(g.dir, 0o200)
+		if err := g.archive([]string{"logmaster/inc-9-1"}); err == nil {
+			t.Fatal("with a folder that cannot be searched, the files were taken for archived")
+		}
+		os.Chmod(g.dir, 0o700)
+		if err := g.archive([]string{"logmaster/inc-9-1"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(g.dir, archiveDir, "logmaster-inc-9-1.task.json")); err != nil {
+			t.Fatalf("tried again, the file is not archived: %v", err)
 		}
 	}
 }

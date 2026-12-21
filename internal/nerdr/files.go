@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -118,7 +119,14 @@ func (f *Files) archive(branches []string) error {
 		}
 		for _, end := range []string{".task.json", ".status.json"} {
 			from := filepath.Join(f.dir, taskID(b)+end)
-			if _, err := os.Lstat(from); err != nil {
+			// Gone is done. Any other answer, as a folder that cannot
+			// be searched for a while, is not: it is tried again.
+			if _, err := os.Lstat(from); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				if first == nil {
+					first = err
+				}
 				continue
 			}
 			if !made {
@@ -531,11 +539,18 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 		// What it said of another repo before that, that it has none or
 		// a closed one, is to be said again: one may have been opened
 		// since, and an asking that got no answer leaves the old word.
+		// All of the task's answers as they are at one time: an answer
+		// that comes while they are gone through is not weighed
+		// against the others as they were before it.
+		answers := map[string]lookedUp{}
+		f.mu.Lock()
+		for _, repo := range t.Repos {
+			answers[repo] = f.looked[repo+"\x00"+t.Branch]
+		}
+		f.mu.Unlock()
 		var mergedAt time.Time
 		for _, repo := range t.Repos {
-			f.mu.Lock()
-			was := f.looked[repo+"\x00"+t.Branch]
-			f.mu.Unlock()
+			was := answers[repo]
 			if f.asks(repo) && was.known && was.found && strings.ToLower(was.pull.State) == "merged" && was.answered.After(mergedAt) {
 				mergedAt = was.answered
 			}
@@ -553,9 +568,7 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 			// Only while GitHub is asked for the repo: turned off, what
 			// it said before is not kept up, and counts no more.
 			if (!found || pr.State != "merged") && f.asks(repo) {
-				f.mu.Lock()
-				was := f.looked[repo+"\x00"+t.Branch]
-				f.mu.Unlock()
+				was := answers[repo]
 				// And only of the pull request the client named, when it
 				// named one: another on the same branch, closed before
 				// this one was opened, says nothing of this one.
@@ -570,7 +583,9 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 				// But an open one GitHub finds on the branch counts though
 				// the client named another and said it closed: the new
 				// one is where the fix is now, and the task is not done.
-				another := found && pr.State == "closed" && strings.ToLower(was.pull.State) == "open"
+				// And is followed on, to its merge, while the client still
+				// shows the old closed one.
+				another := found && pr.State == "closed" && !samePull(pr.URL, was.pull.URL) && slices.Contains([]string{"open", "merged"}, strings.ToLower(was.pull.State))
 				if was.known && was.found && !reopened && (!found || another || samePull(pr.URL, was.pull.URL)) {
 					b.PRURL, b.PRState = was.pull.URL, strings.ToLower(was.pull.State)
 					if was.pull.CI != "" {
@@ -683,7 +698,8 @@ func (f *Files) Refresh(ctx context.Context) {
 			// answered for, which is then asked for anew.
 			// One that was closed is asked for on: it may be opened
 			// again and merged, or another merged on the branch.
-			settled := was.known && was.found && strings.ToLower(was.pull.State) == "merged" && (!found || samePull(pr.URL, was.pull.URL))
+			// (Or one it said closed: the merged one took its place.)
+			settled := was.known && was.found && strings.ToLower(was.pull.State) == "merged" && (!found || pr.State == "closed" || samePull(pr.URL, was.pull.URL))
 			// What the client wrote after GitHub was asked is asked of
 			// at once: its word and GitHub's may differ until then.
 			// (Not more often than lookRetry, should GitHub not answer.)
