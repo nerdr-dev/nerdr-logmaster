@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -585,7 +584,14 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 				// one is where the fix is now, and the task is not done.
 				// And is followed on, to its merge, while the client still
 				// shows the old closed one.
-				another := found && pr.State == "closed" && !samePull(pr.URL, was.pull.URL) && slices.Contains([]string{"open", "merged"}, strings.ToLower(was.pull.State))
+				// A merged one only when GitHub was asked after the client
+				// said its own closed: one merged before that is an older
+				// one, not what came in its place.
+				gh := strings.ToLower(was.pull.State)
+				another := found && pr.State == "closed" && !samePull(pr.URL, was.pull.URL) && (gh == "open" || (gh == "merged" && !t.saidAt.After(was.answered)))
+				if another {
+					b.CI = "" // the checks of the closed one are not this one's
+				}
 				if was.known && was.found && !reopened && (!found || another || samePull(pr.URL, was.pull.URL)) {
 					b.PRURL, b.PRState = was.pull.URL, strings.ToLower(was.pull.State)
 					if was.pull.CI != "" {
@@ -699,7 +705,7 @@ func (f *Files) Refresh(ctx context.Context) {
 			// One that was closed is asked for on: it may be opened
 			// again and merged, or another merged on the branch.
 			// (Or one it said closed: the merged one took its place.)
-			settled := was.known && was.found && strings.ToLower(was.pull.State) == "merged" && (!found || pr.State == "closed" || samePull(pr.URL, was.pull.URL))
+			settled := was.known && was.found && strings.ToLower(was.pull.State) == "merged" && (!found || (pr.State == "closed" && !t.saidAt.After(was.answered)) || samePull(pr.URL, was.pull.URL))
 			// What the client wrote after GitHub was asked is asked of
 			// at once: its word and GitHub's may differ until then.
 			// (Not more often than lookRetry, should GitHub not answer.)

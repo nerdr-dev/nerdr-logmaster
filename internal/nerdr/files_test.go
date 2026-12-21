@@ -487,7 +487,7 @@ func TestAnotherPullOnTheBranch(t *testing.T) {
 	// to its merge, and then asked for no more.
 	h := NewFiles(t.TempDir())
 	h.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/api"}, "branch": "logmaster/inc-8-1", "task": "x"}, nil)
-	os.WriteFile(filepath.Join(h.dir, "logmaster-inc-8-1.status.json"), []byte(`{"state":"open","prs":[{"url":"https://example.test/api/pull/1","state":"closed"}]}`), 0o600)
+	os.WriteFile(filepath.Join(h.dir, "logmaster-inc-8-1.status.json"), []byte(`{"state":"open","prs":[{"url":"https://example.test/api/pull/1","state":"closed","ci":"passing"}]}`), 0o600)
 	os.Chtimes(filepath.Join(h.dir, "logmaster-inc-8-1.status.json"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
 	h.Lookup, h.Pull = f.Lookup, f.Pull
 	one := func() Branch {
@@ -503,8 +503,8 @@ func TestAnotherPullOnTheBranch(t *testing.T) {
 		h.Call(ctx, "state", nil, &st)
 		return st.Tabs[0].Branches[0]
 	}
-	if b := one(); b.PRState != "open" || b.PRURL != "https://example.test/api/pull/2" {
-		t.Fatalf("the other one, open: %+v", b)
+	if b := one(); b.PRState != "open" || b.PRURL != "https://example.test/api/pull/2" || b.CI != "" {
+		t.Fatalf("the other one, open, and with no checks of the closed one's: %+v", b)
 	}
 	answer["acme/api"] = StatusPull{URL: "https://example.test/api/pull/2", State: "merged"}
 	if b := one(); b.PRState != "merged" || b.PRURL != "https://example.test/api/pull/2" {
@@ -513,6 +513,32 @@ func TestAnotherPullOnTheBranch(t *testing.T) {
 	was := asked["acme/api"]
 	if one(); asked["acme/api"] != was {
 		t.Fatal("merged, it was asked for again")
+	}
+
+	// A merged one GitHub named before the client said its own closed
+	// is an older one, not what came in its place: the client's word
+	// stands until GitHub has answered after it, also when the asking
+	// fails, and GitHub is asked on.
+	status8 := filepath.Join(h.dir, "logmaster-inc-8-1.status.json")
+	os.WriteFile(status8, []byte(`{"state":"open","prs":[{"url":"https://example.test/api/pull/3","state":"closed"}]}`), 0o600)
+	os.Chtimes(status8, time.Now().Add(time.Minute), time.Now().Add(time.Minute))
+	fail := true
+	pull := h.Pull
+	h.Pull = func(c context.Context, repo, branch string) (StatusPull, bool, error) {
+		if fail {
+			asked[repo]++
+			return StatusPull{}, false, context.DeadlineExceeded
+		}
+		return pull(c, repo, branch)
+	}
+	was = asked["acme/api"]
+	if b := one(); b.PRState != "closed" || b.PRURL != "https://example.test/api/pull/3" || asked["acme/api"] != was+1 {
+		t.Fatalf("on a merge from before the client's word: %+v, asked %d times more", b, asked["acme/api"]-was)
+	}
+	fail = false
+	answer["acme/api"] = StatusPull{URL: "https://example.test/api/pull/4", State: "open"}
+	if b := one(); b.PRState != "open" || b.PRURL != "https://example.test/api/pull/4" {
+		t.Fatalf("the one opened after: %+v", b)
 	}
 
 	// A folder that is there and cannot be listed is what is wrong,

@@ -170,3 +170,24 @@ func TestTriageFailedSince(t *testing.T) {
 		t.Fatalf("a failure followed by a run that went well: %q", e)
 	}
 }
+
+// A copy is for its user alone from the first, and a name that is
+// there is not written over.
+func TestBackupIsPrivate(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "lm.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	to := filepath.Join(dir, "copy.db")
+	if err := st.Backup(to); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(to); err != nil || info.Mode().Perm() != 0o600 || info.Size() == 0 {
+		t.Fatalf("the copy: %v, %v", info, err)
+	}
+	if err := st.Backup(to); err == nil {
+		t.Fatal("a copy was written over one that was there")
+	}
+}

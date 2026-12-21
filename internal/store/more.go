@@ -28,13 +28,21 @@ func backupBefore(db *sql.DB, path string, have int) (string, error) {
 // vacuumInto writes a whole copy of the database to a new file, and
 // checks it.
 func vacuumInto(db *sql.DB, to string) error {
-	if _, err := os.Stat(to); err == nil {
+	// Made first, empty and for this user alone, and by no name that
+	// was there: the copy holds logs and webhook addresses, and is not
+	// to be readable by others while it is filled. SQLite writes a copy
+	// into a file that is empty.
+	fh, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("%s already exists", to)
-	}
-	if _, err := db.Exec(`VACUUM INTO ?`, to); err != nil {
+	} else if err != nil {
 		return err
 	}
-	os.Chmod(to, 0o600)
+	fh.Close()
+	if _, err := db.Exec(`VACUUM INTO ?`, to); err != nil {
+		os.Remove(to) // empty still, or half a copy: neither is one
+		return err
+	}
 	c, err := sql.Open("sqlite", "file:"+to+"?mode=ro")
 	if err != nil {
 		return err
