@@ -844,3 +844,54 @@ func TestOldAnswerDoesNotEndTheTask(t *testing.T) {
 		t.Fatal("with the other repo answered for after the client's merge, the task is not done")
 	}
 }
+
+// GitHub said the first repo's pull request 1 merged. The client then
+// writes that its 2 there is closed and the second repo's merged, and
+// the asking for the first gets no answer: the old merge, of another
+// pull request than the one shown, confirms nothing, and the task
+// waits. And a status that is a link to nothing is a status not read.
+func TestAMergePutAsideConfirmsNothing(t *testing.T) {
+	f := NewFiles(t.TempDir())
+	ctx := context.Background()
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/a", "acme/b"}, "branch": "logmaster/inc-1-1", "task": "x"}, nil)
+	down := false
+	f.Lookup = func() bool { return true }
+	f.Pull = func(_ context.Context, repo, _ string) (StatusPull, bool, error) {
+		if repo == "acme/b" {
+			return StatusPull{}, false, nil
+		}
+		if down {
+			return StatusPull{}, false, context.DeadlineExceeded
+		}
+		return StatusPull{URL: "https://example.test/a/pull/1", State: "merged"}, true, nil
+	}
+	branches := func() []Branch {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil || len(st.Tabs) != 1 {
+			t.Fatalf("%+v, %v", st, err)
+		}
+		return st.Tabs[0].Branches
+	}
+	f.Refresh(ctx)
+	status := filepath.Join(f.dir, "logmaster-inc-1-1.status.json")
+	os.WriteFile(status, []byte(`{"state":"open","prs":[{"repo":"acme/a","url":"https://example.test/a/pull/2","state":"closed"},{"repo":"acme/b","url":"https://example.test/b/pull/7","state":"merged"}]}`), 0o600)
+	os.Chtimes(status, time.Now().Add(time.Minute), time.Now().Add(time.Minute))
+	down = true
+	f.mu.Lock()
+	for k, was := range f.looked {
+		was.at = time.Now().Add(-time.Hour)
+		f.looked[k] = was
+	}
+	f.mu.Unlock()
+	f.Refresh(ctx)
+	if b := branches(); b[0].PRState != "closed" || b[1].PRState == "merged" {
+		t.Fatalf("done on a merge put aside: %+v", b)
+	}
+
+	os.Remove(status)
+	os.Symlink(filepath.Join(f.dir, "nothing-here"), status)
+	if b := branches(); b[0].PRState == "merged" || len(f.Problems()) != 1 {
+		t.Fatalf("with a status that is a link to nothing: %+v, %q", b, f.Problems())
+	}
+}

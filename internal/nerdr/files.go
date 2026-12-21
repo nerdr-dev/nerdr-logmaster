@@ -471,6 +471,13 @@ func (f *Files) read() ([]task, error) {
 			// Nothing is known of what its client said: it stays under way.
 			t.unsaid = true
 			problems = append(problems, "status file for "+t.ID+" cannot be read")
+		default:
+			// Not there; but a link to nothing is, and is a status
+			// that cannot be read, not none.
+			if _, lerr := os.Lstat(filepath.Join(f.dir, strings.TrimSuffix(name, ".task.json")+".status.json")); lerr == nil {
+				t.unsaid = true
+				problems = append(problems, "status file for "+t.ID+" is a link to nothing")
+			}
 		}
 		out = append(out, t)
 	}
@@ -592,7 +599,9 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 				if another {
 					b.CI = "" // the checks of the closed one are not this one's
 				}
+				used := false // GitHub's answer is what is shown of the repo
 				if was.known && was.found && !reopened && (!found || another || samePull(pr.URL, was.pull.URL)) {
+					used = true
 					b.PRURL, b.PRState = was.pull.URL, strings.ToLower(was.pull.State)
 					if was.pull.CI != "" {
 						b.CI = was.pull.CI
@@ -601,7 +610,9 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 				if !was.known {
 					unsettled = true
 				}
-				if was.known && was.answered.Before(mergedAt) && !(was.found && strings.ToLower(was.pull.State) == "merged") {
+				// A merge is as good old as new, when it is of the pull
+				// request shown: one put aside, of another, confirms nothing.
+				if was.known && was.answered.Before(mergedAt) && !(used && gh == "merged") {
 					unsettled = true
 				}
 			}
