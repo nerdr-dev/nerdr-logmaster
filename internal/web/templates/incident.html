@@ -1,103 +1,138 @@
 {{define "title"}}Error #{{.D.I.ID}}{{end}}
 {{define "content"}}
 {{with .D.I}}
+<p class="crumb"><a href="/">Errors</a> / #{{.ID}}</p>
 <h1>{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</h1>
 <p class="lead">
   <span class="chip">{{state .State}}</span>
   {{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}
-  {{if .Regression}}<span class="chip bad">came back after a fix</span>{{end}}
-  {{if .AutoWould}}<span class="chip warn">auto mode would have sent this</span>{{end}}
+  {{if .Regression}}<span class="chip bad">regression</span>{{end}}
+  {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
 </p>
 {{end}}
 <div class="grid">
 <div>
   <div class="panel">
-    <h2>About the error</h2>
+    <h2>Details</h2>
     <dl class="facts">
       <dt>Source</dt><dd>{{.D.I.SourceName}}{{if .D.I.Service}} · {{.D.I.Service}}{{end}}</dd>
-      {{if .D.Decidable}}<dt>Repos</dt><dd>{{if .D.Repos}}{{.D.Repos}} <span class="hint">from {{.D.ReposFrom}}</span>{{else}}<span class="chip warn">none named</span> <a href="/sources/{{.D.Src.ID}}">set up repos for the source</a>{{end}}</dd>{{end}}
+      {{if .D.Decidable}}<dt>Repos</dt><dd>{{if .D.Repos}}{{.D.Repos}} <span class="hint">from {{.D.ReposFrom}}</span>{{else}}<span class="chip warn">none</span> <a href="/sources/{{.D.Src.ID}}">configure source repos</a>{{end}}</dd>{{end}}
       <dt>Level</dt><dd>{{.D.I.Level}}</dd>
-      <dt>Occurrences</dt><dd>{{.D.I.Count}}</dd>
+      <dt>Occurrences</dt><dd>{{.D.I.Count}}{{if .D.I.Recent}} ({{.D.I.Recent}} in the last 24h){{end}}</dd>
+      <dt>Last 48 hours</dt><dd>{{spark .D.Hours}}</dd>
       <dt>First seen</dt><dd>{{ts .D.I.FirstSeen}}</dd>
       <dt>Last seen</dt><dd>{{ts .D.I.LastSeen}} ({{ago .D.I.LastSeen}})</dd>
-      {{if .D.I.MergedAt}}<dt>Fix merged</dt><dd>{{ts .D.I.MergedAt}}</dd>{{end}}
+      {{if .D.I.MergedAt}}<dt>Fixed</dt><dd>{{ts .D.I.MergedAt}}</dd>{{end}}
+      {{if eq .D.I.State "dismissed"}}<dt>Dismissed</dt><dd>{{ts .D.I.DismissedAt}}</dd>{{end}}
       <dt>Pattern</dt><dd><code>{{.D.I.Template}}</code></dd>
     </dl>
-    {{if .D.I.Reason}}<h2>The agent's triage</h2><p>{{.D.I.Reason}}</p>{{end}}
-    {{if .D.Rule}}<h2>Covered by a rule</h2><p>{{.D.Rule.Title}}<br><span class="hint">{{.D.Rule.Reason}}</span></p>{{end}}
+    {{if .D.I.Reason}}<h2>Triage</h2><p>{{.D.I.Reason}}</p>{{end}}
+    {{if and .D.Decidable (ne .D.AutoMode "off") .D.AutoMode}}
+    <h2>Auto mode</h2>
+    {{if .D.AutoWhy}}<p>Auto mode {{if eq .D.AutoMode "shadow"}}would skip{{else}}will not send{{end}} this error:</p>
+    <ul class="why">{{range .D.AutoWhy}}<li>{{.}}</li>{{end}}</ul>
+    {{else}}<p>Eligible for auto mode: {{if eq .D.AutoMode "shadow"}}it would be sent if shadow mode were off{{else}}it will be sent on the next cycle{{end}}.</p>{{end}}
+    {{end}}
+    {{if .D.Rule}}<h2>Matched rule</h2><p>{{.D.Rule.Title}}<br><span class="hint">{{.D.Rule.Reason}}</span></p>{{end}}
   </div>
 
   {{if .D.Dispatches}}
   <div class="panel">
-    <h2>With nerdr</h2>
+    <h2>Fix attempts</h2>
     {{range .D.Dispatches}}
     <dl class="facts" style="margin-bottom:12px">
-      <dt>Attempt {{.Attempt}}</dt><dd><span class="chip">{{state .State}}</span> {{if eq .Actor "auto"}}<span class="chip warn">sent by auto mode</span>{{end}} · {{ts .CreatedAt}}</dd>
+      <dt>Attempt {{.Attempt}}</dt><dd><span class="chip">{{state .State}}</span> {{if eq .Actor "auto"}}<span class="chip warn">auto mode</span>{{end}} · {{ts .CreatedAt}}</dd>
       <dt>Branch</dt><dd><code>{{.Branch}}</code> in {{.Repo}}</dd>
       {{if .AgentState}}<dt>Agent</dt><dd>{{.AgentState}}</dd>{{end}}
-      {{if .PRURL}}<dt>Pull request</dt><dd><a href="{{.PRURL}}">{{.PRURL}}</a> {{if .PRState}}<span class="chip">{{.PRState}}</span>{{end}} {{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}</dd>{{end}}
+      {{if .PRs}}<dt>Pull requests</dt><dd>{{range prs .PRs}}<div>{{index . 0}}: <a href="{{index . 1}}">{{index . 1}}</a> {{if index . 2}}<span class="chip">{{index . 2}}</span>{{end}} {{if index . 3}}<span class="chip">CI: {{index . 3}}</span>{{end}}</div>{{end}}</dd>
+      {{else if .PRURL}}<dt>Pull request</dt><dd><a href="{{.PRURL}}">{{.PRURL}}</a> {{if .PRState}}<span class="chip">{{.PRState}}</span>{{end}} {{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}</dd>{{end}}
       {{if .Error}}<dt>Error</dt><dd class="lvl-error">{{.Error}}</dd>{{end}}
     </dl>
+    {{if eq .State "pending"}}<form method="post" action="/incident/{{.IncidentID}}/takeback" class="inline"><button>Cancel send</button></form>
+    <p class="hint">Not sent yet; it will be sent once {{if eq $.D.To "nerdr"}}nerdr{{else}}the task folder{{end}} is available. Cancelling returns this error to Needs review.</p>{{end}}
     {{end}}
   </div>
   {{end}}
 
   <div class="panel">
-    <h2>Latest occurrences</h2>
-    {{range .D.Samples}}<div class="hint">{{ts .TS}}</div><pre>{{.Text}}</pre>{{else}}<p class="hint">No samples stored.</p>{{end}}
-    <p class="hint">Secrets and email addresses are removed before anything is stored.</p>
+    <h2>Recent occurrences</h2>
+    {{range .D.Samples}}<div class="hint">{{ts .TS}} · <a href="{{around $.D.I.SourceID .TS}}">view surrounding logs</a></div>
+    {{if .Context}}<pre class="before" title="Preceding log lines from the same stream">{{.Context}}</pre>{{end}}<pre>{{.Text}}</pre>{{else}}<p class="hint">No log samples stored.</p>{{end}}
+    <p class="hint">Dimmed lines show preceding logs from the same stream when available. Secrets and email addresses are redacted before storage.</p>
   </div>
 </div>
 
 <div>
   {{if .D.Suggested}}
   <div class="panel">
-    <h2>Looks like an error you rejected</h2>
+    <h2>Possible match for a rejected error</h2>
     <p>{{.D.Suggested.Title}}<br><span class="hint">{{.D.Suggested.Reason}}</span></p>
-    <p class="hint">The agent thinks this is the same problem. If you confirm, the rule covers this variant from now on.</p>
+    <p class="hint">The triage agent thinks this is the same issue. Confirming adds this variant to the rule.</p>
     <form method="post" action="/incident/{{.D.I.ID}}/merge" class="actions">
       <input type="hidden" name="rule" value="{{.D.Suggested.ID}}">
-      <button class="primary">Yes, the same problem: do not fix</button>
+      <button class="primary">Add to rule</button>
     </form>
   </div>
   {{end}}
 
   {{if .D.Decidable}}
   <div class="panel">
-    <h2>Approve and send to nerdr</h2>
+    {{if not .D.CanSend}}
+    <h2>Approve and send</h2>
+    <p class="hint">No task receiver is configured, so approved errors cannot be sent. <a href="/settings#receiver">Configure one in Settings</a> (nerdr or a task folder).</p>
+    {{else}}
+    <h2>Approve and send to {{if eq .D.To "nerdr"}}nerdr{{else}}task folder{{end}}</h2>
     <form method="post" action="/incident/{{.D.I.ID}}/approve">
+      <input type="hidden" name="folder" value="{{.D.Folder}}">
       <label for="repos">Repos</label>
       <input type="text" id="repos" name="repos" value="{{.D.Repos}}" required placeholder="api, shared">
-      <p class="hint">{{if .D.Repos}}From {{.D.ReposFrom}}.{{else}}Nothing names a repo for this error: give one here, or <a href="/sources/{{.D.Src.ID}}">set up repos for the source</a>.{{end}} Several are separated by commas; nerdr makes one tab with all of them.{{if .D.Known}} nerdr knows: {{range $i, $r := .D.Known}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}.{{end}}</p>
-      <label for="task">The task the agent gets</label>
+      <p class="hint">{{if .D.Repos}}From {{.D.ReposFrom}}.{{else}}No repo is configured for this error. Enter one here, or <a href="/sources/{{.D.Src.ID}}">configure repos on the source</a>.{{end}} Separate multiple repos with commas; {{if eq .D.To "nerdr"}}nerdr opens one tab with all of them{{else}}all of them are included in the task{{end}}.{{if .D.Known}} Known nerdr repos: {{range $i, $r := .D.Known}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}.{{end}}</p>
+      <label for="task">Task instructions</label>
       <textarea id="task" name="task" rows="16">{{.D.Task}}</textarea>
-      <p class="hint">Built from the task template. You can change the text before you send it. nerdr makes the tab{{if .D.Agent}} with the agent <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} and is asked for a code review when the agent is done{{end}}.</p>
-      <div class="actions"><button class="primary">Approve and send</button></div>
+      <p class="hint">Built from the task template; you can edit it before sending. {{if eq .D.To "nerdr"}}nerdr will open a tab{{if .D.Agent}} using <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} and request a code review when done{{end}}.{{else}}Written as a task file (including log data) for an external client{{if .D.Agent}} requesting <b>{{.D.Agent}}</b>{{end}}. Code review is not requested automatically for task folders.{{end}}</p>
+      <div class="actions"><button class="primary">Approve and send</button> <button name="then" value="next" title="Approve and open the next error">Approve &amp; next</button></div>
     </form>
+    {{end}}
   </div>
 
   <div class="panel">
-    <h2>Reject: do not fix</h2>
+    <h2>Reject (do not fix)</h2>
     <form method="post" action="/incident/{{.D.I.ID}}/reject">
-      <label for="reason">Why not?</label>
-      <input type="text" id="reason" name="reason" required placeholder="E.g. a known error at the supplier, not fixed by us">
-      <p class="hint">The reason is stored in the rule. The agent reads it when it judges whether a new error is the same problem.</p>
+      <label for="reason">Reason</label>
+      <input type="text" id="reason" name="reason" required placeholder="e.g. Known upstream provider issue, not ours to fix">
+      <p class="hint">Saved with the rule so the triage agent can recognize similar errors later.</p>
       <div class="row">
         <div><label for="scope">Applies to</label>
-          <select id="scope" name="scope"><option value="source">The source {{.D.I.SourceName}} only</option><option value="all">All sources</option></select></div>
+          <select id="scope" name="scope"><option value="source">{{.D.I.SourceName}} only</option><option value="all">All sources</option></select></div>
         <div><label for="days">Expires after (days)</label>
-          <input type="number" id="days" name="days" min="0" placeholder="never"></div>
+          <input type="number" id="days" name="days" min="0" max="36500" placeholder="never"></div>
       </div>
-      <div class="actions"><button class="danger">Reject</button></div>
+      <div class="actions"><button class="danger">Reject</button> <button name="then" value="next" title="Reject and open the next error">Reject &amp; next</button></div>
     </form>
   </div>
 
   <div class="panel">
-    <h2>Other</h2>
+    <h2>Resolve without a rule</h2>
+    <p class="hint">Use for errors you fixed manually or one-off issues. Neither option creates a do-not-fix rule.</p>
     <div class="actions">
-      {{if eq .D.I.State "other"}}<form method="post" action="/incident/{{.D.I.ID}}/promote" class="inline"><button>Move to the error list</button></form>{{end}}
-      {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage" class="inline"><button>Triage again</button></form>{{end}}
+      <form method="post" action="/incident/{{.D.I.ID}}/resolve" class="inline"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>
+      <form method="post" action="/incident/{{.D.I.ID}}/dismiss" class="inline"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next error">Dismiss &amp; next</button></form>
     </div>
+  </div>
+
+  <div class="panel">
+    <h2>Other actions</h2>
+    <div class="actions">
+      {{if eq .D.I.State "other"}}<form method="post" action="/incident/{{.D.I.ID}}/promote" class="inline"><button>Move to Needs review</button></form>{{end}}
+      {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage" class="inline"><button>Retriage</button></form>{{end}}
+    </div>
+  </div>
+  {{end}}
+  {{if eq .D.I.State "dismissed"}}
+  <div class="panel">
+    <h2>Dismissed</h2>
+    <p class="hint">This error will automatically reopen and be retriaged if seen again.</p>
+    <div class="actions"><form method="post" action="/incident/{{.D.I.ID}}/reopen" class="inline"><button>Reopen</button></form></div>
   </div>
   {{end}}
 </div>

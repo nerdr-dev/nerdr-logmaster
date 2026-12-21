@@ -1,0 +1,688 @@
+package nerdr
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// A task handed over as a file is there to be read, whole, and is a tab
+// from then on; what its client says of it in the status file is what
+// the tab says, and one the client gave up is no tab.
+func TestTaskFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks")
+	f := NewFiles(dir)
+	ctx := context.Background()
+	// The folder is made when it is chosen, never by what writes to it
+	// or reads it: one that is not there is not an empty one.
+	var gone State
+	if ok, _ := f.Status(); ok || f.Call(ctx, "state", nil, &gone) == nil || f.Call(ctx, "new_tab", map[string]any{"repos": []string{"api"}, "branch": "b", "task": "x"}, nil) == nil {
+		t.Fatal("a folder that is not there was used")
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatal("the folder was made by using it")
+	}
+	if err := MakeTaskDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	err := f.Call(ctx, "new_tab", map[string]any{"repos": []string{"api", "acme/web"}, "branch": "logmaster/inc-7-1", "task": "Fix it.", "agent": "claude"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "logmaster-inc-7-1.task.json"))
+	var task TaskFile
+	if err != nil || json.Unmarshal(body, &task) != nil || task.Format != 1 || task.Branch != "logmaster/inc-7-1" || len(task.Repos) != 2 ||
+		task.Task != "Fix it." || task.Agent != "claude" || task.StatusFile != "logmaster-inc-7-1.status.json" {
+		t.Fatalf("the task file: %s, %v", body, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".*")); len(left) != 0 {
+		t.Fatalf("left beside it: %v", left)
+	}
+	state := func() []Tab {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st.Tabs
+	}
+	tabs := state()
+	if len(tabs) != 1 || len(tabs[0].Branches) != 2 || tabs[0].Branches[0].Branch != "logmaster/inc-7-1" || tabs[0].Branches[0].PRURL != "" {
+		t.Fatalf("with no status: %+v", tabs)
+	}
+	say := func(status string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, task.StatusFile), []byte(status), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say(`{"state":"open","prs":[{"repo":"api","url":"https://example.test/pr/1","state":"MERGED","ci":"success"}]}`)
+	if b := state()[0].Branches; b[0].PRState != "merged" || b[0].CI != "success" || b[1].PRURL != "" {
+		t.Fatalf("with a pull request merged: %+v", b)
+	}
+	// GitHub is asked for a repo named as it names them, when that is
+	// turned on: apart from the reading of the state, and not again at once.
+	asked := 0
+	f.Lookup = func() bool { return true }
+	f.Pull = func(_ context.Context, repo, branch string) (StatusPull, bool, error) {
+		asked++
+		return StatusPull{URL: "https://example.test/" + repo + "/pull/2", State: "MERGED"}, repo == "acme/web" && branch == "logmaster/inc-7-1", nil
+	}
+	if state(); asked != 0 {
+		t.Fatal("the reading of the state asked GitHub")
+	}
+	f.Refresh(ctx)
+	if b := state()[0].Branches; b[1].PRState != "merged" || b[1].PRURL == "" || b[0].PRState != "merged" {
+		t.Fatalf("with GitHub asked: %+v", b)
+	}
+	// Merged, it is not asked for again, however long after; nor is a
+	// task that was given up, or one long past.
+	f.mu.Lock()
+	for k, was := range f.looked {
+		was.at = was.at.Add(-time.Hour)
+		f.looked[k] = was
+	}
+	f.mu.Unlock()
+	if f.Refresh(ctx); asked != 1 {
+		t.Fatalf("GitHub was asked %d times", asked)
+	}
+	say(`{"state":"failed","note":"could not build"}`)
+	if tabs := state(); len(tabs) != 0 {
+		t.Fatalf("given up, it is still %+v", tabs)
+	}
+	say(`{"state":"op`) // half written: read the next time, the task is still there
+	if tabs := state(); len(tabs) != 1 {
+		t.Fatalf("with a status half written: %+v", tabs)
+	}
+	// One that is wrong in a part says nothing, not the part before it.
+	say(`{"state":"open","prs":[{"repo":"api","url":"https://example.test/pr/1","state":"merged"},{"repo":"acme/web","url":7,"state":"open"}]}`)
+	f.Lookup = func() bool { return false }
+	if b := state()[0].Branches; b[0].PRURL != "" || b[1].PRURL != "" {
+		t.Fatalf("with a status wrong in a part: %+v", b)
+	}
+	// So with a pull request with no address, or of no one repo of two:
+	// the merged one beside it is not all there is.
+	for _, lacking := range []string{
+		`{"repo":"acme/web","url":null,"state":"open"}`,
+		`{"repo":"acme/web","state":"open"}`,
+		`{"url":"https://example.test/pr/2","state":"open"}`,
+		`{"repo":"other","url":"https://example.test/pr/2","state":"open"}`,
+		`{"repo":"acme/web","url":"https://example.test/pr/2","state":null}`,
+		`{"repo":"api","url":"https://example.test/pr/3","state":"open"}`, // a second of the same repo, after the merged one
+	} {
+		say(`{"state":"open","prs":[{"repo":"api","url":"https://example.test/pr/1","state":"merged"},` + lacking + `]}`)
+		if b := state()[0].Branches; b[0].PRURL != "" || b[1].PRURL != "" {
+			t.Fatalf("with %s in the status: %+v", lacking, b)
+		}
+	}
+	// Two of one repo, the open one first: neither is taken for the fix.
+	say(`{"state":"open","prs":[{"repo":"api","url":"https://example.test/pr/3","state":"open"},{"repo":"api","url":"https://example.test/pr/1","state":"merged"}]}`)
+	if b := state()[0].Branches; b[0].PRURL != "" {
+		t.Fatalf("with two pull requests of one repo: %+v", b)
+	}
+	// And with GitHub not asked any more, what it said before counts no
+	// more; asked again, it does.
+	say(`{"state":"open"}`)
+	if b := state()[0].Branches; b[1].PRURL != "" {
+		t.Fatalf("with the lookup turned off: %+v", b)
+	}
+	f.Lookup = func() bool { return true }
+	if b := state()[0].Branches; b[1].PRState != "merged" {
+		t.Fatalf("with the lookup turned on again: %+v", b)
+	}
+	if f.Refresh(ctx); asked != 1 {
+		t.Fatalf("GitHub was asked of a task given up and taken back: %d times", asked)
+	}
+	// A task that cannot be read is not a task less, and does not stand
+	// in the way of the others: it is there, with nothing known of it,
+	// and what is wrong with it is said. So with one that is damaged:
+	// empty, or no task. A file that is not named as the tasks are is no
+	// task, whatever is in it.
+	os.WriteFile(filepath.Join(dir, "notes.task.json"), []byte("not ours"), 0o600)
+	for _, damaged := range []string{"", "{", `{"logmaster_task":1}`,
+		`{"id":"logmaster-inc-9-1","branch":"logmaster/inc-7-1","repos":["api"]}`, // another task's branch
+		`{"id":"logmaster-inc-9-1","branch":"logmaster/inc-9-1","repos":[]}`,
+		`{"id":"logmaster-inc-9-1","branch":"logmaster/inc-9-1","repos":["api",""]}`,
+		`{"id":"logmaster-inc-9-1","branch":"logmaster/inc-9-1","repos":["acme/bad repo"]}`, // no name a task is approved with
+		`{"id":"logmaster-inc-9-1","branch":"logmaster-inc-9-1","repos":["api"]}`} {         // the same id, and not the branch
+		os.WriteFile(filepath.Join(dir, "logmaster-inc-9-1.task.json"), []byte(damaged), 0o600)
+		tabs := state()
+		if len(tabs) != 2 || tabs[0].ID != "logmaster-inc-7-1" || len(tabs[0].Branches) != 2 || tabs[1].ID != "logmaster-inc-9-1" || len(tabs[1].Branches) != 0 {
+			t.Fatalf("with a task file of %q, the state is %+v", damaged, tabs)
+		}
+		if p := f.Problems(); len(p) != 1 || !strings.Contains(p[0], "logmaster-inc-9-1.task.json") {
+			t.Fatalf("with a task file of %q, what is wrong is said as %q", damaged, p)
+		}
+	}
+	os.Remove(filepath.Join(dir, "logmaster-inc-9-1.task.json"))
+	if tabs := state(); len(tabs) != 1 {
+		t.Fatalf("readable again: %+v", tabs)
+	}
+
+	if p := f.Problems(); len(p) != 0 {
+		t.Fatalf("with the file gone, there is still wrong: %q", p)
+	}
+	// The files of a task that is over are put away, out of what is read
+	// and out of what a client lists; those of one under way stay.
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"api"}, "branch": "logmaster/inc-10-1", "task": "x"}, nil)
+	os.WriteFile(filepath.Join(dir, "logmaster-inc-10-1.status.json"), []byte(`{"state":"open"}`), 0o600)
+	if err := f.Call(ctx, "archive", map[string]any{"branches": []string{"logmaster/inc-10-1", "logmaster/inc-99-1", "../x"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"logmaster-inc-10-1.task.json", "logmaster-inc-10-1.status.json"} {
+		if _, err := os.Stat(filepath.Join(dir, "done", name)); err != nil {
+			t.Fatalf("%s was not put away: %v", name, err)
+		}
+	}
+	if tabs := state(); len(tabs) != 1 || tabs[0].ID != "logmaster-inc-7-1" {
+		t.Fatalf("after the putting away: %+v", tabs)
+	}
+
+	// A folder with the letters of a pattern in its name is that folder.
+	odd := NewFiles(filepath.Join(t.TempDir(), "tasks[1]*"))
+	MakeTaskDir(filepath.Join(filepath.Dir(odd.dir), "tasks[1]*"))
+	if err := odd.Call(ctx, "new_tab", map[string]any{"repos": []string{"api"}, "branch": "logmaster/inc-8-1", "task": "x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var st State
+	if err := odd.Call(ctx, "state", nil, &st); err != nil || len(st.Tabs) != 1 {
+		t.Fatalf("in a folder named as a pattern: %+v, %v", st.Tabs, err)
+	}
+	// And the file a task is written through is made anew, for this user alone.
+	if info, err := os.Stat(filepath.Join(dir, "logmaster-inc-7-1.task.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the task file is %v, %v", info.Mode(), err)
+	}
+	if err := f.Call(ctx, "new_tab", map[string]any{"branch": "x"}, nil); err == nil {
+		t.Fatal("a task with no repo was written")
+	}
+	if err := f.Call(ctx, "repos", nil, nil); err == nil {
+		t.Fatal("a folder answered which repos there are")
+	}
+}
+
+// A task of two repos is not done while GitHub has not answered for one
+// of them, though the other's pull request is merged; when GitHub stops
+// answering, what it said last stands; and with little time a round,
+// those that have waited longest are asked for first.
+func TestLookupsThatDoNotAnswer(t *testing.T) {
+	dir := t.TempDir()
+	f := NewFiles(dir)
+	ctx := context.Background()
+	f.Lookup = func() bool { return true }
+	answer := map[string]string{"acme/a": "merged"} // repo → state; none: GitHub does not answer
+	var order []string
+	f.Pull = func(_ context.Context, repo, _ string) (StatusPull, bool, error) {
+		order = append(order, repo)
+		state, ok := answer[repo]
+		if !ok {
+			return StatusPull{}, false, context.DeadlineExceeded
+		}
+		return StatusPull{URL: "https://example.test/" + repo, State: state}, state != "none", nil
+	}
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/a", "acme/b"}, "branch": "logmaster/inc-1-1", "task": "x"}, nil)
+	branches := func() []Branch {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil || len(st.Tabs) != 1 {
+			t.Fatalf("%+v, %v", st, err)
+		}
+		return st.Tabs[0].Branches
+	}
+	age := func() { // past the time what GitHub said is taken to hold
+		f.mu.Lock()
+		for k, was := range f.looked {
+			was.at = was.at.Add(-time.Hour)
+			f.looked[k] = was
+		}
+		f.mu.Unlock()
+	}
+	f.Refresh(ctx)
+	if b := branches(); b[0].PRState == "merged" || b[0].PRURL == "" {
+		t.Fatalf("with the other repo not answered for, the first is %+v", b[0])
+	}
+	answer["acme/b"] = "open"
+	age()
+	f.Refresh(ctx)
+	if b := branches(); b[0].PRState != "merged" || b[1].PRState != "open" {
+		t.Fatalf("with both answered for: %+v", b)
+	}
+	delete(answer, "acme/b") // and then no answer: it was open, and is
+	age()
+	f.Refresh(ctx)
+	if b := branches(); b[1].PRState != "open" {
+		t.Fatalf("with no answer, what was open is %+v", b[1])
+	}
+	answer["acme/b"] = "none" // an answer that there is none is one
+	age()
+	f.Refresh(ctx)
+	if b := branches(); b[1].PRURL != "" || b[0].PRState != "merged" {
+		t.Fatalf("with none there: %+v", b)
+	}
+
+	// Time for one a round: each of three is asked for in turn.
+	defer func(was time.Duration) { lookFor = was }(lookFor)
+	g := NewFiles(t.TempDir())
+	g.Lookup = f.Lookup
+	order = nil
+	g.Pull = func(c context.Context, repo, _ string) (StatusPull, bool, error) {
+		order = append(order, repo)
+		<-c.Done() // it takes all the time there is
+		return StatusPull{}, false, c.Err()
+	}
+	g.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/x", "acme/y", "acme/z"}, "branch": "logmaster/inc-2-1", "task": "x"}, nil)
+	lookFor = 20 * time.Millisecond
+	for i := 0; i < 3; i++ {
+		g.Refresh(ctx)
+		g.mu.Lock()
+		for k, was := range g.looked { // each is due again, the one asked for last the latest
+			was.at = was.at.Add(-time.Hour)
+			g.looked[k] = was
+		}
+		g.mu.Unlock()
+	}
+	if len(order) != 3 || order[0] == order[1] || order[1] == order[2] || order[0] == order[2] {
+		t.Fatalf("asked for, a round each: %v", order)
+	}
+}
+
+// With one repo, a pull request with no repo said and one that names it
+// are two of the same repo; and a task long past is still asked for,
+// seldom.
+func TestOneRepoTwiceAndOldTasks(t *testing.T) {
+	dir := t.TempDir()
+	f := NewFiles(dir)
+	ctx := context.Background()
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/api"}, "branch": "logmaster/inc-1-1", "task": "x"}, nil)
+	branch := func() Branch {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil || len(st.Tabs) != 1 {
+			t.Fatalf("%+v, %v", st, err)
+		}
+		return st.Tabs[0].Branches[0]
+	}
+	open, merged := `{"url":"https://example.test/2","state":"open"}`, `{"repo":"acme/api","url":"https://example.test/1","state":"merged"}`
+	for _, prs := range []string{open + "," + merged, merged + "," + open} {
+		os.WriteFile(filepath.Join(dir, "logmaster-inc-1-1.status.json"), []byte(`{"state":"open","prs":[`+prs+`]}`), 0o600)
+		if b := branch(); b.PRURL != "" {
+			t.Fatalf("with %s: %+v", prs, b)
+		}
+	}
+	os.Remove(filepath.Join(dir, "logmaster-inc-1-1.status.json"))
+
+	// The task is made 61 days old.
+	file := filepath.Join(dir, "logmaster-inc-1-1.task.json")
+	body, _ := os.ReadFile(file)
+	var task map[string]any
+	json.Unmarshal(body, &task)
+	task["created"] = time.Now().Add(-61 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	body, _ = json.Marshal(task)
+	os.WriteFile(file, body, 0o600)
+	asked, state := 0, "open"
+	f.Lookup = func() bool { return true }
+	f.Pull = func(context.Context, string, string) (StatusPull, bool, error) {
+		asked++
+		return StatusPull{URL: "https://example.test/9", State: state}, true, nil
+	}
+	age := func(d time.Duration) {
+		f.mu.Lock()
+		for k, was := range f.looked {
+			was.at = was.at.Add(-d)
+			f.looked[k] = was
+		}
+		f.mu.Unlock()
+	}
+	f.Refresh(ctx)
+	if b := branch(); asked != 1 || b.PRState != "open" {
+		t.Fatalf("an old task: asked %d times, %+v", asked, b)
+	}
+	age(time.Hour)
+	if f.Refresh(ctx); asked != 1 {
+		t.Fatalf("an old task was asked for again after an hour")
+	}
+	state = "merged"
+	age(6 * time.Hour)
+	f.Refresh(ctx)
+	if b := branch(); asked != 2 || b.PRState != "merged" {
+		t.Fatalf("a late merge of an old task: asked %d times, %+v", asked, b)
+	}
+}
+
+// What GitHub said of one pull request says nothing of another the
+// client names on the same branch: the first was closed, the second is
+// open, and the task is not done.
+func TestAnotherPullOnTheBranch(t *testing.T) {
+	dir := t.TempDir()
+	f := NewFiles(dir)
+	ctx := context.Background()
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/api", "acme/web"}, "branch": "logmaster/inc-1-1", "task": "x"}, nil)
+	answer := map[string]StatusPull{
+		"acme/api": {URL: "https://example.test/api/pull/1", State: "closed"},
+		"acme/web": {URL: "https://example.test/web/pull/5", State: "merged"},
+	}
+	asked := map[string]int{}
+	f.Lookup = func() bool { return true }
+	f.Pull = func(_ context.Context, repo, _ string) (StatusPull, bool, error) {
+		asked[repo]++
+		return answer[repo], true, nil
+	}
+	branches := func() []Branch {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil || len(st.Tabs) != 1 {
+			t.Fatalf("%+v, %v", st, err)
+		}
+		return st.Tabs[0].Branches
+	}
+	age := func() {
+		f.mu.Lock()
+		for k, was := range f.looked {
+			was.at = was.at.Add(-time.Hour)
+			f.looked[k] = was
+		}
+		f.mu.Unlock()
+	}
+	f.Refresh(ctx)
+	if b := branches(); b[0].PRState != "closed" || b[1].PRState != "merged" {
+		t.Fatalf("as GitHub said: %+v", b)
+	}
+	// The client opens another in the first repo.
+	os.WriteFile(filepath.Join(dir, "logmaster-inc-1-1.status.json"), []byte(`{"state":"open","prs":[{"repo":"acme/api","url":"https://example.test/api/pull/2","state":"open"}]}`), 0o600)
+	if b := branches(); b[0].PRURL != "https://example.test/api/pull/2" || b[0].PRState != "open" {
+		t.Fatalf("the pull request the client names was put aside for a closed one: %+v", b[0])
+	}
+	// While the client writes its status anew, half of it there: what
+	// it says is not known, and the task is not done on what GitHub
+	// said of the pull request before, with the other repo's merged.
+	whole, _ := os.ReadFile(filepath.Join(dir, "logmaster-inc-1-1.status.json"))
+	os.WriteFile(filepath.Join(dir, "logmaster-inc-1-1.status.json"), whole[:len(whole)/2], 0o600)
+	for _, b := range branches() {
+		if b.PRState == "merged" {
+			t.Fatalf("with the status half written, a branch is said to be merged: %+v", b)
+		}
+	}
+	if p := f.Problems(); len(p) != 1 {
+		t.Fatalf("with the status half written: %q", p)
+	}
+	os.WriteFile(filepath.Join(dir, "logmaster-inc-1-1.status.json"), whole, 0o600)
+	// A pipe under a task's name, and under a status' name, holds
+	// nothing up: the other tasks are read.
+	if syscall.Mkfifo(filepath.Join(dir, "logmaster-inc-2-1.task.json"), 0o600) == nil {
+		f.Call(ctx, "new_tab", map[string]any{"repos": []string{"api"}, "branch": "logmaster/inc-3-1", "task": "x"}, nil)
+		syscall.Mkfifo(filepath.Join(dir, "logmaster-inc-3-1.status.json"), 0o600)
+		done := make(chan []Tab, 1)
+		go func() {
+			var st State
+			f.Call(ctx, "state", nil, &st)
+			done <- st.Tabs
+		}()
+		select {
+		case tabs := <-done:
+			if len(tabs) != 3 || tabs[1].Status != Unreadable {
+				t.Fatalf("with pipes in the folder: %+v", tabs)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a pipe in the folder held the reading of it")
+		}
+		os.Remove(filepath.Join(dir, "logmaster-inc-2-1.task.json"))
+		os.Remove(filepath.Join(dir, "logmaster-inc-3-1.status.json"))
+		os.Remove(filepath.Join(dir, "logmaster-inc-3-1.task.json"))
+	}
+	// And it is asked for anew, though the answer before was a closed one.
+	age()
+	answer["acme/api"] = StatusPull{URL: "https://example.test/api/pull/2/", State: "merged"}
+	f.Refresh(ctx)
+	if b := branches(); asked["acme/api"] != 2 || b[0].PRState != "merged" || asked["acme/web"] != 1 {
+		t.Fatalf("asked %v; %+v", asked, b)
+	}
+	age()
+	if f.Refresh(ctx); asked["acme/api"] != 2 {
+		t.Fatalf("merged, it was asked for again: %v", asked)
+	}
+}
+
+// With no status file, a pull request GitHub says is closed is asked
+// for on, and found merged later; and a folder, or a link to nothing,
+// under a task's name is the task's file gone wrong, not no task.
+func TestClosedThenMergedAndNoFile(t *testing.T) {
+	dir := t.TempDir()
+	f := NewFiles(dir)
+	ctx := context.Background()
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/api"}, "branch": "logmaster/inc-1-1", "task": "x"}, nil)
+	state, asked := "closed", 0
+	f.Lookup = func() bool { return true }
+	f.Pull = func(context.Context, string, string) (StatusPull, bool, error) {
+		asked++
+		return StatusPull{URL: "https://example.test/1", State: state}, true, nil
+	}
+	tabs := func() []Tab {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st.Tabs
+	}
+	age := func() {
+		f.mu.Lock()
+		for k, was := range f.looked {
+			was.at = was.at.Add(-time.Hour)
+			f.looked[k] = was
+		}
+		f.mu.Unlock()
+	}
+	f.Refresh(ctx)
+	state = "merged"
+	age()
+	f.Refresh(ctx)
+	if b := tabs()[0].Branches[0]; asked != 2 || b.PRState != "merged" {
+		t.Fatalf("closed, then merged: asked %d times, %+v", asked, b)
+	}
+	// So with a status file in which the client says it is closed: the
+	// same pull request, opened again and merged with no more said.
+	g := NewFiles(t.TempDir())
+	g.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/api"}, "branch": "logmaster/inc-2-1", "task": "x"}, nil)
+	os.WriteFile(filepath.Join(g.dir, "logmaster-inc-2-1.status.json"), []byte(`{"state":"open","prs":[{"url":"https://example.test/1","state":"closed"}]}`), 0o600)
+	g.Lookup, g.Pull = f.Lookup, f.Pull
+	asked, state = 0, "merged"
+	g.Refresh(ctx)
+	var gs State
+	g.Call(ctx, "state", nil, &gs)
+	if b := gs.Tabs[0].Branches[0]; asked != 1 || b.PRState != "merged" {
+		t.Fatalf("said to be closed, and merged since: asked %d times, %+v", asked, b)
+	}
+	for _, wrong := range []func(string){
+		func(p string) { os.Mkdir(p, 0o700) },
+		func(p string) { os.Symlink(filepath.Join(dir, "nothing-here"), p) },
+	} {
+		file := filepath.Join(dir, "logmaster-inc-1-1.task.json")
+		os.Remove(file)
+		wrong(file)
+		got := tabs()
+		if len(got) != 1 || got[0].ID != "logmaster-inc-1-1" || got[0].Status != Unreadable || len(f.Problems()) != 1 {
+			t.Fatalf("the task is %+v, what is wrong %q", got, f.Problems())
+		}
+	}
+}
+
+// GitHub said a pull request was closed; the client then writes that
+// the same one is open again, and that the other repo's is merged. The
+// task is not done on GitHub's older word, and GitHub is asked anew.
+func TestOpenedAgainAfterGitHubSaidClosed(t *testing.T) {
+	dir := t.TempDir()
+	f := NewFiles(dir)
+	ctx := context.Background()
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/a", "acme/b"}, "branch": "logmaster/inc-1-1", "task": "x"}, nil)
+	answer := map[string]string{"acme/a": "closed", "acme/b": "open"}
+	asked := map[string]int{}
+	f.Lookup = func() bool { return true }
+	f.Pull = func(_ context.Context, repo, _ string) (StatusPull, bool, error) {
+		asked[repo]++
+		return StatusPull{URL: "https://example.test/" + repo + "/pull/1", State: answer[repo]}, true, nil
+	}
+	branches := func() []Branch {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil || len(st.Tabs) != 1 {
+			t.Fatalf("%+v, %v", st, err)
+		}
+		return st.Tabs[0].Branches
+	}
+	f.Refresh(ctx)
+	status := filepath.Join(dir, "logmaster-inc-1-1.status.json")
+	os.WriteFile(status, []byte(`{"state":"open","prs":[{"repo":"acme/a","url":"https://example.test/acme/a/pull/1","state":"open"},{"repo":"acme/b","url":"https://example.test/acme/b/pull/1","state":"merged"}]}`), 0o600)
+	os.Chtimes(status, time.Now().Add(time.Minute), time.Now().Add(time.Minute)) // written after GitHub was asked
+	b := branches()
+	if b[0].PRState != "open" || b[1].PRState == "merged" {
+		t.Fatalf("with the client's later word that it is open again: %+v", b)
+	}
+	// Asked anew soon, not when its time comes. When GitHub does not
+	// answer then, its older word is no newer for having been asked:
+	// the client's still stands, and the task is not done.
+	soon := func() {
+		f.mu.Lock()
+		for k, was := range f.looked {
+			was.at = was.at.Add(-time.Minute)
+			f.looked[k] = was
+		}
+		f.mu.Unlock()
+	}
+	fail := true
+	pull := f.Pull
+	f.Pull = func(c context.Context, repo, branch string) (StatusPull, bool, error) {
+		if fail {
+			asked[repo]++
+			return StatusPull{}, false, context.DeadlineExceeded
+		}
+		return pull(c, repo, branch)
+	}
+	soon()
+	f.Refresh(ctx)
+	if b = branches(); asked["acme/a"] != 2 || b[0].PRState != "open" || b[1].PRState == "merged" {
+		t.Fatalf("after an asking that got no answer: asked %v, %+v", asked, b)
+	}
+	fail = false
+	answer["acme/a"] = "open"
+	soon()
+	f.Refresh(ctx)
+	if asked["acme/a"] != 3 {
+		t.Fatalf("after the client's word, GitHub was asked %v", asked)
+	}
+	os.Chtimes(status, time.Now().Add(-time.Minute), time.Now().Add(-time.Minute))
+	if b = branches(); b[0].PRState != "open" || b[1].PRState != "merged" {
+		t.Fatalf("with GitHub asked anew: %+v", b)
+	}
+	// And when GitHub, asked after the client spoke, says closed, it is.
+	answer["acme/a"] = "closed"
+	f.mu.Lock()
+	for k, was := range f.looked {
+		was.at = was.at.Add(-time.Hour)
+		f.looked[k] = was
+	}
+	f.mu.Unlock()
+	f.Refresh(ctx)
+	if b = branches(); b[0].PRState != "closed" {
+		t.Fatalf("closed, by GitHub's later word: %+v", b)
+	}
+}
+
+// A task too large to be read again is not written; and of a task's
+// repos, one asked for again soon does not have the others asked for
+// as soon.
+func TestTooLargeATaskAndEachReposOwnTime(t *testing.T) {
+	dir := t.TempDir()
+	f := NewFiles(dir)
+	ctx := context.Background()
+	var refused *AnswerError
+	err := f.Call(ctx, "new_tab", map[string]any{"repos": []string{"api"}, "branch": "logmaster/inc-1-1", "task": strings.Repeat("x", maxTaskFile)}, nil)
+	if !errors.As(err, &refused) {
+		t.Fatalf("a task too large to be read again: %v", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("files were written: %v", left)
+	}
+
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/a", "acme/b"}, "branch": "logmaster/inc-2-1", "task": "x"}, nil)
+	asked := map[string]int{}
+	f.Lookup = func() bool { return true }
+	f.Pull = func(_ context.Context, repo, _ string) (StatusPull, bool, error) {
+		asked[repo]++
+		return StatusPull{URL: "https://example.test/" + repo, State: "open"}, true, nil
+	}
+	f.Refresh(ctx)
+	// The client writes of the first repo's alone, after GitHub was asked.
+	status := filepath.Join(dir, "logmaster-inc-2-1.status.json")
+	os.WriteFile(status, []byte(`{"state":"open","prs":[{"repo":"acme/a","url":"https://example.test/acme/a","state":"open"}]}`), 0o600)
+	os.Chtimes(status, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+	f.mu.Lock()
+	for k, was := range f.looked { // a minute on: past the soon, not past the usual
+		was.at = was.at.Add(-time.Minute)
+		f.looked[k] = was
+	}
+	f.mu.Unlock()
+	f.Refresh(ctx)
+	if asked["acme/a"] != 2 || asked["acme/b"] != 1 {
+		t.Fatalf("asked: %v, want the first again and the second not", asked)
+	}
+}
+
+// GitHub said the second repo had no pull request; one is opened
+// since. Then the first is merged, and the asking for the second gets
+// no answer: its old word does not end the task.
+func TestOldAnswerDoesNotEndTheTask(t *testing.T) {
+	f := NewFiles(t.TempDir())
+	ctx := context.Background()
+	f.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/a", "acme/b"}, "branch": "logmaster/inc-1-1", "task": "x"}, nil)
+	state := map[string]string{"acme/a": "open"}
+	down := map[string]bool{}
+	f.Lookup = func() bool { return true }
+	f.Pull = func(_ context.Context, repo, _ string) (StatusPull, bool, error) {
+		if down[repo] {
+			return StatusPull{}, false, context.DeadlineExceeded
+		}
+		if state[repo] == "" {
+			return StatusPull{}, false, nil
+		}
+		return StatusPull{URL: "https://example.test/" + repo, State: state[repo]}, true, nil
+	}
+	age := func() {
+		f.mu.Lock()
+		for k, was := range f.looked {
+			was.at = was.at.Add(-time.Hour)
+			f.looked[k] = was
+		}
+		f.mu.Unlock()
+	}
+	merged := func() bool {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil || len(st.Tabs) != 1 {
+			t.Fatalf("%+v, %v", st, err)
+		}
+		for _, b := range st.Tabs[0].Branches {
+			if b.PRState == "merged" {
+				return true
+			}
+		}
+		return false
+	}
+	f.Refresh(ctx)
+	state["acme/a"], down["acme/b"] = "merged", true
+	age()
+	f.Refresh(ctx)
+	if merged() {
+		t.Fatal("the task is done on what GitHub said of the other repo before the merge")
+	}
+	down["acme/b"] = false
+	age()
+	f.Refresh(ctx)
+	if !merged() {
+		t.Fatal("with the other repo answered for after the merge, the task is not done")
+	}
+}

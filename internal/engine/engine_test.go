@@ -22,10 +22,16 @@ import (
 type fakeTriager struct {
 	calls int
 	fn    func(triage.Input) triage.Result
+	err   map[string]error // a text in the error's message → what the agent fails on it with
 }
 
 func (f *fakeTriager) Triage(_ context.Context, _, _ string, in triage.Input) (triage.Result, error) {
 	f.calls++
+	for text, err := range f.err {
+		if strings.Contains(in.Template, text) {
+			return triage.Result{}, err
+		}
+	}
 	return f.fn(in), nil
 }
 
@@ -35,7 +41,11 @@ type fakeNerdr struct {
 	reviews int
 	refuse  string
 	down    bool
+	repos   []string // the repos it knows
+	folder  string   // the folder it runs for
 }
+
+func (f *fakeNerdr) Folder() string { return f.folder }
 
 func (f *fakeNerdr) Status() (bool, string) { return !f.down, "" }
 func (f *fakeNerdr) Call(_ context.Context, op string, p map[string]any, out any) error {
@@ -52,6 +62,12 @@ func (f *fakeNerdr) Call(_ context.Context, op string, p map[string]any, out any
 		f.newTabs = append(f.newTabs, p)
 	case "review":
 		f.reviews++
+	case "repos":
+		var known []nerdr.Repo
+		for _, name := range f.repos {
+			known = append(known, nerdr.Repo{Name: name})
+		}
+		*out.(*[]nerdr.Repo) = known
 	}
 	return nil
 }

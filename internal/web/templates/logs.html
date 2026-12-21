@@ -1,7 +1,7 @@
 {{define "title"}}Logs{{end}}
 {{define "content"}}
 <h1>Logs</h1>
-<p class="lead">Search a source directly. The search only reads: it makes no errors and starts no fixes.</p>
+<p class="lead">Search a source directly. Read-only: does not create errors or start fixes.</p>
 <form method="get" action="/logs" class="panel">
   <div class="row">
     <div><label for="source">Source</label>
@@ -14,27 +14,28 @@
     <div><label for="level">Level</label>
       <select id="level" name="level">
         <option value="">All</option>
-        <option value="warn" {{if eq .D.Level "warn"}}selected{{end}}>Warning and worse</option>
-        <option value="error" {{if eq .D.Level "error"}}selected{{end}}>Error and worse</option>
+        <option value="warn" {{if eq .D.Level "warn"}}selected{{end}}>Warning and above</option>
+        <option value="error" {{if eq .D.Level "error"}}selected{{end}}>Error and above</option>
+        <option value="fatal" {{if eq .D.Level "fatal"}}selected{{end}}>Fatal</option>
       </select></div>
   </div>
   <div class="row">
-    <div><label for="text">Contains text</label><input type="text" id="text" name="text" value="{{.D.Contains}}"></div>
-    <div><label for="logql">LogQL (Loki only, replaces the source's query)</label><input type="text" id="logql" name="logql" value="{{.D.Raw}}" placeholder='{app="api"} | json | status >= 500'></div>
+    <div><label for="text">Contains</label><input type="text" id="text" name="text" value="{{.D.Contains}}"></div>
+    <div><label for="logql">LogQL (Loki only; overrides source query)</label><input type="text" id="logql" name="logql" value="{{.D.Raw}}" placeholder='{app="api"} | json | status >= 500'></div>
   </div>
-  <div class="actions"><button class="primary">Search</button></div>
+  <div class="actions"><button class="primary">Search</button> <span class="hint">or last</span> {{range .D.Spans}}<button name="span" value="{{.Key}}" title="Search the last {{.Label}}">{{.Label}}</button> {{end}}</div>
 </form>
-{{if .D.Error}}<div class="flash err">The search failed: {{.D.Error}}</div>{{end}}
-{{if .D.Cut}}<div class="flash err">The search was cut short: the time span holds more lines than were read{{if not .D.Entries}}, and none of those read matched{{end}}. Narrow the time or the text to see the rest.</div>{{end}}
+{{if .D.Error}}<div class="flash err">Search failed: {{.D.Error}}</div>{{end}}
+{{if .D.Cut}}<div class="flash err">Results truncated: more lines exist in this time range{{if not .D.Entries}}, and none of the lines read matched{{end}}. Narrow the time range or filter to see more.</div>{{end}}
 {{if .D.Entries}}
-<p class="hint">{{len .D.Entries}} lines. Oldest first.</p>
-<table>
+<p class="hint">{{len .D.Entries}} lines (oldest first).</p>
+<div class="scroll" tabindex="0"><table>
 <tr><th>Time</th><th>Level</th><th>Service</th><th>Line</th></tr>
 {{range .D.Entries}}
-<tr class="row-{{.Level}}"><td class="nowrap">{{clock .Time}}</td><td class="lvl-{{.Level}}">{{.Level}}</td><td class="nowrap">{{.Service}}</td><td><pre style="margin:0;border:0;padding:0;background:none">{{.Line}}</pre></td></tr>
+<tr class="row-{{.Level}}"><td class="nowrap">{{clock .Time}}</td><td class="lvl-{{.Level}}">{{.Level}}</td><td class="nowrap">{{.Service}}</td><td><pre style="margin:0;border:0;padding:0;background:none">{{.Line}}</pre>{{with pretty .Line}}<details><summary>Format JSON</summary><pre>{{.}}</pre></details>{{end}}</td></tr>
 {{end}}
-</table>
+</table></div>
 {{else if and .D.Searched (not .D.Error) (not .D.Cut)}}
-<div class="empty">No lines in this time span.</div>
+<div class="empty">No matching log lines in this time range.</div>
 {{end}}
 {{end}}

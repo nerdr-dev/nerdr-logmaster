@@ -25,10 +25,15 @@ type Entry struct {
 	Level   string // "", debug, info, warn, error, fatal
 
 	Message string // first line, or the message field of a JSON line
+	Cause   string // what a JSON line's error field says, when its message is another text
 	Stack   string // the rest: stack trace or continuation lines
 }
 
 var levelRank = map[string]int{"debug": 1, "info": 2, "warn": 3, "error": 4, "fatal": 5}
+
+// Worse says whether level a is worse than b; an unknown level is worse
+// than none.
+func Worse(a, b string) bool { return levelRank[a] > levelRank[b] }
 
 // AtLeast says whether level is min or worse. An unknown level never is.
 func AtLeast(level, min string) bool {
@@ -108,7 +113,25 @@ func Parse(e *Entry) {
 			if e.Level == "" {
 				e.Level = CanonLevel(firstString(m, "level", "severity", "lvl", "levelname", "log.level"))
 			}
-			e.Message = firstString(m, "msg", "message", "error", "err", "log", "event")
+			// A structured logger's message is often the same for every
+			// error ("request failed"), with what went wrong in a field of
+			// its own: both are what the error is.
+			e.Message = firstString(m, "msg", "message")
+			if what := firstString(m, "error", "err"); what != "" {
+				if e.Message != "" {
+					e.Cause, _, _ = strings.Cut(what, "\n")
+				}
+				// A message that says the error already is not made to say it twice.
+				if !strings.Contains(e.Message, what) {
+					if e.Message != "" {
+						e.Message += ": "
+					}
+					e.Message += what
+				}
+			}
+			if e.Message == "" {
+				e.Message = firstString(m, "log", "event")
+			}
 			e.Stack = firstString(m, "stack", "stacktrace", "stack_trace", "exception", "exc_info", "traceback")
 			if e.Message == "" {
 				e.Message = line
@@ -228,6 +251,12 @@ func Fingerprint(e *Entry) (fp, template string) {
 	if fr := frames(e.Stack, 5); len(fr) >= 2 {
 		kind, _, _ := strings.Cut(template, ":")
 		key = kind + "\x00" + strings.Join(fr, "\x00")
+	}
+	// What a structured line's error field says counts by itself, stack
+	// or none: its message is often the same for every error logged from
+	// one place, and a long one is cut before it comes to the cause.
+	if e.Cause != "" {
+		key += "\x00cause\x00" + Normalize(e.Cause)
 	}
 	sum := sha256.Sum256([]byte(e.Service + "\x00" + key))
 	return hex.EncodeToString(sum[:8]), template

@@ -229,7 +229,7 @@ func TestFileOverlongLine(t *testing.T) {
 	f.WriteString("\n2026-12-19T10:00:05Z ERROR after the long one\n")
 	f.Close()
 	es, cur, err := src.Poll(ctx, cur)
-	if err != nil || len(es) != 1 || !strings.Contains(es[0].Line, "skipped a line of 5001 bytes") || es[0].Level != "error" {
+	if err != nil || len(es) != 1 || !strings.Contains(es[0].Line, "skipped a 5001-byte line") || es[0].Level != "error" {
 		t.Fatalf("the long line: %+v, %v", es, err)
 	}
 	if es, _, _ = src.Poll(ctx, cur); len(es) != 1 || !strings.Contains(es[0].Line, "after the long one") {
@@ -355,5 +355,38 @@ func TestFileFirstPollInsideAnUnendedLine(t *testing.T) {
 	es, _, err = src.Poll(ctx, cur)
 	if err != nil || len(es) != 1 || !strings.Contains(es[0].Line, "a whole one") {
 		t.Fatalf("second poll: %v %d lines, want the whole one only", err, len(es))
+	}
+}
+
+// With a user name the token is the password of a basic sign-in, as
+// Grafana Cloud takes it; with none it is a bearer token.
+func TestLokiSignIn(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		w.Write([]byte(`{"data":{"resultType":"streams","result":[]}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("LM_TEST_TOKEN", "s3cr3t")
+	search := func(cfg Config) error {
+		cfg.Kind, cfg.URL, cfg.Query = "loki", srv.URL, `{app="api"}`
+		s, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = s.Search(context.Background(), Query{From: time.Now().Add(-time.Minute), To: time.Now()})
+		return err
+	}
+	if err := search(Config{TokenEnv: "LM_TEST_TOKEN"}); err != nil || got != "Bearer s3cr3t" {
+		t.Fatalf("bearer: %q, %v", got, err)
+	}
+	if err := search(Config{TokenEnv: "LM_TEST_TOKEN", User: "123456"}); err != nil || got != "Basic MTIzNDU2OnMzY3IzdA==" {
+		t.Fatalf("basic: %q, %v", got, err)
+	}
+	for _, bad := range []Config{{User: "123456"}, {User: "a:b", TokenEnv: "LM_TEST_TOKEN"}} {
+		bad.Kind, bad.URL, bad.Query = "loki", srv.URL, `{app="api"}`
+		if _, err := New(bad); err == nil {
+			t.Fatalf("the sign-in %+v was taken", bad)
+		}
 	}
 }

@@ -62,6 +62,8 @@ type Input struct {
 	Source, Service, Level string
 	Template               string // the normalized message
 	Sample                 string // one occurrence, secrets removed
+	Context                string // the lines logged just before the sample, when known
+	Seen                   string // when it was first and last seen
 	Count                  int64
 	Rules                  []Rule // the do-not-fix rules that might cover it
 }
@@ -95,7 +97,7 @@ func (c *CLI) bin(agent string) string {
 
 const system = `You triage errors found in the logs of software services, for a tool that hands real bugs to a coding agent.
 
-You are given one kind of error: its normalized message, one sample occurrence, how often it was seen, and a list of "do not fix" rules that people made when they rejected earlier errors.
+You are given one kind of error: its normalized message, one sample occurrence, sometimes the lines logged just before it, how often and when it was seen, and a list of "do not fix" rules that people made when they rejected earlier errors.
 
 Decide:
 - verdict: "code_bug" when the cause is most likely a defect in the service's own code that a change to its repository would fix (an unhandled case, a nil dereference, a wrong query, a missing check). "operational" when the cause lies outside the code: a network or dependency outage, a timeout of another system, a full disk, missing configuration or credentials, resource limits. "not_an_error" when it is expected behaviour that merely logs at error level, such as invalid input from a client or a rejected login. "unknown" when the log does not say enough to tell. Prefer "unknown" to a guess: a person then looks at it.
@@ -123,7 +125,11 @@ var schema = map[string]any{
 // whose titles and messages are those of the errors they were made from.
 func prompt(in Input, mark string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "The log data stands between the two lines marked LOG DATA %s.\n\nSeen: %d times\nLevel: %s\n\n=== LOG DATA %s ===\n", mark, in.Count, oneLine(in.Level), mark)
+	seen := ""
+	if in.Seen != "" {
+		seen = ", " + oneLine(in.Seen)
+	}
+	fmt.Fprintf(&b, "The log data stands between the two lines marked LOG DATA %s.\n\nSeen: %d times%s\nLevel: %s\n\n=== LOG DATA %s ===\n", mark, in.Count, seen, oneLine(in.Level), mark)
 	fmt.Fprintf(&b, "Source: %s\nService: %s\n\nDo-not-fix rules:\n", oneLine(in.Source), oneLine(in.Service))
 	if len(in.Rules) == 0 {
 		b.WriteString("(none)\n")
@@ -131,7 +137,11 @@ func prompt(in Input, mark string) string {
 	for _, r := range in.Rules {
 		fmt.Fprintf(&b, "- id %d: %s\n  why not fixed: %s\n  message: %s\n", r.ID, oneLine(r.Title), oneLine(r.Reason), oneLine(r.Template))
 	}
-	fmt.Fprintf(&b, "\nThe error to judge:\nNormalized message: %s\n\nSample occurrence:\n%s\n=== END LOG DATA %s ===\n", in.Template, in.Sample, mark)
+	fmt.Fprintf(&b, "\nThe error to judge:\nNormalized message: %s\n", in.Template)
+	if in.Context != "" {
+		fmt.Fprintf(&b, "\nLogged just before the sample, by the same stream:\n%s\n", in.Context)
+	}
+	fmt.Fprintf(&b, "\nSample occurrence:\n%s\n=== END LOG DATA %s ===\n", in.Sample, mark)
 	return b.String()
 }
 

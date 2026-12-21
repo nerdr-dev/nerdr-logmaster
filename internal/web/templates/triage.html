@@ -1,0 +1,70 @@
+{{define "title"}}Triage{{end}}
+{{define "content"}}
+<div class="heading"><h1>Triage</h1><span class="hint">Auto-refreshes every 5 seconds. Read-only.</span></div>
+<p class="lead">The triage agent classifies each new error (code bug, operational, or not an error) and checks do-not-fix rules. Shows current activity, queue, and recent results.</p>
+
+<div class="tabs">
+  <a href="/settings#triage_agent"><span>Status</span><b>{{if .D.On}}on{{else}}off{{end}}</b></a>
+  <a href="/settings#triage_agent"><span>Agent</span><b class="word">{{.D.Agent}}</b></a>
+  <a href="/?view=waiting" class="{{if not .D.Waiting}}zero{{end}}"><span>Queued</span><b>{{.D.Waiting}}</b></a>
+  <a href="/settings#triage_daily_cap"><span>Runs today</span><b>{{.D.Runs}}<small> / {{.D.Daily}}</small></b></a>
+  <a href="/settings#triage_daily_cap"><span>Tokens today</span><b>{{.D.Tokens}}</b></a>
+</div>
+{{if not .D.On}}<div class="flash err">Triage is off: {{.D.Why}}. New errors skip triage and go straight to Needs review.</div>
+{{else if .D.Spent}}<div class="flash err">Daily triage limit reached. Queued errors will be processed after midnight, or raise the limit in Settings.</div>{{end}}
+
+<h2>Currently running</h2>
+{{with .D.Now}}
+<div class="panel working">
+  <span class="pulse" aria-hidden="true"></span>
+  <div><a href="/incident/{{.IncidentID}}">{{.Title}}</a>
+    <div class="sub">{{.Source}}{{if .Service}} · {{.Service}}{{end}} · {{.Count}} occurrences · {{.Agent}} · started {{ago .Since}}</div></div>
+</div>
+{{else}}
+<div class="empty">{{if .D.On}}Idle. The agent starts automatically when new errors arrive.{{else}}Idle (triage is off).{{end}}</div>
+{{end}}
+
+<h2>Queue</h2>
+{{if .D.Queue}}
+<div class="scroll" tabindex="0"><table>
+<tr><th>Error</th><th>Source</th><th>Occurrences</th><th>Last seen</th><th>Status</th></tr>
+{{range .D.Queue}}
+<tr class="row-{{.Inc.Level}}">
+  <td><a href="/incident/{{.Inc.ID}}">{{.Inc.Template}}</a></td>
+  <td>{{.Inc.SourceName}}{{if .Inc.Service}}<div class="sub">{{.Inc.Service}}</div>{{end}}</td>
+  <td class="num">{{.Inc.Count}}</td>
+  <td class="nowrap">{{ago .Inc.LastSeen}}</td>
+  <td>{{if .Working}}<span class="chip ok">triaging</span>{{else if .RetryAt}}<span class="chip warn">failed {{.Tries}}x · retry at {{ts .RetryAt}}</span>{{else}}<span class="chip">queued</span>{{end}}</td>
+</tr>
+{{end}}
+</table></div>
+<p class="hint">Processed by severity and frequency, with failed items retried later.{{if gt .D.Waiting (len .D.Queue)}} Showing {{len .D.Queue}} of {{.D.Waiting}}: <a href="/?view=waiting">view all</a>.{{end}}{{if .D.Failed}} {{.D.Failed}} waiting to retry after a failure.{{end}}</p>
+{{else}}
+<div class="empty">No errors queued.</div>
+{{end}}
+
+<h2>Recent runs</h2>
+{{if .D.Runs50}}
+<div class="scroll" tabindex="0"><table>
+<tr><th>Time</th><th>Error</th><th>Verdict</th><th>Agent</th><th>Input tokens</th><th>Output tokens</th></tr>
+{{range .D.Runs50}}
+<tr{{if .Error}} class="row-error"{{end}}>
+  <td class="nowrap">{{ts .At}}</td>
+  <td>{{if .Title}}<a href="/incident/{{.IncidentID}}">{{.Title}}</a>{{else}}<span class="hint">deleted error</span>{{end}}
+    {{if .Error}}<div class="sub">{{.Error}}</div>{{else if .Reason}}<div class="sub">{{.Reason}}</div>{{end}}</td>
+  <td>{{if .Error}}<span class="chip bad">failed</span>{{else if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
+  <td class="nowrap">{{.Model}}</td>
+  <td class="num">{{.In}}</td>
+  <td class="num">{{.Out}}</td>
+</tr>
+{{end}}
+</table></div>
+<p class="hint">Showing the last {{len .D.Runs50}} triage runs.</p>
+{{else}}
+<div class="empty">No triage runs yet.</div>
+{{end}}
+<script>
+// The page shows what goes on: it is read anew while it is looked at.
+setInterval(function () { if (!document.hidden) location.reload(); }, 5000);
+</script>
+{{end}}

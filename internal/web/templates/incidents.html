@@ -1,40 +1,111 @@
 {{define "title"}}Errors{{end}}
 {{define "content"}}
-<h1>Errors</h1>
-<p class="lead">Errors found in the logs, grouped so that the same error is listed once. The error list is what waits for you: approve to send an error to nerdr, or reject to put it in the do-not-fix list.</p>
-<div class="tabs">
-  {{range .D.Tabs}}<a href="/?view={{.Key}}" class="t-{{.Key}}{{if .Active}} on{{end}}{{if not .N}} zero{{end}}"><b>{{.N}}</b><span>{{.Label}}</span></a>{{end}}
+<div class="queues">
+<nav class="tabs" aria-label="Error views">
+  <h2>Errors</h2>
+  {{range .D.Tabs}}
+  <a href="/?view={{.Key}}{{$.D.Filter}}" class="t-{{.Key}}" {{if .Active}}aria-current="page"{{end}}>
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      {{if eq .Key "errors"}}<path d="M3 13l4-9h10l4 9v7H3zM3 13h5l2 3h4l2-3h5"/>
+      {{else if eq .Key "waiting"}}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+      {{else if eq .Key "nerdr"}}<path d="M4 12L21 3l-5 18-4-7-8-2zm8 2 9-11"/>
+      {{else if eq .Key "fixed"}}<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
+      {{else if eq .Key "dismissed"}}<path d="M3 4h18v5H3zM5 9v11h14V9m-9 4h4"/>
+      {{else if eq .Key "other"}}<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>
+      {{else}}<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>{{end}}
+    </svg>
+    <span>{{.Label}}</span><b>{{.N}}</b>
+  </a>
+  {{end}}
+</nav>
+<section>
+<div class="heading">
+  {{range .D.Tabs}}{{if .Active}}<h1>{{.Label}}</h1>{{end}}{{end}}
+  <a class="refresh" href=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>Refresh</a>
 </div>
+<p class="lead">Matching errors are grouped together. Approve an error to send a fix task, or reject it to add a do-not-fix rule.</p>
+<div class="queue">
+{{if not .D.NoSources}}
+<form method="get" action="/" class="filter">
+  <input type="hidden" name="view" value="{{.D.View}}">
+  <input type="search" name="q" value="{{.D.F.Text}}" placeholder="Search title, message, or service" aria-label="Search">
+  <select name="source" aria-label="Source">
+    <option value="">All sources</option>
+    {{range .D.Sources}}<option value="{{.ID}}" {{if eq .ID $.D.F.SourceID}}selected{{end}}>{{.Name}}</option>{{end}}
+  </select>
+  <select name="verdict" aria-label="Triage verdict">
+    <option value="">Any verdict</option>
+    <option value="code_bug" {{if eq .D.F.Verdict "code_bug"}}selected{{end}}>Code bug</option>
+    <option value="unknown" {{if eq .D.F.Verdict "unknown"}}selected{{end}}>Unsure</option>
+    <option value="operational" {{if eq .D.F.Verdict "operational"}}selected{{end}}>Operational</option>
+    <option value="not_an_error" {{if eq .D.F.Verdict "not_an_error"}}selected{{end}}>Not an error</option>
+    <option value="untriaged" {{if eq .D.F.Verdict "untriaged"}}selected{{end}}>Untriaged</option>
+  </select>
+  <select name="sort" aria-label="Sort by">
+    <option value="">Last seen</option>
+    <option value="recent" {{if eq .D.F.Sort "recent"}}selected{{end}}>Most occurrences (24h)</option>
+    <option value="count" {{if eq .D.F.Sort "count"}}selected{{end}}>Most occurrences (total)</option>
+    <option value="first" {{if eq .D.F.Sort "first"}}selected{{end}}>First seen (newest)</option>
+  </select>
+  <button class="primary">Filter</button>
+  {{if .D.Filtered}}<a href="/?view={{.D.View}}">Clear</a> <span class="hint">{{.D.Total}} matching</span>{{end}}
+</form>
+{{end}}
 {{if .D.Incidents}}
+{{if .D.Bulk}}<form method="post" action="/incidents/bulk"><input type="hidden" name="here" value="{{.D.Here}}">{{end}}
 <table>
-<tr><th>Error</th><th>Source</th><th>Triage</th><th>Count</th><th>Last seen</th></tr>
+<tr>{{if .D.Bulk}}<th class="tick"><input type="checkbox" aria-label="Select all" onclick="for (const b of this.form.querySelectorAll('input[name=id]')) b.checked = this.checked"></th>{{end}}<th>Error</th><th>Source</th><th>Triage</th><th class="num" title="Current hour plus the previous 23 hours">Last 24h</th><th class="num">Total</th><th>Last seen</th></tr>
 {{range .D.Incidents}}
 <tr class="row-{{.Level}}">
-  <td><a href="/incident/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</a>
-    {{if .Regression}}<span class="chip bad">came back after a fix</span>{{end}}
-    {{if .SuggestedRuleID}}<span class="chip warn">looks like a rejected error</span>{{end}}
-    {{if .AutoWould}}<span class="chip warn">auto mode would have sent</span>{{end}}
+  {{if $.D.Bulk}}<td class="tick"><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select error {{.ID}}"></td>{{end}}
+  <td class="issue"><div class="issue-title">
+    <span class="severity" title="{{.Level}}" aria-label="{{.Level}}" role="img">!</span>
+    <div><a href="/incident/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</a>
+    {{if .Regression}}<span class="chip bad">regression</span>{{end}}
+    {{if .SuggestedRuleID}}<span class="chip warn">matches rejected error</span>{{end}}
+    {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
+    {{with index $.D.Dispatch .ID}}{{if .PRURL}}<a class="chip" href="{{.PRURL}}">PR{{if .PRState}}: {{.PRState}}{{end}}</a>{{end}}{{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}{{if and .AgentState (eq .State "open")}}<span class="chip">agent: {{.AgentState}}</span>{{end}}{{end}}
     {{if ne .State "proposed"}}{{if eq $.D.View "errors"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
-    {{if .Title}}<div class="sub">{{.Template}}</div>{{end}}</td>
-  <td class="nowrap">{{.SourceName}}{{if .Service}}<div class="sub">{{.Service}}</div>{{end}}</td>
-  <td class="nowrap">{{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
+    <div class="sub">#{{.ID}}{{if .Title}} · {{.Template}}{{end}}</div></div></div></td>
+  <td class="origin">{{.SourceName}}{{if .Service}}<div class="sub">{{.Service}}</div>{{end}}</td>
+  <td class="verdict">{{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
+  <td class="num">{{if .Recent}}{{.Recent}}{{else}}<span class="hint">–</span>{{end}}</td>
   <td class="num">{{.Count}}</td>
   <td class="nowrap">{{ago .LastSeen}}</td>
 </tr>
 {{end}}
 </table>
+{{if .D.Bulk}}
+<div class="bulk">
+  <span>Selected</span>
+  <select name="action" aria-label="Bulk action" onchange="this.form.reason.hidden = this.value != 'reject'">
+    <option value="">Choose action</option>
+    <option value="dismiss">Dismiss (reappears if seen again)</option>
+    <option value="resolve">Mark as fixed</option>
+    <option value="reject">Reject (do not fix)</option>
+    {{if ne .D.View "waiting"}}<option value="retriage">Retriage</option>{{end}}
+  </select>
+  <input type="text" name="reason" placeholder="Reason not to fix" aria-label="Reason" hidden>
+  <button>Apply</button>
+</div>
+</form>
+{{end}}
 {{if gt .D.Pages 1}}
 <div class="pager">
-  {{if gt .D.Page 1}}<a href="/?view={{.D.View}}&page={{.D.Prev}}">← Newer</a>{{else}}<span>← Newer</span>{{end}}
+  {{if gt .D.Page 1}}<a href="/?view={{.D.View}}{{.D.Filter}}&page={{.D.Prev}}">← Newer</a>{{else}}<span>← Newer</span>{{end}}
   <b>Page {{.D.Page}} of {{.D.Pages}}</b>
-  {{if lt .D.Page .D.Pages}}<a href="/?view={{.D.View}}&page={{.D.Next}}">Older →</a>{{else}}<span>Older →</span>{{end}}
+  {{if lt .D.Page .D.Pages}}<a href="/?view={{.D.View}}{{.D.Filter}}&page={{.D.Next}}">Older →</a>{{else}}<span>Older →</span>{{end}}
 </div>
 {{end}}
 {{else}}
 <div class="empty">
-  {{if .D.NoSources}}No log sources yet. <a href="/sources/new">Add a source</a> to get started.
-  {{else if eq .D.View "errors"}}No errors wait for you.
-  {{else}}Nothing here.{{end}}
+  {{if .D.NoSources}}No log sources configured. <a href="/sources/new">Add a source</a> to get started.
+  {{else if .D.Filtered}}No errors match your filter. <a href="/?view={{.D.View}}">Clear filters</a>.
+  {{else if eq .D.View "errors"}}No errors need review.
+  {{else}}No errors in this view.{{end}}
 </div>
 {{end}}
+</div>
+</section>
+</div>
 {{end}}

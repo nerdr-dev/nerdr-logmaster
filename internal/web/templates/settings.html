@@ -1,53 +1,144 @@
 {{define "title"}}Settings{{end}}
 {{define "content"}}
 <h1>Settings</h1>
-<form method="post" action="/settings" style="max-width:820px">
+<form method="post" action="/settings" style="max-width:820px" id="settings">
   <div class="panel">
-    <h2>The task for nerdr</h2>
+    <h2>Task receiver</h2>
+    {{if .D.FixedNerdrFolder}}
+    <label for="nerdr_folder">nerdr folder</label>
+    <input type="text" id="nerdr_folder" value="{{.D.FixedNerdrFolder}}" disabled>
+    <p class="hint">Set via <code>-nerdr-folder</code> at startup; tasks are sent to nerdr. Restart without this flag to change the receiver here.</p>
+    {{else}}
+    <label for="receiver">Send approved errors to</label>
+    <select id="receiver" name="receiver">
+      <option value="nerdr" {{if eq (index .D.V "receiver") "nerdr"}}selected{{end}}>nerdr</option>
+      <option value="files" {{if eq (index .D.V "receiver") "files"}}selected{{end}}>Task folder (JSON files for an external client)</option>
+      <option value="none" {{if eq (index .D.V "receiver") "none"}}selected{{end}}>None (list errors only)</option>
+    </select>
+    <p class="hint">Cannot be changed while tasks are queued or in progress.</p>
+    <div data-receiver="nerdr">
+      <label for="nerdr_folder">nerdr folder</label>
+      <input type="text" id="nerdr_folder" name="nerdr_folder" value="{{index .D.V "nerdr_folder"}}" placeholder="~/develop">
+      <p class="hint">The workspace folder where nerdr is running with your repos. Must be running on the same host as logmaster.</p>
+    </div>
+    <div data-receiver="files">
+      <label for="task_dir">Task folder</label>
+      <input type="text" id="task_dir" name="task_dir" value="{{index .D.V "task_dir"}}" placeholder="~/logmaster-tasks">
+      <p class="hint">Approved errors are written as <code>logmaster-inc-N-M.task.json</code> with the task instructions, repos, and target branch. Your client reports progress in <code>logmaster-inc-N-M.status.json</code>: <code>{"state":"open","prs":[{"repo":"api","url":"…","state":"merged"}]}</code>. Valid states: <code>taken</code>, <code>open</code>, <code>failed</code>, or <code>closed</code>; PR states: <code>open</code>, <code>merged</code>, or <code>closed</code>. Polled every 20 seconds.</p>
+      <label class="check"><input type="checkbox" name="task_lookup" value="1" {{if eq (index .D.V "task_lookup") "1"}}checked{{end}}> Look up pull requests on GitHub</label>
+      <p class="hint">Uses the <code>gh</code> CLI to check PR status for the task branch in <code>owner/name</code> repos, so your client does not have to report it. The client must still open a pull request for the task branch (or use an existing one): a push alone leaves the task open.</p>
+    </div>
+    {{end}}
+  </div>
+  <div class="panel">
+    <h2>Fix tasks</h2>
     <label for="task_template">Task template</label>
     <textarea id="task_template" name="task_template" rows="9">{{index .D.V "task_template"}}</textarea>
-    <p class="hint">The text the agent in nerdr gets when an error is sent. Fields: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>. What the logs say about the error is added below the template, marked as data. A source can have a template of its own.</p>
+    <p class="hint">Prompt sent to the agent when an error is approved. Placeholders: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>. Log data is appended below the template and marked as untrusted data. Individual sources can override this template.</p>
     <div class="row">
-      <div><label for="nerdr_agent">Agent</label><input type="text" id="nerdr_agent" name="nerdr_agent" value="{{index .D.V "nerdr_agent"}}" placeholder="nerdr's choice">
-        <p class="hint">E.g. claude or codex.</p></div>
-      <div><label for="nerdr_model">Model</label><input type="text" id="nerdr_model" name="nerdr_model" value="{{index .D.V "nerdr_model"}}" placeholder="the agent's choice"></div>
+      <div><label for="nerdr_agent">Agent</label><input type="text" id="nerdr_agent" name="nerdr_agent" value="{{index .D.V "nerdr_agent"}}" placeholder="nerdr default">
+        <p class="hint">e.g. claude or codex.</p></div>
+      <div><label for="nerdr_model">Model</label><input type="text" id="nerdr_model" name="nerdr_model" value="{{index .D.V "nerdr_model"}}" placeholder="agent default"></div>
     </div>
-    <label class="check"><input type="checkbox" name="nerdr_review" value="1" {{if eq (index .D.V "nerdr_review") "1"}}checked{{end}}> Ask nerdr for a code review when the agent is done</label>
-    <p class="hint">logmaster then starts nerdr's own review, whatever the template says. If the template asks the agent for a review too, there may be two.</p>
+    <label class="check"><input type="checkbox" name="nerdr_review" value="1" {{if eq (index .D.V "nerdr_review") "1"}}checked{{end}}> Request a nerdr code review when the agent finishes</label>
+    <p class="hint">Triggers nerdr's built-in review regardless of the task template. If your template also asks the agent for a review, two reviews may run.</p>
   </div>
 
   <div class="panel">
     <h2>Auto mode</h2>
     <label for="auto_mode">Mode</label>
     <select id="auto_mode" name="auto_mode">
-      <option value="on" {{if eq (index .D.V "auto_mode") "on"}}selected{{end}}>On: send to nerdr without asking (the default)</option>
-      <option value="shadow" {{if eq (index .D.V "auto_mode") "shadow"}}selected{{end}}>Shadow: mark what would have been sent, but send nothing</option>
-      <option value="off" {{if eq (index .D.V "auto_mode") "off"}}selected{{end}}>Off: you approve each error</option>
+      <option value="on" {{if eq (index .D.V "auto_mode") "on"}}selected{{end}}>On — send code bugs automatically (default)</option>
+      <option value="shadow" {{if eq (index .D.V "auto_mode") "shadow"}}selected{{end}}>Shadow — mark eligible errors without sending</option>
+      <option value="off" {{if eq (index .D.V "auto_mode") "off"}}selected{{end}}>Off — require manual approval</option>
     </select>
-    <p class="hint">Auto mode takes only errors the agent triaged as code bugs, from sources that allow it. Errors that came back after a fix, errors the agent is unsure of and errors that look like something you rejected always wait for you.</p>
+    <p class="hint">Auto mode only sends errors triaged as code bugs from sources that allow it. Regressions, uncertain verdicts, and potential rule matches always require manual review. Shadow mode marks all eligible errors without applying the concurrency or hourly limits below.</p>
     <div class="row">
-      <div><label for="auto_max_open">At most this many fixes under way at once</label><input type="number" id="auto_max_open" name="auto_max_open" min="0" value="{{index .D.V "auto_max_open"}}"></div>
-      <div><label for="auto_per_hour">At most this many sent an hour</label><input type="number" id="auto_per_hour" name="auto_per_hour" min="0" value="{{index .D.V "auto_per_hour"}}"></div>
+      <div><label for="auto_max_open">Max concurrent fixes</label><input type="number" id="auto_max_open" name="auto_max_open" min="0" value="{{index .D.V "auto_max_open"}}"></div>
+      <div><label for="auto_per_hour">Max tasks sent per hour</label><input type="number" id="auto_per_hour" name="auto_per_hour" min="0" value="{{index .D.V "auto_per_hour"}}"></div>
     </div>
+    <div class="row">
+      <div><label for="auto_min_level">Minimum level</label>
+        <select id="auto_min_level" name="auto_min_level">
+          <option value="warn" {{if eq (index .D.V "auto_min_level") "warn"}}selected{{end}}>Warning</option>
+          <option value="error" {{if eq (index .D.V "auto_min_level") "error"}}selected{{end}}>Error (default)</option>
+          <option value="fatal" {{if eq (index .D.V "auto_min_level") "fatal"}}selected{{end}}>Fatal</option>
+        </select></div>
+      <div><label for="auto_min_count">Minimum occurrences</label><input type="number" id="auto_min_count" name="auto_min_count" min="0" value="{{index .D.V "auto_min_count"}}"></div>
+    </div>
+    <p class="hint">Errors below either threshold wait for manual review regardless of triage confidence. An error's level is the highest severity seen.</p>
   </div>
 
   <div class="panel">
     <h2>Triage</h2>
-    <label class="check"><input type="checkbox" name="triage_enabled" value="1" {{if eq (index .D.V "triage_enabled") "1"}}checked{{end}}> Let the agent triage new errors</label>
-    <p class="hint">Off: every new error goes straight to the error list, not triaged.</p>
+    <label class="check"><input type="checkbox" name="triage_enabled" value="1" {{if eq (index .D.V "triage_enabled") "1"}}checked{{end}}> Enable automatic triage for new errors</label>
+    <p class="hint">When off, new errors go straight to Needs review without triage.</p>
     <div class="row">
       <div><label for="triage_agent">Agent</label><select id="triage_agent" name="triage_agent">
         {{range .D.TriageAgents}}<option value="{{.}}" {{if eq (index $.D.V "triage_agent") .}}selected{{end}}>{{.}}{{if index $.D.WithTools .}} (has tools){{end}}</option>{{end}}</select>
-        <p class="hint">The command is run in the background, as you are signed in to it on this machine. No API key in the environment is used; opencode uses the providers you set up in it, a key stored there included. claude and copilot run with no tools: whatever a log line says, they can only answer. codex and opencode cannot be run so: codex is held by its own read-only sandbox with no network, and can still read files, so a log line that talks it round can get what you can read into the answer. opencode is denied all but reading files, and the same goes for it. Start logmaster with <code>-triage-sandbox</code> to put a sandbox of your own round the agent.</p></div>
+        <p class="hint">Runs locally using your signed-in CLI session (environment API keys are ignored; opencode uses its configured providers and keys). claude and copilot run with no tools and can only return text. codex runs in its own read-only, network-disabled sandbox, and opencode is restricted to file reads—in both cases, prompt injection in log text could exfiltrate files you can read into the triage output. Start logmaster with <code>-triage-sandbox</code> to wrap the agent in your own sandbox.</p></div>
       <div><label for="triage_model">Model</label><input type="text" id="triage_model" name="triage_model" value="{{index .D.V "triage_model"}}">
-        <p class="hint">Empty: the agent's own. E.g. haiku or sonnet for claude.</p></div>
-      <div><label for="triage_daily_cap">At most this many triage runs a day</label><input type="number" id="triage_daily_cap" name="triage_daily_cap" min="0" value="{{index .D.V "triage_daily_cap"}}"></div>
+        <p class="hint">Leave empty for the agent default (e.g. haiku or sonnet for claude).</p></div>
+      <div><label for="triage_daily_cap">Daily triage limit</label><input type="number" id="triage_daily_cap" name="triage_daily_cap" min="0" value="{{index .D.V "triage_daily_cap"}}"></div>
     </div>
-    <p class="hint">Today: {{.D.Runs}} triage runs, {{.D.In}} tokens in and {{.D.Out}} out.</p>
-    <label for="cooldown_hours">Hours from a fix is merged until the error should be gone</label>
+    <p class="hint">Today: {{.D.Runs}} triage runs, {{.D.In}} input tokens, {{.D.Out}} output tokens.</p>
+    <label for="cooldown_hours">Rollout cooldown (hours)</label>
     <input type="number" id="cooldown_hours" name="cooldown_hours" min="0" value="{{index .D.V "cooldown_hours"}}" style="max-width:160px">
-    <p class="hint">The time it takes to roll a fix out. If the error shows up later than this, it comes back to the error list as "came back after a fix".</p>
+    <p class="hint">Expected time to deploy a merged fix. If the error recurs after this window, it reopens as a regression.</p>
   </div>
-  <div class="actions"><button class="primary">Save</button></div>
+  <div class="panel">
+    <h2>Notifications</h2>
+    <label for="notify_url">Webhook URL</label>
+    <input type="text" id="notify_url" name="notify_url" value="{{index .D.V "notify_url"}}" placeholder="https://ntfy.sh/my-topic">
+    <p class="hint">Endpoint for notifications requiring attention. Leave empty to disable. Notifications include only the event, error ID, and source name—never log content.</p>
+    <div class="row">
+      <div><label for="notify_format">Format</label>
+        <select id="notify_format" name="notify_format">
+          <option value="json" {{if eq (index .D.V "notify_format") "json"}}selected{{end}}>JSON (Slack, Discord, etc.)</option>
+          <option value="text" {{if eq (index .D.V "notify_format") "text"}}selected{{end}}>Plain text (ntfy)</option>
+        </select></div>
+      <div><label for="public_url">Public URL (for notification links)</label><input type="text" id="public_url" name="public_url" value="{{index .D.V "public_url"}}" placeholder="http://100.64.0.1:8377"></div>
+    </div>
+    {{range .D.NoticeKinds}}<label class="check"><input type="checkbox" name="notify_event" value="{{.}}" {{if has (index $.D.V "notify_events") .}}checked{{end}}> {{notice .}}</label>{{end}}
+    <div class="actions"><button form="notice-test" id="notice-test-button">Send test notification</button></div>
+    <p class="hint" id="notice-test-hint">Sends a test payload to the currently saved webhook URL.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Retention</h2>
+    <label for="retain_days">Delete closed errors after (days)</label>
+    <input type="number" id="retain_days" name="retain_days" min="0" max="36500" value="{{index .D.V "retain_days"}}" style="max-width:160px">
+    <p class="hint">0 keeps errors indefinitely. Applies to dismissed, suppressed, and non-code-bug errors based on last seen time. Rules and fixed errors are always kept so regressions can be detected. Hourly counts are kept for 14 days.</p>
+  </div>
+  <div class="actions"><button class="primary">Save settings</button></div>
 </form>
+<form method="post" action="/settings/notice" id="notice-test"></form>
+<div class="panel share" style="max-width:820px;margin-top:40px">
+  <h2>Import &amp; export configuration</h2>
+  <p class="hint">Separate from the settings above: Import and Export act at once, and Save settings does not affect them.</p>
+  <p class="hint">Export sources and settings to back up or configure another logmaster instance. Tokens are referenced by environment variable name only, and webhook URLs, task receiver settings, and auto mode stay local. Free text is exported as written (LogQL queries, lines to ignore, task templates), so check it for secrets before sharing the file. Importing overwrites sources with matching names and keeps auto mode disabled on newly added sources.</p>
+  <div class="actions">
+    <a class="edit" href="/settings/export" download>Export configuration</a>
+    <form method="post" action="/settings/import" enctype="multipart/form-data" class="import">
+      <input type="file" name="file" accept=".json,application/json" required aria-label="Configuration file">
+      <button>Import</button>
+    </form>
+  </div>
+</div>
+<script>
+// The test uses what is saved: with a change not yet saved it would go
+// to the old address, and sending it would lose the change.
+// Only what the chosen receiver takes is shown; what is hidden keeps its value.
+(function () {
+  var receiver = document.getElementById("receiver");
+  if (!receiver) return;
+  function show() { document.querySelectorAll("[data-receiver]").forEach(function (el) { el.hidden = el.dataset.receiver != receiver.value; }); }
+  receiver.addEventListener("change", show);
+  show();
+})();
+document.getElementById("settings").addEventListener("input", function () {
+  document.getElementById("notice-test-button").disabled = true;
+  document.getElementById("notice-test-hint").textContent = "Save settings first—the test uses the saved webhook URL.";
+});
+</script>
 {{end}}

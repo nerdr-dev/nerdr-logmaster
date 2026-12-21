@@ -24,7 +24,12 @@ const fileFirstRead = 1 << 20
 // fileMaxRead is the most one poll or search reads.
 var fileMaxRead int64 = 32 << 20
 
-type file struct{ cfg Config }
+type file struct {
+	cfg  Config
+	more bool
+}
+
+func (f *file) More() bool { return f.more }
 
 // fileEdge is how much of a file's start, and of what stands just before
 // the offset, tells it from a file that takes its place at a rotation.
@@ -52,7 +57,7 @@ func mark(fh *os.File, st os.FileInfo, off int64) (string, error) {
 // file, put in the old one's place by a rotation, and is read from its
 // start.
 func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, error) {
-	fh, err := os.Open(f.cfg.URL)
+	fh, err := f.cfg.open()
 	if err != nil {
 		return nil, cursor, err
 	}
@@ -87,6 +92,8 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 		afterRead()
 	}
 	off += n
+	// More than a line or two is left: the most read at a time was read.
+	f.more = n > 0 && st.Size()-off > 1<<16
 	next := strconv.FormatInt(off, 10)
 	if off > 0 {
 		m, err := mark(fh, st, off)
@@ -126,7 +133,7 @@ func stands(fh *os.File, off int64, tail []byte) bool {
 }
 
 func (f *file) Search(ctx context.Context, q Query) ([]logs.Entry, bool, error) {
-	fh, err := os.Open(f.cfg.URL)
+	fh, err := f.cfg.open()
 	if err != nil {
 		return nil, false, err
 	}
@@ -198,7 +205,7 @@ func (f *file) read(fh *os.File, off int64, skipFirst bool) (out []logs.Entry, n
 			}
 			n = int64(len(line)) + long
 			return append(out, logs.Entry{Time: time.Now(), Stream: f.cfg.URL, Service: f.cfg.ServiceLabel, Level: "error",
-				Line: fmt.Sprintf("logmaster: skipped a line of %d bytes in %s: longer than the %d bytes read at a time", n, f.cfg.URL, fileMaxRead)}), n, nil, nil
+				Line: fmt.Sprintf("logmaster: skipped a %d-byte line in %s (exceeds %d-byte read limit)", n, f.cfg.URL, fileMaxRead)}), n, nil, nil
 		}
 		n += int64(len(line))
 		if tail = append(tail, line...); len(tail) > fileEdge {

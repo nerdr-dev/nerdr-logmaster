@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,17 +37,31 @@ type loki struct {
 	base   *url.URL
 	client *http.Client
 	now    func() time.Time
+	more   bool
 }
+
+func (l *loki) More() bool { return l.more }
 
 func newLoki(cfg Config) (*loki, error) {
 	u, err := url.Parse(strings.TrimRight(cfg.URL, "/"))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, fmt.Errorf("Loki needs an http(s) address, got %q", cfg.URL)
+		return nil, fmt.Errorf("Loki URL must use http or https, got %q", cfg.URL)
 	}
 	if strings.TrimSpace(cfg.Query) == "" {
-		return nil, fmt.Errorf("Loki needs a LogQL query, such as {app=\"api\"}")
+		return nil, fmt.Errorf("Loki source requires a LogQL query, e.g. {app=\"api\"}")
 	}
-	return &loki{cfg: cfg, base: u, client: &http.Client{Timeout: 30 * time.Second}, now: time.Now}, nil
+	switch {
+	case strings.Contains(cfg.User, ":"):
+		return nil, fmt.Errorf("username cannot contain a colon")
+	case cfg.User != "" && cfg.TokenEnv == "":
+		return nil, fmt.Errorf("username requires a token environment variable")
+	}
+	return &loki{cfg: cfg, base: u, client: &http.Client{Timeout: 30 * time.Second,
+		// The token is for the server named, and goes nowhere else: an
+		// answer that sends the request on is not followed.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("Loki redirected to another URL, which is not followed; enter the direct Loki URL")
+		}}, now: time.Now}, nil
 }
 
 func (l *loki) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, error) {
@@ -63,6 +78,7 @@ func (l *loki) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 		return nil, cursor, err
 	}
 	next := to
+	l.more = full && len(entries) > 0
 	if full && len(entries) > 0 {
 		// More is waiting: go on after the last line read. rangeQuery has
 		// read every line with that line's timestamp.
@@ -116,7 +132,7 @@ func (l *loki) rangeQuery(ctx context.Context, query string, from, to time.Time,
 			return nil, false, err
 		}
 		if len(instant) >= lokiInstant {
-			return nil, false, fmt.Errorf("%d or more lines have the same timestamp (%s): they cannot be read past; narrow the query", lokiInstant, last.Format(time.RFC3339Nano))
+			return nil, false, fmt.Errorf("%d or more log lines share the timestamp %s and cannot be paginated past; narrow the query", lokiInstant, last.Format(time.RFC3339Nano))
 		}
 		out = append(append(out, page...), instant...)
 		from = last.Add(time.Nanosecond)
@@ -141,9 +157,15 @@ func (l *loki) page(ctx context.Context, query string, from, to time.Time, limit
 	if l.cfg.TokenEnv != "" {
 		tok := os.Getenv(l.cfg.TokenEnv)
 		if tok == "" {
-			return nil, fmt.Errorf("environment variable %s, which should hold the token, is empty", l.cfg.TokenEnv)
+			return nil, fmt.Errorf("token environment variable %s is empty", l.cfg.TokenEnv)
 		}
-		req.Header.Set("Authorization", "Bearer "+tok)
+		if l.cfg.User != "" { // as Grafana Cloud takes it: the instance's number and a token
+			req.SetBasicAuth(l.cfg.User, tok)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	} else if l.cfg.User != "" {
+		return nil, fmt.Errorf("username is set without a token environment variable")
 	}
 	if l.cfg.Tenant != "" {
 		req.Header.Set("X-Scope-OrgID", l.cfg.Tenant)
@@ -158,7 +180,7 @@ func (l *loki) page(ctx context.Context, query string, from, to time.Time, limit
 		return nil, err
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("Loki answered %s: %s", resp.Status, strings.TrimSpace(string(body[:min(len(body), 300)])))
+		return nil, fmt.Errorf("Loki returned %s: %s", resp.Status, strings.TrimSpace(string(body[:min(len(body), 300)])))
 	}
 	var r struct {
 		Data struct {
@@ -170,10 +192,10 @@ func (l *loki) page(ctx context.Context, query string, from, to time.Time, limit
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
-		return nil, fmt.Errorf("Loki's answer is not JSON: %w", err)
+		return nil, fmt.Errorf("Loki returned invalid JSON: %w", err)
 	}
 	if r.Data.ResultType != "streams" {
-		return nil, fmt.Errorf("the query gives %q, not log lines: use a log query, not a metric one", r.Data.ResultType)
+		return nil, fmt.Errorf("query returned %q instead of log streams; use a log query, not a metric query", r.Data.ResultType)
 	}
 	var out []logs.Entry
 	for _, s := range r.Data.Result {
