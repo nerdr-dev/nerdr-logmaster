@@ -169,10 +169,10 @@ func (c *Client) Run(ctx context.Context) {
 		if err != nil {
 			c.status = err.Error()
 		} else {
-			c.status = "the connection to nerdr ended"
+			c.status = "connection to nerdr closed"
 		}
 		for id, ch := range c.waiting {
-			ch <- answer{Error: "the connection was lost before nerdr answered", lost: true}
+			ch <- answer{Error: "connection lost before nerdr replied", lost: true}
 			delete(c.waiting, id)
 		}
 		c.mu.Unlock()
@@ -199,7 +199,7 @@ func (c *Client) session(ctx context.Context) error {
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("cannot start %s: %w", c.bin, err)
+		return fmt.Errorf("could not start %s: %w", c.bin, err)
 	}
 	defer cmd.Wait()
 	defer stdin.Close()
@@ -218,14 +218,14 @@ func (c *Client) session(ctx context.Context) error {
 	line, err := r.ReadBytes('\n')
 	silent.Stop()
 	if err != nil {
-		return fail(fmt.Errorf("nerdr api gave no welcome: %w", err))
+		return fail(fmt.Errorf("nerdr api sent no welcome message: %w", err))
 	}
 	var welcome struct {
 		API   int    `json:"api"`
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(line, &welcome); err != nil {
-		return fail(fmt.Errorf("nerdr api's first line is not JSON: %s", strings.TrimSpace(string(line))))
+		return fail(fmt.Errorf("nerdr api sent invalid JSON: %s", strings.TrimSpace(string(line))))
 	}
 	if welcome.Error != "" {
 		return fail(errors.New(welcome.Error))
@@ -361,7 +361,7 @@ func (c *Client) Call(ctx context.Context, op string, params map[string]any, out
 		return ErrNotConnected
 	case <-ctx.Done():
 		forget()
-		return fmt.Errorf("%w: %s was not sent: %v", ErrNotConnected, op, ctx.Err())
+		return fmt.Errorf("%w: could not send %s: %v", ErrNotConnected, op, ctx.Err())
 	}
 	select {
 	case a := <-ch:
@@ -377,6 +377,6 @@ func (c *Client) Call(ctx context.Context, op string, params map[string]any, out
 		return nil
 	case <-ctx.Done():
 		forget()
-		return fmt.Errorf("nerdr did not answer %s: %w", op, ctx.Err())
+		return fmt.Errorf("nerdr did not respond to %s: %w", op, ctx.Err())
 	}
 }

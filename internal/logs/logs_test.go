@@ -303,3 +303,47 @@ func TestRedactEscapedSpaceBeforeValue(t *testing.T) {
 		}
 	}
 }
+
+// A structured logger's message says little; what went wrong is in the
+// error field, and is part of what the error is.
+func TestJSONErrorFieldTellsErrorsApart(t *testing.T) {
+	a := fp("api", `{"level":"error","msg":"request failed","err":"user 4812 not found"}`)
+	b := fp("api", `{"level":"error","msg":"request failed","err":"user 9033 not found"}`)
+	c := fp("api", `{"level":"error","msg":"request failed","error":{"message":"connection refused"}}`)
+	if a != b {
+		t.Fatal("the same error with another ID is another error")
+	}
+	if a == c {
+		t.Fatal("two errors under one message are one error")
+	}
+	// So it is too when the lines carry the stack of where they were logged from.
+	stack := `,"stack":"goroutine 1 [running]:\nmain.handle(...)\n\t/app/handler.go:42 +0x1d\nmain.serve(...)\n\t/app/server.go:17 +0x2a"}`
+	d := fp("api", `{"level":"error","msg":"request failed","err":"disk full"`+stack)
+	f := fp("api", `{"level":"error","msg":"request failed","err":"connection 7 refused"`+stack)
+	g := fp("api", `{"level":"error","msg":"request failed","err":"connection 8 refused"`+stack)
+	if d == f || f != g {
+		t.Fatal("with a stack, the error field does not tell two errors apart, or tells one error apart from itself")
+	}
+	e := Entry{Line: `{"level":"error","msg":"save failed: disk full","error":"disk full"}`}
+	Parse(&e)
+	if e.Message != "save failed: disk full" {
+		t.Fatalf("an error the message already says is said twice: %q", e.Message)
+	}
+	// And such lines too are told apart by the error, with the same stack.
+	h := fp("api", `{"level":"error","msg":"save failed: disk full","error":"disk full"`+stack)
+	i := fp("api", `{"level":"error","msg":"save failed: permission denied","error":"permission denied"`+stack)
+	if h == i {
+		t.Fatal("two errors the message itself says are one error")
+	}
+	// And with no stack, under a message so long that it is cut before the error.
+	long := strings.Repeat("the request could not be carried out ", 20)
+	j := fp("api", `{"level":"error","msg":"`+long+`","err":"disk full"}`)
+	k := fp("api", `{"level":"error","msg":"`+long+`","err":"permission denied"}`)
+	if j == k {
+		t.Fatal("two errors under one long message are one error")
+	}
+	e = Entry{Line: `{"level":"error","error":"disk full"}`}
+	if Parse(&e); e.Message != "disk full" {
+		t.Fatalf("message %q", e.Message)
+	}
+}

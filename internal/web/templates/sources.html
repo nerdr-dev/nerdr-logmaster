@@ -1,11 +1,10 @@
 {{define "title"}}Sources{{end}}
 {{define "content"}}
-<h1>Sources</h1>
-<p class="lead">The places logmaster reads logs from. Each source names the repo where nerdr is to fix its errors.</p>
-<div class="actions" style="margin-bottom:16px"><a href="/sources/new"><button class="primary">Add a source</button></a></div>
+<div class="heading"><h1>Sources</h1><a class="primary" href="/sources/new">+ Add source</a></div>
+<p class="lead">Log sources monitored by logmaster. Each source maps errors to the repos where fixes are made.</p>
 {{if .D.Sources}}
-<table>
-<tr><th>Name</th><th>Reads from</th><th>Repos</th><th>Level</th><th>Last read</th><th>Status</th></tr>
+<div class="scroll" tabindex="0"><table>
+<tr><th>Name</th><th>Location</th><th>Repos</th><th>Level</th><th>Last read</th><th>Status</th><th><span class="sr">Actions</span></th></tr>
 {{range .D.Sources}}
 <tr>
   <td><a href="/sources/{{.ID}}">{{.Name}}</a></td>
@@ -13,12 +12,15 @@
   <td>{{if .RepoLabel}}<span class="chip">label {{.RepoLabel}}</span> {{end}}{{if .RepoMap}}<span class="chip">map</span> {{end}}{{if .Repo}}{{.Repo}}{{else if not (or .RepoLabel .RepoMap)}}<span class="chip warn">not set</span>{{end}}</td>
   <td>{{.MinLevel}}</td>
   <td class="nowrap">{{ago .LastPollAt}}</td>
-  <td>{{if not .Enabled}}<span class="chip">off</span>{{else if .LastError}}<span class="chip bad">error</span><div class="sub">{{.LastError}}</div>{{else if .LastPollAt}}<span class="chip ok">ok</span>{{else}}<span class="chip">waiting</span>{{end}}
-    {{if .Auto}}<span class="chip warn">auto mode allowed</span>{{end}}</td>
+  <td>{{if not .Enabled}}<span class="chip">off</span>{{else if .LastError}}<span class="chip bad">error</span><div class="sub">{{.LastError}}</div>{{else if .Behind}}<span class="chip warn" title="More logs remain to be read; logmaster will keep polling until caught up">{{.Behind}}</span>{{else if .LastPollAt}}<span class="chip ok">ok</span>{{else}}<span class="chip">waiting</span>{{end}}
+    {{if .Auto}}<span class="chip warn">auto mode</span>{{end}}</td>
+  <td class="nowrap"><a class="edit" href="/sources/{{.ID}}" aria-label="Edit {{.Name}}">Edit</a>
+    {{if .Enabled}}<form method="post" action="/sources/{{.ID}}/read" class="inline"><button title="Poll for new logs immediately" aria-label="Read {{.Name}} now">Read now</button></form>{{end}}
+    {{if .Behind}}<form method="post" action="/sources/{{.ID}}/jump" class="inline" onsubmit="return confirm('Skip unread logs for {{.Name}} and start reading from now?')"><button title="Skip unread logs without creating errors">Jump to now</button></form>{{end}}</td>
 </tr>
 {{end}}
-</table>
+</table></div>
 {{else}}
-<div class="empty">No sources yet.</div>
+<div class="empty">No sources configured yet.</div>
 {{end}}
 {{end}}

@@ -4,11 +4,15 @@ package web
 
 import (
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,20 +31,26 @@ var files embed.FS
 type Server struct {
 	Engine *engine.Engine
 	Store  *store.Store
-	pages  map[string]*template.Template
+	// FileDirs are the folders a file source may read in, TokenEnvs the
+	// environment variables that may be sent as tokens, and Hosts the
+	// names the client is reached by besides the machine's own: see
+	// allowed and knownHost. nil is the default of each.
+	FileDirs, TokenEnvs, Hosts []string
+	pages                      map[string]*template.Template
 }
 
 var stateLabels = map[string]string{
-	store.StateNew: "Waiting for triage", store.StateProposed: "Waiting for you", store.StateOther: "Not a code bug",
-	store.StateSuppressed: "Do not fix", store.StateApproved: "On its way to nerdr", store.StateSent: "With nerdr",
-	store.StateMerged: "Fix merged", store.StateFailed: "Sending failed", store.StateClosed: "Tab closed with no fix",
-	store.DispatchPending: "Waiting for nerdr", store.DispatchRequested: "Tab asked for", store.DispatchOpen: "Tab open",
+	store.StateNew: "Waiting for triage", store.StateProposed: "Needs review", store.StateOther: "Not a code bug",
+	store.StateSuppressed: "Do not fix", store.StateApproved: "Pending send", store.StateSent: "In progress",
+	store.StateMerged: "Fixed", store.StateFailed: "Send failed", store.StateClosed: "Closed without fix",
+	store.StateDismissed:  "Dismissed",
+	store.DispatchPending: "Queued", store.DispatchRequested: "Requested", store.DispatchOpen: "Open",
 	store.DispatchDone: "Merged",
 }
 
 var verdictLabels = map[string]string{
 	triage.CodeBug: "Code bug", triage.Operational: "Operational", triage.NotAnError: "Not an error",
-	triage.Unknown: "Unsure", "untriaged": "Not triaged", "": "",
+	triage.Unknown: "Unsure", "untriaged": "Untriaged", "": "",
 }
 
 var funcs = template.FuncMap{
@@ -67,12 +77,46 @@ var funcs = template.FuncMap{
 	"state":   func(s string) string { return stateLabels[s] },
 	"verdict": func(s string) string { return verdictLabels[s] },
 	"clock":   func(t time.Time) string { return t.Format("01-02 15:04:05") },
+	// around gives the address of the logs of a source around a time.
+	"around": func(sourceID, ts int64) template.URL {
+		t := time.Unix(ts, 0)
+		return template.URL("/logs?" + url.Values{"source": {strconv.FormatInt(sourceID, 10)},
+			"from": {t.Add(-2 * time.Minute).Format(timeInput)}, "to": {t.Add(3 * time.Minute).Format(timeInput)}}.Encode())
+	},
+	"spark": spark,
+	// prs reads a dispatch's list of pull requests: repo, address, state, CI.
+	"prs": func(list string) (out [][]string) {
+		for _, l := range strings.Split(list, "\n") {
+			if f := strings.Split(l, "\t"); len(f) == 4 {
+				out = append(out, f)
+			}
+		}
+		return out
+	},
+	"notice": engine.NoticeLabel,
+	"pretty": pretty,
+	"has":    func(list, item string) bool { return slices.Contains(strings.Split(list, ","), item) },
+}
+
+// spark draws how often an error was seen, an hour a bar, the oldest first.
+func spark(hours []int64) template.HTML {
+	top := slices.Max(append([]int64{1}, hours...))
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg class="spark" viewBox="0 0 %d 32" preserveAspectRatio="none" role="img" aria-label="Hourly occurrences">`, len(hours)*4)
+	for i, n := range hours {
+		if n > 0 {
+			h := max(2, int(n*30/top))
+			fmt.Fprintf(&b, `<rect x="%d" y="%d" width="3" height="%d"><title>%d</title></rect>`, i*4, 32-h, h, n)
+		}
+	}
+	b.WriteString(`</svg>`)
+	return template.HTML(b.String())
 }
 
 // Handler gives the web client's routes.
 func (s *Server) Handler() http.Handler {
 	s.pages = map[string]*template.Template{}
-	for _, p := range []string{"incidents", "incident", "logs", "rules", "sources", "source", "settings"} {
+	for _, p := range []string{"incidents", "incident", "logs", "rules", "sources", "source", "settings", "triage"} {
 		s.pages[p] = template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+p+".html"))
 	}
 	mux := http.NewServeMux()
@@ -80,16 +124,28 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.incidents)
 	mux.HandleFunc("GET /incident/{id}", s.incident)
 	mux.HandleFunc("POST /incident/{id}/{action}", s.incidentAction)
+	mux.HandleFunc("POST /incidents/bulk", s.bulk)
+	mux.HandleFunc("POST /rules/{id}/edit", s.ruleEdit)
+	mux.HandleFunc("POST /sources/test", s.sourceTest)
+	mux.HandleFunc("POST /settings/notice", s.noticeTest)
 	mux.HandleFunc("GET /logs", s.logs)
+	mux.HandleFunc("GET /triage", s.triagePage)
 	mux.HandleFunc("GET /rules", s.rules)
 	mux.HandleFunc("POST /rules/{id}/delete", s.ruleDelete)
+	mux.HandleFunc("GET /rules/export", s.rulesExport)
+	mux.HandleFunc("POST /rules/import", s.rulesImport)
 	mux.HandleFunc("GET /sources", s.sources)
 	mux.HandleFunc("GET /sources/{id}", s.sourceEdit)
 	mux.HandleFunc("POST /sources", s.sourceSave)
 	mux.HandleFunc("POST /sources/{id}/delete", s.sourceDelete)
+	mux.HandleFunc("POST /sources/{id}/jump", s.sourceJump)
+	mux.HandleFunc("POST /sources/{id}/read", s.sourceRead)
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /settings/export", s.setupExport)
+	mux.HandleFunc("POST /settings/import", s.setupImport)
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("POST /settings", s.settingsSave)
-	return sameOrigin(mux)
+	return s.knownHost(sameOrigin(mux))
 }
 
 // sameOrigin refuses changes asked for by other sites' pages: the client
@@ -106,7 +162,7 @@ func sameOrigin(next http.Handler) http.Handler {
 				ok = origin == "" || (err == nil && u.Host == r.Host)
 			}
 			if !ok {
-				http.Error(w, "The request came from another site and is refused.", http.StatusForbidden)
+				http.Error(w, "Cross-origin requests are not allowed.", http.StatusForbidden)
 				return
 			}
 		}
@@ -118,11 +174,14 @@ type page struct {
 	Nav       string
 	Msg, Err  string
 	NerdrSet  bool
+	Receiver  string // what takes the tasks: "nerdr" or "task folder"
 	NerdrOK   bool
 	NerdrWhy  string
 	TriageOK  bool
 	TriageWhy string
 	AutoMode  string
+	Failing   int      // sources that are on and cannot be read
+	Problems  []string // what is wrong with what takes the tasks, though it is reached
 	Counts    map[string]int
 	D         any
 }
@@ -130,14 +189,23 @@ type page struct {
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, nav string, data any) {
 	p := page{Nav: nav, Msg: r.URL.Query().Get("msg"), Err: r.URL.Query().Get("err"), D: data,
 		AutoMode: s.Store.Setting(engine.KeyAutoMode, store.DefaultAutoMode), Counts: s.Store.StateCounts()}
-	if s.Engine.Nerdr != nil {
+	p.Receiver = s.Engine.ReceiverName()
+	if s.Engine.NerdrSet() {
 		p.NerdrSet = true
 		p.NerdrOK, p.NerdrWhy = s.Engine.Nerdr.Status()
+		p.Problems = s.Engine.Problems()
+	}
+	if sources, err := s.Store.Sources(); err == nil {
+		for _, src := range sources {
+			if src.Enabled && src.LastError != "" {
+				p.Failing++
+			}
+		}
 	}
 	p.TriageOK, p.TriageWhy = s.Engine.TriageOn()
 	if p.TriageOK {
 		if _, _, _, lastErr, at := s.Store.TriageStats(time.Now()); lastErr != "" && time.Since(time.Unix(at, 0)) < 15*time.Minute {
-			p.TriageOK, p.TriageWhy = false, "the last run failed: "+lastErr
+			p.TriageOK, p.TriageWhy = false, "last run failed: "+lastErr
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -154,8 +222,11 @@ func back(w http.ResponseWriter, r *http.Request, path, msg string, err error) {
 	} else if msg != "" {
 		q.Set("msg", msg)
 	}
-	if len(q) > 0 {
-		path += "?" + q.Encode()
+	if sep := "?"; len(q) > 0 {
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		path += sep + q.Encode()
 	}
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
@@ -171,10 +242,11 @@ var views = []struct {
 	Key, Label string
 	States     []string
 }{
-	{"errors", "Error list", []string{store.StateProposed, store.StateFailed, store.StateClosed}},
+	{"errors", "Needs review", []string{store.StateProposed, store.StateFailed, store.StateClosed}},
 	{"waiting", "Waiting for triage", []string{store.StateNew}},
-	{"nerdr", "With nerdr", []string{store.StateApproved, store.StateSent}},
+	{"nerdr", "In progress", []string{store.StateApproved, store.StateSent}},
 	{"fixed", "Fixed", []string{store.StateMerged}},
+	{"dismissed", "Dismissed", []string{store.StateDismissed}},
 	{"other", "Not a code bug", []string{store.StateOther}},
 	{"suppressed", "Do not fix", []string{store.StateSuppressed}},
 }
@@ -203,21 +275,122 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		}
 		tabs = append(tabs, tab{v.Key, v.Label, n, v.Key == view.Key})
 	}
-	total := 0
-	for _, st := range view.States {
-		total += counts[st]
+	q := r.URL.Query()
+	f := store.Filter{States: view.States, Verdict: q.Get("verdict"), Text: q.Get("q"), Sort: q.Get("sort")}
+	f.SourceID, _ = strconv.ParseInt(q.Get("source"), 10, 64)
+	// The filter goes with every link of the page: to another list, to
+	// another page of this one, and back here after an action.
+	keep := url.Values{}
+	for _, k := range []string{"q", "source", "verdict", "sort"} {
+		if v := strings.TrimSpace(q.Get(k)); v != "" && (k != "source" || v != "0") {
+			keep.Set(k, v)
+		}
 	}
+	filter := ""
+	if len(keep) > 0 {
+		filter = "&" + keep.Encode()
+	}
+	page, _ := strconv.Atoi(q.Get("page"))
+	page = max(page, 1)
+	incs, total, err := s.Store.Find(f, pageSize, (page-1)*pageSize)
 	pages := max(1, (total+pageSize-1)/pageSize)
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	page = min(max(page, 1), pages)
-	incs, err := s.Store.Incidents(view.States, pageSize, (page-1)*pageSize)
+	if err == nil && page > pages { // the list grew shorter: its last page
+		page = pages
+		incs, total, err = s.Store.Find(f, pageSize, (page-1)*pageSize)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	sources, _ := s.Store.Sources()
-	s.render(w, r, "incidents", "errors", map[string]any{"Tabs": tabs, "View": view.Key, "Incidents": incs, "NoSources": len(sources) == 0,
-		"Page": page, "Pages": pages, "Prev": page - 1, "Next": page + 1})
+	d := map[string]any{"Tabs": tabs, "View": view.Key, "Incidents": incs, "NoSources": len(sources) == 0, "Sources": sources,
+		"Page": page, "Pages": pages, "Prev": page - 1, "Next": page + 1, "Total": total,
+		"F": f, "Filter": template.URL(filter), "Filtered": len(keep) > 0, "Here": "view=" + view.Key + filter + "&page=" + strconv.Itoa(page),
+		// What a person can decide on can be decided on many at a time.
+		"Bulk": view.Key == "errors" || view.Key == "waiting" || view.Key == "other"}
+	// Where a fix is or was under way, its pull request is shown in the list.
+	var ids []int64
+	if view.Key == "nerdr" || view.Key == "errors" || view.Key == "fixed" {
+		for _, inc := range incs {
+			ids = append(ids, inc.ID)
+		}
+	}
+	d["Dispatch"] = s.Store.LatestDispatches(ids)
+	s.render(w, r, "incidents", "errors", d)
+}
+
+// bulk does one thing to all the errors ticked in a list.
+func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	here := "/?" + r.PostForm.Get("here")
+	var ids []int64
+	for _, v := range r.PostForm["id"] {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			ids = append(ids, n)
+		}
+	}
+	if len(ids) == 0 {
+		back(w, r, here, "", errors.New("select at least one error"))
+		return
+	}
+	done, failed, what := 0, 0, ""
+	var err error
+	switch r.PostForm.Get("action") {
+	case "reject":
+		reason := strings.TrimSpace(r.PostForm.Get("reason"))
+		if reason == "" {
+			err = errors.New("enter a reason not to fix these errors")
+			break
+		}
+		done, err = s.Store.RejectMany(ids, reason, false, 0)
+		what = "rejected and added to the do-not-fix list"
+	case "dismiss", "resolve", "retriage":
+		do := map[string]func(int64) error{"dismiss": s.Store.Dismiss, "resolve": s.Store.Resolve,
+			"retriage": func(id int64) error {
+				err := s.Store.SetState(id, store.StateNew, store.StateProposed, store.StateOther)
+				if err == nil {
+					s.Store.ClearTriageWait(id)
+				}
+				return err
+			}}[r.PostForm.Get("action")]
+		what = map[string]string{"dismiss": "dismissed", "resolve": "marked as fixed", "retriage": "queued for retriage"}[r.PostForm.Get("action")]
+		for _, id := range ids {
+			switch e := do(id); {
+			case e == nil:
+				done++
+			case !errors.Is(e, store.ErrState):
+				if failed++; err == nil {
+					err = e
+				}
+			}
+		}
+	default:
+		err = errors.New("choose an action to apply")
+	}
+	msg, err := bulkAnswer(r.PostForm.Get("action"), what, done, failed, len(ids), err)
+	back(w, r, here, msg, err)
+}
+
+// bulkAnswer says what came of doing one thing to many errors. Each is
+// done by itself, so when some failed, the answer is the error together
+// with how many it was done to: those are done, and the user is to know.
+func bulkAnswer(action, what string, done, failed, all int, err error) (string, error) {
+	if what == "" {
+		return "", err // nothing was tried
+	}
+	if failed > 0 {
+		return "", fmt.Errorf("%d of %d errors %s; %d failed: %w", done, all, what, failed, err)
+	}
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case done == all:
+		return fmt.Sprintf("%d errors %s.", done, what), nil
+	case action == "retriage":
+		return fmt.Sprintf("%d of %d errors %s. The rest were skipped (only errors needing review or marked not a code bug can be retriaged).", done, all, what), nil
+	}
+	return fmt.Sprintf("%d of %d errors %s. The rest cannot perform this action in their current state.", done, all, what), nil
 }
 
 func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
@@ -229,13 +402,17 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 	src, _ := s.Store.Source(inc.SourceID)
 	samples, _ := s.Store.Samples(inc.ID)
 	dispatches, _ := s.Store.Dispatches(inc.ID)
-	d := map[string]any{"I": inc, "Src": src, "Samples": samples, "Dispatches": dispatches}
+	d := map[string]any{"I": inc, "Src": src, "Samples": samples, "Dispatches": dispatches, "Hours": s.Store.Hours(inc.ID, 48),
+		"To": s.Engine.ReceiverName()}
 	switch inc.State {
 	case store.StateNew, store.StateProposed, store.StateOther, store.StateFailed, store.StateClosed:
 		d["Decidable"] = true
-		d["Task"] = s.Engine.BuildTask(inc, src)
-		repos, from := engine.ReposFor(inc, src)
-		d["Repos"], d["ReposFrom"], d["Known"] = strings.Join(repos, ", "), from, s.Engine.Repos(r.Context())
+		// All of one receiver, read with it held still: what the page
+		// says the task goes to is what the form is bound to.
+		seen := s.Engine.ReposSeen(r.Context(), inc, src)
+		d["Task"], d["To"], d["CanSend"] = seen.Task, seen.To, seen.CanSend
+		d["Repos"], d["ReposFrom"], d["Known"], d["Folder"] = strings.Join(seen.Repos, ", "), seen.From, seen.Known, seen.Folder
+		d["AutoMode"], d["AutoWhy"] = s.Engine.AutoWhy(inc, src)
 		d["Agent"] = s.Store.Setting(engine.KeyNerdrAgent, "")
 		d["Review"] = s.Store.Setting(engine.KeyNerdrReview, "0") == "1"
 	}
@@ -252,43 +429,89 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "incident", "errors", d)
 }
 
+// maxActionForm is the most a form of an error's page may be: a task
+// text, however long, is far less.
+const maxActionForm = 4 << 20
+
 func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	n := id(r)
 	here := fmt.Sprintf("/incident/%d", n)
 	var err error
 	msg := ""
+	// "And the next": where to go when it is done, found while the error
+	// is still in the list.
+	// The form is read first, and whole: one cut short would have the
+	// error approved with nothing of what the page said, not the repos
+	// chosen, not the task as it was changed, not the receiver it saw.
+	r.Body = http.MaxBytesReader(w, r.Body, maxActionForm)
+	if perr := r.ParseForm(); perr != nil {
+		back(w, r, here, "", errors.New("could not read the full form submission; nothing was changed. It may be too large or was interrupted—please try again"))
+		return
+	}
+	next := ""
+	if r.FormValue("then") == "next" {
+		next = s.nextAfter(n)
+	}
 	switch r.PathValue("action") {
 	case "approve":
-		err = s.Engine.Approve(n, "user", r.FormValue("task"), r.FormValue("repos"))
-		msg = "Approved. The error is sent to nerdr."
+		if _, bound := r.Form["folder"]; bound { // the page says which nerdr its repos were of
+			err = s.Engine.ApproveFor(n, "user", r.FormValue("task"), r.FormValue("repos"), r.FormValue("folder"))
+		} else {
+			err = s.Engine.Approve(n, "user", r.FormValue("task"), r.FormValue("repos"))
+		}
+		if msg = "Approved and queued for nerdr."; s.Engine.ReceiverName() != "nerdr" {
+			msg = "Approved and queued for the task folder."
+		}
+	case "takeback":
+		err = s.Engine.TakeBack(n)
+		msg = "Send cancelled. The error is back in Needs review."
 	case "reject":
 		reason := strings.TrimSpace(r.FormValue("reason"))
 		if reason == "" {
-			err = errors.New("say why the error is not to be fixed: the reason is what the agent and you read later")
+			err = errors.New("enter a reason not to fix this error")
 			break
 		}
 		var expires int64
-		if days, _ := strconv.Atoi(r.FormValue("days")); days > 0 {
-			expires = time.Now().Add(time.Duration(days) * 24 * time.Hour).Unix()
+		if expires, err = expiry(r.FormValue("days"), true); err != nil {
+			break
 		}
 		err = s.Store.Reject(n, reason, r.FormValue("scope") == "all", expires)
-		msg = "Rejected. The error is now in the do-not-fix list."
+		msg = "Rejected and added to the do-not-fix list."
 	case "merge":
 		ruleID, _ := strconv.ParseInt(r.FormValue("rule"), 10, 64)
 		err = s.Store.AddToRule(n, ruleID)
 		msg = "Added to the rule."
 	case "retriage":
-		err = s.Store.SetState(n, store.StateNew, store.StateProposed, store.StateOther)
-		msg = "The error is triaged again."
+		if err = s.Store.SetState(n, store.StateNew, store.StateProposed, store.StateOther); err == nil {
+			s.Store.ClearTriageWait(n) // asked for by a person: not behind an earlier failure
+		}
+		msg = "Queued for retriage."
 	case "promote":
 		err = s.Store.SetState(n, store.StateProposed, store.StateOther)
-		msg = "Moved to the error list."
+		msg = "Moved to Needs review."
+	case "reopen":
+		err = s.Store.Reopen(n)
+		msg = "Reopened and queued for triage."
+	case "resolve":
+		err = s.Store.Resolve(n)
+		msg = "Marked as fixed. It will reopen as a regression if seen again after the rollout cooldown."
+	case "dismiss":
+		err = s.Store.Dismiss(n)
+		msg = "Dismissed. It will reopen if seen again."
 	default:
 		http.NotFound(w, r)
 		return
 	}
 	if errors.Is(err, store.ErrState) {
-		err = errors.New("the error has changed state already, so this cannot be done now")
+		err = errors.New("this error's state has already changed, so this action is no longer valid")
+	}
+	if err == nil && next != "" {
+		here = next
+		if next != "/" {
+			msg += " Showing the next error."
+		} else {
+			msg += " That was the last error in the list."
+		}
 	}
 	back(w, r, here, msg, err)
 }
@@ -308,8 +531,14 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	if t, err := time.ParseInLocation(timeInput, q.Get("to"), time.Local); err == nil {
 		to = t
 	}
+	// A stretch chosen at a click is that long back from now.
+	for _, sp := range spans {
+		if sp.Key == q.Get("span") {
+			from, to = now.Add(-sp.D), now.Add(time.Minute)
+		}
+	}
 	srcID, _ := strconv.ParseInt(q.Get("source"), 10, 64)
-	d := map[string]any{"Sources": sources, "Source": srcID, "From": from.Format(timeInput), "To": to.Format(timeInput),
+	d := map[string]any{"Spans": spans, "Sources": sources, "Source": srcID, "From": from.Format(timeInput), "To": to.Format(timeInput),
 		"Contains": q.Get("text"), "Level": q.Get("level"), "Raw": q.Get("logql")}
 	if srcID != 0 {
 		const limit = 500
@@ -338,19 +567,165 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "rules", "rules", map[string]any{"Rules": rules, "Now": time.Now().Unix()})
 }
 
+// expiry gives the time a rule runs out, in so many days from now; 0,
+// never, for none given when that may be. A number that is none, or of
+// more days than a rule can be given, is refused, not taken as another:
+// a rule that runs out before it was meant to lets its errors through.
+func expiry(days string, orNever bool) (int64, error) {
+	days = strings.TrimSpace(days)
+	if orNever && (days == "" || days == "0") {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(days)
+	if err != nil || n <= 0 || n > store.MaxRetainDays {
+		return 0, fmt.Errorf("expiration must be between 1 and %d days", store.MaxRetainDays)
+	}
+	return time.Now().Unix() + int64(n)*86400, nil
+}
+
+// triagePage shows what the triage agent works on, what waits for it and
+// what it has said. It changes nothing.
+func (s *Server) triagePage(w http.ResponseWriter, r *http.Request) {
+	on, why := s.Engine.TriageOn()
+	queue, total, failed, err := s.Engine.TriageQueue(25)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	runs, err := s.Store.TriageRuns(50)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	y, m, d := time.Now().Date()
+	today, in, out, _, _ := s.Store.TriageStats(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
+	daily := s.Store.SettingInt(engine.KeyTriageDaily, 200)
+	s.render(w, r, "triage", "triage", map[string]any{"On": on, "Why": why, "Now": s.Engine.TriageNow(), "Queue": queue, "Waiting": total, "Failed": failed, "Runs50": runs,
+		"Runs": today, "Daily": daily, "Spent": today >= daily, "Tokens": in + out,
+		"Agent": strings.TrimSpace(s.Store.Setting(engine.KeyTriageAgent, triage.DefaultAgent) + " " + s.Store.Setting(engine.KeyTriageModel, ""))})
+}
+
+// rulesExport gives the do-not-fix list as a file, for another logmaster.
+func (s *Server) rulesExport(w http.ResponseWriter, r *http.Request) {
+	file, err := s.Store.ExportRules()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	body, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="logmaster-do-not-fix-`+time.Now().Format("2006-01-02")+`.json"`)
+	w.Write(append(body, '\n'))
+}
+
+// maxRuleFile is how large a file of rules may be.
+const maxRuleFile = 32 << 20
+
+// rulesImport takes in a file of rules another logmaster gave.
+func (s *Server) rulesImport(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRuleFile+1<<16)
+	upload, _, err := r.FormFile("file")
+	if err != nil {
+		back(w, r, "/rules", "", errors.New("choose a rules file to import (max 32 MB)"))
+		return
+	}
+	defer upload.Close()
+	var file store.RuleFile
+	dec := json.NewDecoder(io.LimitReader(upload, maxRuleFile))
+	if err := dec.Decode(&file); err != nil {
+		back(w, r, "/rules", "", errors.New("could not parse file as a logmaster rules file"))
+		return
+	}
+	res, err := s.Store.ImportRules(file)
+	if err != nil {
+		back(w, r, "/rules", "", err)
+		return
+	}
+	msg := fmt.Sprintf("Imported %d rules.", res.Added)
+	if res.Known > 0 {
+		msg += fmt.Sprintf(" %d already existed.", res.Known)
+	}
+	if res.Expired > 0 {
+		msg += fmt.Sprintf(" %d expired rules skipped.", res.Expired)
+	}
+	if res.Widened > 0 {
+		msg += fmt.Sprintf(" %d matched no source name here and now apply to all sources.", res.Widened)
+	}
+	if res.Suppress > 0 {
+		msg += fmt.Sprintf(" %d open errors are now suppressed.", res.Suppress)
+	}
+	back(w, r, "/rules", msg, nil)
+}
+
+func (s *Server) ruleEdit(w http.ResponseWriter, r *http.Request) {
+	reason := strings.TrimSpace(r.FormValue("reason"))
+	if reason == "" {
+		back(w, r, "/rules", "", errors.New("enter a reason for this rule"))
+		return
+	}
+	var expires int64
+	keep := false
+	switch r.FormValue("expiry") {
+	case "never":
+	case "days":
+		var err error
+		if expires, err = expiry(r.FormValue("days"), false); err != nil {
+			back(w, r, "/rules", "", err)
+			return
+		}
+	default: // as it is, read where it is changed
+		keep = true
+	}
+	back(w, r, "/rules", "Rule updated.", s.Store.UpdateRule(id(r), reason, expires, keep))
+}
+
 func (s *Server) ruleDelete(w http.ResponseWriter, r *http.Request) {
-	back(w, r, "/rules", "The rule is deleted. The errors it covered are triaged again.", s.Store.DeleteRule(id(r)))
+	back(w, r, "/rules", "Rule deleted. Affected errors have been queued for retriage.", s.Store.DeleteRule(id(r)))
 }
 
 // ---- sources ----
 
 func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
+	type row struct {
+		store.Source
+		Behind string // how far its reading is behind, when that is more than it should be
+	}
 	sources, _ := s.Store.Sources()
-	s.render(w, r, "sources", "sources", map[string]any{"Sources": sources})
+	rows := make([]row, len(sources))
+	for i, src := range sources {
+		rows[i].Source = src
+		if !src.Enabled || src.Cursor == "" {
+			continue
+		}
+		// As a poll opens it: within the folder file sources are held to.
+		lag, unread := source.Lag(source.Config{Kind: src.Kind, URL: src.URL, Dirs: s.Engine.FileDirs}, src.Cursor)
+		// Behind is more than the wait between two reads explains.
+		switch wait := time.Duration(2*max(src.PollSeconds, 5))*time.Second + 2*time.Minute; {
+		case lag > wait && lag < 2*time.Hour:
+			rows[i].Behind = fmt.Sprintf("%d min behind", int(lag.Minutes()))
+		case lag > wait:
+			rows[i].Behind = fmt.Sprintf("%d h behind", int(lag.Hours()))
+		case unread > 64<<20:
+			rows[i].Behind = fmt.Sprintf("%d MB unread", unread>>20)
+		}
+	}
+	s.render(w, r, "sources", "sources", map[string]any{"Sources": rows})
 }
 
+// defaultPollSeconds is how often a new source is read until the user
+// says otherwise: every five minutes. An error is seldom so urgent that
+// it cannot wait that long, and each read asks the log server for all
+// that was logged since the last.
+const defaultPollSeconds = 300
+
 func (s *Server) sourceEdit(w http.ResponseWriter, r *http.Request) {
-	src := store.Source{Kind: "loki", MinLevel: "error", PollSeconds: 30, Enabled: true, Auto: true}
+	// Auto mode is for the user to allow, when the source is seen to
+	// name the right repos: a new one sends nothing by itself.
+	src := store.Source{Kind: "loki", MinLevel: "error", PollSeconds: defaultPollSeconds, Enabled: true}
 	if r.PathValue("id") != "new" {
 		var err error
 		if src, err = s.Store.Source(id(r)); err != nil {
@@ -358,31 +733,51 @@ func (s *Server) sourceEdit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.render(w, r, "source", "sources", map[string]any{"S": src, "Repos": s.Engine.Repos(r.Context()),
+	s.render(w, r, "source", "sources", map[string]any{"S": src, "Repos": s.Engine.Repos(r.Context()), "To": s.Engine.ReceiverName(), "CanSend": s.Engine.NerdrSet(),
 		"DefaultTemplate": s.Store.Setting(engine.KeyTaskTemplate, engine.DefaultTaskTemplate)})
 }
 
-func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
+// formSource reads the source of a form, and says what is wrong with it.
+func formSource(r *http.Request) (store.Source, error) {
 	f := func(k string) string { return strings.TrimSpace(r.FormValue(k)) }
-	src := store.Source{Name: f("name"), Kind: f("kind"), URL: f("url"), Query: f("query"), TokenEnv: f("token_env"), Tenant: f("tenant"),
+	src := store.Source{Name: f("name"), Kind: f("kind"), URL: f("url"), Query: f("query"), TokenEnv: f("token_env"), User: f("auth_user"), Tenant: f("tenant"),
 		ServiceLabel: f("service_label"), Repo: f("repo"), RepoLabel: f("repo_label"),
 		RepoMap: strings.TrimSpace(strings.ReplaceAll(r.FormValue("repo_map"), "\r\n", "\n")), MinLevel: f("min_level"), Enabled: f("enabled") == "1", Auto: f("auto") == "1",
-		TaskTemplate: strings.TrimSpace(strings.ReplaceAll(r.FormValue("task_template"), "\r\n", "\n"))}
+		TaskTemplate: strings.TrimSpace(strings.ReplaceAll(r.FormValue("task_template"), "\r\n", "\n")),
+		Ignore:       strings.TrimSpace(strings.ReplaceAll(r.FormValue("ignore"), "\r\n", "\n"))}
 	src.ID, _ = strconv.ParseInt(f("id"), 10, 64)
-	src.PollSeconds, _ = strconv.Atoi(f("poll_seconds"))
-	src.PollSeconds = max(src.PollSeconds, 5)
-	here := "/sources/new"
-	if src.ID != 0 {
-		here = fmt.Sprintf("/sources/%d", src.ID)
+	// With none said, as often as a new source is: an emptied field is
+	// not a wish for the most often there is.
+	if src.PollSeconds = defaultPollSeconds; f("poll_seconds") != "" {
+		src.PollSeconds, _ = strconv.Atoi(f("poll_seconds"))
 	}
+	src.MaxBehindHours, _ = strconv.Atoi(f("max_behind_hours"))
+	return src, checkSource(&src)
+}
+
+// checkSource says what is wrong with a source, from a form or a file,
+// and puts what it can right.
+func checkSource(src *store.Source) error {
+	src.PollSeconds = max(src.PollSeconds, 5)
 	var err error
 	switch {
 	case src.Name == "":
-		err = errors.New("the source needs a name")
+		err = errors.New("enter a name for the source")
 	case src.MinLevel != "warn" && src.MinLevel != "error" && src.MinLevel != "fatal":
-		err = errors.New("unknown level")
+		err = errors.New("invalid log level")
+	case src.MaxBehindHours < 0 || src.MaxBehindHours > 24*365:
+		err = errors.New("max lookback must be between 0 and 8760 hours (0 disables the limit)")
 	default:
-		_, err = source.New(source.Config{Kind: src.Kind, URL: src.URL, Query: src.Query})
+		_, err = source.New(source.Config{Kind: src.Kind, URL: src.URL, Query: src.Query, TokenEnv: src.TokenEnv, User: src.User})
+		// A password in the address would be stored here, shown in the
+		// lists and written to a setup file.
+		if u, perr := url.Parse(src.URL); err == nil && src.Kind == "loki" && perr == nil && u.User != nil {
+			err = errors.New("do not include a username or password in the URL; set the token environment variable and username fields below")
+		} else if err == nil && src.Kind == "loki" && perr == nil && !source.Bare(src.URL) {
+			// Nor what stands after a ? or a #: a token may, and Loki
+			// is not sent it anyway.
+			err = errors.New("the Loki URL cannot contain ? or #; enter only the base URL, and put tokens in an environment variable")
+		}
 	}
 	if err == nil {
 		var repos []string
@@ -392,49 +787,115 @@ func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil {
+		err = engine.CheckIgnore(src.Ignore)
+	}
+	return err
+}
+
+// sourceTest reads the last hour of the source in the form, saved or
+// not, and shows what would be made of it. Nothing is stored or sent.
+func (s *Server) sourceTest(w http.ResponseWriter, r *http.Request) {
+	src, err := formSource(r)
+	if err == nil {
+		err = s.allowed(src) // the test reads too
+	}
+	d := map[string]any{"S": src, "Repos": s.Engine.Repos(r.Context()), "Tried": true, "To": s.Engine.ReceiverName(), "CanSend": s.Engine.NerdrSet(),
+		"DefaultTemplate": s.Store.Setting(engine.KeyTaskTemplate, engine.DefaultTaskTemplate)}
+	if err == nil {
+		// The version of the stored source goes with it, should it be saved from this page.
+		if old, e := s.Store.Source(src.ID); e == nil {
+			src.Version = old.Version
+		}
+		var p engine.Preview
+		if p, err = s.Engine.Try(r.Context(), src); err == nil {
+			d["Preview"] = p
+		}
+	}
+	if err != nil {
+		d["TryError"] = err.Error()
+	}
+	s.render(w, r, "source", "sources", d)
+}
+
+func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
+	src, err := formSource(r)
+	here := "/sources/new"
+	if src.ID != 0 {
+		here = fmt.Sprintf("/sources/%d", src.ID)
+	}
+	if err == nil {
+		err = s.allowed(src)
+	}
+	if err == nil {
 		if _, err = s.Store.SaveSource(src); err != nil && strings.Contains(err.Error(), "UNIQUE") {
-			err = fmt.Errorf("there is a source named %q already", src.Name)
+			err = fmt.Errorf("a source named %q already exists", src.Name)
 		}
 	}
 	if err != nil {
 		back(w, r, here, "", err)
 		return
 	}
-	back(w, r, "/sources", "The source is saved.", nil)
+	back(w, r, "/sources", "Source saved.", nil)
 }
 
 func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
-	back(w, r, "/sources", "The source and its errors are deleted.", s.Store.DeleteSource(id(r)))
+	back(w, r, "/sources", "Source and its errors deleted.", s.Store.DeleteSource(id(r)))
 }
 
 // ---- settings ----
 
 var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview, engine.KeyAutoMode,
-	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageDaily, engine.KeyCooldownHours}
+	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageDaily, engine.KeyCooldownHours,
+	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
 
 var settingDefaults = map[string]string{
+	engine.KeyReceiver: "nerdr", engine.KeyTaskLookup: "0",
 	engine.KeyTaskTemplate: engine.DefaultTaskTemplate, engine.KeyNerdrReview: "0", engine.KeyAutoMode: store.DefaultAutoMode, engine.KeyAutoMaxOpen: "3",
 	engine.KeyAutoPerHour: "3", engine.KeyTriageEnabled: "1", engine.KeyTriageAgent: triage.DefaultAgent, engine.KeyTriageDaily: "200",
-	engine.KeyCooldownHours: "24",
+	engine.KeyCooldownHours: "24", engine.KeyAutoMinLevel: store.DefaultAutoMinLevel, engine.KeyAutoMinCount: "1", engine.KeyRetainDays: "0",
+	engine.KeyNotifyFormat: "json", engine.KeyNotifyEvents: engine.DefaultNotifyEvents,
 }
 
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
-	v := map[string]string{}
+	// All at one time: a form with some as they were and some as another
+	// tab just saved them would save that mix.
+	defs := map[string]string{}
 	for _, k := range settingKeys {
-		v[k] = s.Store.Setting(k, settingDefaults[k])
+		defs[k] = settingDefaults[k]
+	}
+	v, err := s.Store.SettingsStrict(defs)
+	if err != nil {
+		http.Error(w, "could not read settings: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
 	y, m, d := time.Now().Date()
 	runs, in, out, _, _ := s.Store.TriageStats(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
-	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents, "WithTools": triage.WithTools})
+	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents, "WithTools": triage.WithTools,
+		"NoticeKinds": engine.NoticeKinds, "FixedNerdrFolder": s.Engine.FixedNerdrFolder})
 }
 
 func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
+	values, err := s.checkSettings(r.PostForm)
+	if err != nil {
+		back(w, r, "/settings", "", err)
+		return
+	}
+	if err := s.Engine.SaveSettings(values); err != nil {
+		back(w, r, "/settings", "", err)
+		return
+	}
+	back(w, r, "/settings", "Settings saved.", nil)
+}
+
+// checkSettings reads the settings of a form and says what is wrong
+// with them. Nothing is stored.
+func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 	// All of it is checked before any of it is stored: a form refused for
 	// one field must not have turned auto mode on with another.
 	values := map[string]string{}
 	for _, k := range settingKeys {
-		v := strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get(k), "\r\n", "\n"))
+		v := strings.TrimSpace(strings.ReplaceAll(form.Get(k), "\r\n", "\n"))
 		switch k {
 		case engine.KeyNerdrReview, engine.KeyTriageEnabled: // checkboxes: absent is off
 			if v != "1" {
@@ -444,10 +905,79 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 			if v != "on" && v != "shadow" {
 				v = "off"
 			}
+		case engine.KeyAutoMinCount, engine.KeyRetainDays:
+			if v == "" { // a form from before these were there
+				v = settingDefaults[k]
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("%q is not a valid non-negative number", v)
+			}
+			if k == engine.KeyRetainDays && n > store.MaxRetainDays {
+				return nil, fmt.Errorf("retention cannot exceed %d days (use 0 to keep indefinitely)", store.MaxRetainDays)
+			}
+		case engine.KeyReceiver:
+			if s.Engine.FixedNerdrFolder != "" {
+				v = s.Store.Setting(k, "nerdr")
+			} else if v != "files" && v != "none" {
+				v = "nerdr"
+			}
+		case engine.KeyTaskLookup: // a checkbox: absent is off
+			if s.Engine.FixedNerdrFolder != "" {
+				v = s.Store.Setting(k, "0") // the form has no such box then: what is stored stays
+			} else if v != "1" {
+				v = "0"
+			}
+		case engine.KeyTaskDir:
+			if s.Engine.FixedNerdrFolder != "" {
+				v = s.Store.Setting(k, "")
+			} else if form.Get(engine.KeyReceiver) != "files" {
+				// not what is chosen: kept as it is
+			} else if dir := engine.ExpandHome(v); v != "" && !filepath.IsAbs(dir) {
+				return nil, errors.New("enter the full path to the task folder")
+			} else if v == "" {
+				return nil, errors.New("enter the path to the task folder")
+			}
+		case engine.KeyNerdrFolder:
+			// It is tried now: a folder that is none would only show
+			// later, as a nerdr that is never reached.
+			// Only when it is nerdr the tasks go to: the form sends the
+			// folder with it whatever is chosen, and one that is gone
+			// must not stand in the way of choosing something else.
+			if s.Engine.FixedNerdrFolder != "" {
+				v = s.Store.Setting(k, "") // the form's field is off: what is stored stays
+			} else if to := form.Get(engine.KeyReceiver); v != "" && to != "files" && to != "none" {
+				dir := engine.ExpandHome(v)
+				if info, err := os.Stat(dir); !filepath.IsAbs(dir) || err != nil || !info.IsDir() {
+					return nil, errors.New("nerdr folder does not exist on this host; enter the full path nerdr was started in")
+				}
+			}
+		case engine.KeyAutoMinLevel:
+			if v != "warn" && v != "fatal" {
+				v = store.DefaultAutoMinLevel
+			}
+		case engine.KeyNotifyFormat:
+			if v != "text" {
+				v = "json"
+			}
+		case engine.KeyNotifyEvents: // a checkbox each
+			var kinds []string
+			for _, kind := range engine.NoticeKinds {
+				if slices.Contains(form["notify_event"], kind) {
+					kinds = append(kinds, kind)
+				}
+			}
+			v = strings.Join(kinds, ",")
+		case engine.KeyNotifyURL, engine.KeyPublicURL:
+			// The address is not said back: a webhook's is often a secret,
+			// and the message goes into the address of the next page.
+			if u, err := url.Parse(v); v != "" && (err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https")) {
+				what := map[string]string{engine.KeyNotifyURL: "webhook URL", engine.KeyPublicURL: "public URL"}[k]
+				return nil, errors.New(what + " must be a valid http(s) URL")
+			}
 		case engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageDaily, engine.KeyCooldownHours:
 			if n, err := strconv.Atoi(v); err != nil || n < 0 {
-				back(w, r, "/settings", "", fmt.Errorf("%q is not a number", v))
-				return
+				return nil, fmt.Errorf("%q is not a valid non-negative number", v)
 			}
 		case engine.KeyTriageAgent:
 			if !slices.Contains(triage.Agents, v) {
@@ -460,9 +990,10 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		}
 		values[k] = v
 	}
-	if err := s.Store.SetSettings(values); err != nil {
-		back(w, r, "/settings", "", err)
-		return
-	}
-	back(w, r, "/settings", "The settings are saved.", nil)
+	return values, nil
+}
+
+// noticeTest sends a notice that says nothing, to see that the webhook takes it.
+func (s *Server) noticeTest(w http.ResponseWriter, r *http.Request) {
+	back(w, r, "/settings", "Test notification sent.", s.Engine.TestNotice(r.Context()))
 }

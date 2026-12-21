@@ -55,17 +55,43 @@ func defaultDB(home string) (string, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return path, nil
 	}
-	return "", fmt.Errorf("the database from before the rename may be at %s, and that cannot be seen: %w. Name the database with -db", old, err)
+	return "", fmt.Errorf("cannot check legacy database at %s: %w (specify a database with -db)", old, err)
+}
+
+// list reads a flag that names several things, comma separated; nil for
+// none named, which leaves the default.
+func list(v string) []string {
+	var out []string
+	for _, x := range strings.Split(v, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func main() {
 	home, _ := os.UserHomeDir()
-	listen := flag.String("listen", env("LOGMASTER_LISTEN", "127.0.0.1:8377"), "address the web client is served on")
-	dbPath := flag.String("db", env("LOGMASTER_DB", ""), "the database file (default ~/.local/share/logmaster/logmaster.db)")
-	folder := flag.String("nerdr-folder", env("LOGMASTER_NERDR_FOLDER", ""), "the folder nerdr runs for; without it nothing can be sent to nerdr")
-	bin := flag.String("nerdr-bin", env("LOGMASTER_NERDR_BIN", "nerdr"), "the nerdr command")
-	noTriage := flag.Bool("no-triage", false, "never run an agent to judge errors: every new error goes to the error list unjudged")
-	sandbox := flag.String("triage-sandbox", env("LOGMASTER_TRIAGE_SANDBOX", ""), "a command the triage agent is started through, such as \"my-sandbox --\": your own sandbox round it")
+	// "logmaster doctor" and "logmaster backup FILE" take the same flags
+	// as the program does, after the word.
+	command := ""
+	if len(os.Args) > 1 && (os.Args[1] == "doctor" || os.Args[1] == "backup") {
+		command = os.Args[1]
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+	}
+	listen := flag.String("listen", env("LOGMASTER_LISTEN", "127.0.0.1:8377"), "address for the web UI")
+	dbPath := flag.String("db", env("LOGMASTER_DB", ""), "database file path (default ~/.local/share/logmaster/logmaster.db)")
+	folder := flag.String("nerdr-folder", env("LOGMASTER_NERDR_FOLDER", ""), "nerdr workspace folder (defaults to the value in Settings)")
+	bin := flag.String("nerdr-bin", env("LOGMASTER_NERDR_BIN", "nerdr"), "path to the nerdr binary")
+	noTriage := flag.Bool("no-triage", false, "disable automatic triage; send all new errors straight to Needs review")
+	sandbox := flag.String("triage-sandbox", env("LOGMASTER_TRIAGE_SANDBOX", ""), "command prefix to sandbox the triage agent (e.g. \"my-sandbox --\")")
+	fileDirs := flag.String("allow-file-dir", env("LOGMASTER_ALLOW_FILE_DIR", ""), "comma-separated folders file sources may read from (default "+strings.Join(web.DefaultFileDirs, ",")+"); use * for any")
+	tokenEnvs := flag.String("allow-token-env", env("LOGMASTER_ALLOW_TOKEN_ENV", ""), "comma-separated environment variables allowed as source tokens: NAME or NAME=host (default: "+web.DefaultTokenPrefix+"*); use * for any")
+	hosts := flag.String("allow-host", env("LOGMASTER_ALLOW_HOST", ""), "comma-separated additional hostnames allowed to access the web UI (besides localhost, this hostname, and IP addresses)")
+	flag.Usage = func() {
+		fmt.Fprint(flag.CommandLine.Output(), "logmaster [flags]              start the server\nlogmaster doctor [flags]       check configuration and dependencies\nlogmaster backup [flags] FILE  write a consistent copy of the database to FILE\n")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if *dbPath == "" {
 		path, err := defaultDB(home)
@@ -77,13 +103,81 @@ func main() {
 	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := run(log, *listen, *dbPath, *folder, *bin, strings.Fields(*sandbox), *noTriage); err != nil {
+	switch command {
+	case "doctor":
+		os.Exit(doctor(*dbPath, *folder, *bin, strings.Fields(*sandbox), *noTriage, fileDirsOr(list(*fileDirs))))
+	case "backup":
+		if flag.NArg() != 1 {
+			fmt.Fprintln(os.Stderr, "logmaster backup: specify a destination file")
+			os.Exit(2)
+		}
+		// The database is read, not opened as the program does: nothing
+		// is made or changed, and one that is not there is an error.
+		if err := store.BackupFile(*dbPath, flag.Arg(0)); err != nil {
+			fmt.Fprintln(os.Stderr, "logmaster:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Backed up", *dbPath, "to", flag.Arg(0))
+		return
+	}
+	allow := web.Server{FileDirs: list(*fileDirs), TokenEnvs: list(*tokenEnvs), Hosts: list(*hosts)}
+	if err := run(log, *listen, *dbPath, *folder, *bin, strings.Fields(*sandbox), *noTriage, allow); err != nil {
 		fmt.Fprintln(os.Stderr, "logmaster:", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string, noTriage bool) error {
+// doctor looks at what the program needs, with the database and the
+// flags it is run with, and prints what it finds: 0 when nothing is
+// missing.
+// fileDirsOr gives the folders file sources are held to: those named at
+// the start, else the default.
+func fileDirsOr(named []string) []string {
+	if named == nil {
+		return web.DefaultFileDirs
+	}
+	return named
+}
+
+func doctor(dbPath, folder, bin string, sandbox []string, noTriage bool, fileDirs []string) int {
+	fmt.Println("database:", dbPath)
+	if _, err := os.Stat(dbPath); err != nil {
+		fmt.Println("  MISSING  database does not exist yet (created on first run):", err)
+		return 1
+	}
+	st, err := store.Open(dbPath)
+	if err != nil {
+		fmt.Println("  MISSING ", err)
+		return 1
+	}
+	defer st.Close()
+	eng := &engine.Engine{Store: st, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)), FixedNerdrFolder: folder, FileDirs: fileDirs}
+	if !noTriage {
+		eng.Triager = &triage.CLI{}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	missing := 0
+	for _, c := range eng.Doctor(ctx, bin, sandbox) {
+		mark := "  ok      "
+		if !c.OK {
+			mark, missing = "  MISSING ", missing+1
+		}
+		fmt.Println(mark + c.What + ": " + c.Text)
+	}
+	if missing == 1 {
+		fmt.Println("\n1 issue found.")
+		return 1
+	}
+	if missing > 1 {
+		fmt.Printf("\n%d issues found.\n", missing)
+		return 1
+	}
+	fmt.Println("\nAll checks passed.")
+	return 0
+}
+
+func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string, noTriage bool, allow web.Server) error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return err
 	}
@@ -92,41 +186,46 @@ func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string,
 		return err
 	}
 	defer st.Close()
+	if st.BackedUp != "" {
+		log.Info("backed up database before schema migration", "copy", st.BackedUp)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	eng := &engine.Engine{Store: st, Log: log}
+	eng := &engine.Engine{Store: st, Log: log, FileDirs: fileDirsOr(allow.FileDirs)}
 	if !noTriage {
 		eng.Triager = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "triage"), Sandbox: sandbox}
 	}
-	if folder != "" {
-		client := nerdr.New(bin, folder)
-		eng.Nerdr = client
-		go client.Run(ctx)
-		go func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case ev := <-client.Events():
-					eng.HandleEvent(ctx, ev)
-				}
+	// The folder nerdr runs for is a setting, changed in the web client
+	// while this runs; one given at the start stands whatever it says.
+	client := nerdr.NewSwitch(ctx, bin)
+	client.Lookup = func() bool { return st.Setting(engine.KeyTaskLookup, "0") == "1" }
+	eng.Nerdr, eng.FixedNerdrFolder = client, folder
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-client.Events():
+				eng.HandleEvent(ctx, ev)
 			}
-		}()
-	} else {
-		log.Warn("no -nerdr-folder given: errors can be approved, but not sent to nerdr")
+		}
+	}()
+	eng.ApplyNerdrFolder()
+	if folder = eng.NerdrFolder(); folder == "" {
+		log.Warn("no task receiver is configured; approved errors cannot be sent until you configure one in Settings or pass -nerdr-folder")
 	}
 	go eng.Run(ctx)
 
-	srv := &http.Server{Addr: listen, Handler: (&web.Server{Engine: eng, Store: st}).Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: listen, Handler: (&web.Server{Engine: eng, Store: st, FileDirs: allow.FileDirs, TokenEnvs: allow.TokenEnvs, Hosts: allow.Hosts}).Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(shut)
 	}()
-	log.Info("logmaster is up", "listen", "http://"+listen, "db", dbPath, "nerdr", folder)
+	log.Info("logmaster listening", "listen", "http://"+listen, "db", dbPath, "nerdr", folder)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
