@@ -127,3 +127,27 @@ func TestLagOfAFileNeverRead(t *testing.T) {
 		t.Fatalf("%d files open before, %d after", len(before), len(after))
 	}
 }
+
+// A file put in the place of the one read is all unread: one shorter
+// than the offset, and one longer with another mark.
+func TestLagAfterRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	cfg := Config{Kind: "file", URL: path, Dirs: []string{"*"}}
+	os.WriteFile(path, []byte(strings.Repeat("first file line\n", 100)), 0o600)
+	cursor, err := Now(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, unread := Lag(cfg, cursor); unread != 0 {
+		t.Fatalf("read to its end, %d bytes are unread", unread)
+	}
+	os.WriteFile(path, []byte("short\n"), 0o600)
+	if _, unread := Lag(cfg, cursor); unread != 6 {
+		t.Fatalf("of a shorter file in its place, %d bytes are unread", unread)
+	}
+	long := strings.Repeat("another file's line\n", 200)
+	os.WriteFile(path, []byte(long), 0o600)
+	if _, unread := Lag(cfg, cursor); unread != int64(len(long)) {
+		t.Fatalf("of a longer file in its place, %d of %d bytes are unread", unread, len(long))
+	}
+}

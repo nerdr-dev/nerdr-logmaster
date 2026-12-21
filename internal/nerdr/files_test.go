@@ -679,10 +679,47 @@ func TestOldAnswerDoesNotEndTheTask(t *testing.T) {
 	if merged() {
 		t.Fatal("the task is done on what GitHub said of the other repo before the merge")
 	}
+	// Asked again soon, before its usual time: a minute on is past
+	// lookRetry and not past lookEvery.
+	soon := func() {
+		f.mu.Lock()
+		for k, was := range f.looked {
+			was.at = time.Now().Add(-time.Minute)
+			f.looked[k] = was
+		}
+		f.mu.Unlock()
+	}
+	if lookRetry >= time.Minute || lookEvery <= time.Minute {
+		t.Fatal("the test's minute is not between the two")
+	}
 	down["acme/b"] = false
-	age()
+	soon()
 	f.Refresh(ctx)
 	if !merged() {
 		t.Fatal("with the other repo answered for after the merge, the task is not done")
+	}
+
+	// So when it is the client that says the first is merged, in a
+	// status written after GitHub said the second had none.
+	g := NewFiles(t.TempDir())
+	g.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/a", "acme/b"}, "branch": "logmaster/inc-2-1", "task": "x"}, nil)
+	g.Lookup, g.Pull = f.Lookup, f.Pull
+	state["acme/a"], f = "open", g
+	g.Refresh(ctx)
+	status := filepath.Join(g.dir, "logmaster-inc-2-1.status.json")
+	os.WriteFile(status, []byte(`{"state":"open","prs":[{"repo":"acme/a","url":"https://example.test/acme/a","state":"merged"}]}`), 0o600)
+	os.Chtimes(status, time.Now().Add(time.Second), time.Now().Add(time.Second))
+	down["acme/b"] = true
+	soon()
+	g.Refresh(ctx)
+	if merged() {
+		t.Fatal("the task is done on what GitHub said of the other repo before the client's merge")
+	}
+	down["acme/b"] = false
+	soon()
+	time.Sleep(1100 * time.Millisecond) // the asking is after the client's writing now
+	g.Refresh(ctx)
+	if !merged() {
+		t.Fatal("with the other repo answered for after the client's merge, the task is not done")
 	}
 }

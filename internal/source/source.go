@@ -155,13 +155,23 @@ func Lag(cfg Config, cursor string) (behind time.Duration, unread int64) {
 			behind = max(0, time.Since(time.Unix(0, ns))-lokiDelay)
 		}
 	case "file":
-		at, _, _ := strings.Cut(cursor, ":")
+		at, was, marked := strings.Cut(cursor, ":")
 		off, err := strconv.ParseInt(at, 10, 64)
 		if err != nil || off < 0 {
 			break // never read, or no cursor: the file is not opened to say so
 		}
 		if fh, oerr := cfg.open(); oerr == nil {
 			if st, serr := fh.Stat(); serr == nil {
+				// As a poll sees it: a file shorter than the offset, or
+				// with another mark for it, is another file put in this
+				// one's place, and all of it is unread.
+				if off > st.Size() {
+					off = 0
+				} else if marked && off > 0 {
+					if m, merr := mark(fh, st, off); merr != nil || m != was {
+						off = 0
+					}
+				}
 				unread = max(0, st.Size()-off)
 			}
 			fh.Close()

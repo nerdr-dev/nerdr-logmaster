@@ -465,6 +465,18 @@ func (f *Files) read() ([]task, error) {
 	return out, nil
 }
 
+// mergedSaid gives the later of at and when the client wrote its
+// status, if in it a pull request of the task is merged: the merge is
+// no older than that writing, as far as is known here.
+func (t task) mergedSaid(at time.Time) time.Time {
+	for _, pr := range t.status.PRs {
+		if strings.ToLower(pr.State) == "merged" && t.saidAt.After(at) {
+			return t.saidAt
+		}
+	}
+	return at
+}
+
 func (t task) givenUp() bool {
 	s := strings.ToLower(t.status.State)
 	return s == "failed" || s == "closed"
@@ -523,6 +535,7 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 				mergedAt = was.answered
 			}
 		}
+		mergedAt = t.mergedSaid(mergedAt)
 		for _, repo := range t.Repos {
 			b := Branch{Repo: repo, Branch: t.Branch}
 			pr, found := t.said(repo)
@@ -679,6 +692,9 @@ func (f *Files) Refresh(ctx context.Context) {
 				if other != repo && o.known && o.found && strings.ToLower(o.pull.State) == "merged" && was.answered.Before(o.answered) {
 					wait = min(wait, lookRetry)
 				}
+			}
+			if was.answered.Before(t.mergedSaid(time.Time{})) {
+				wait = min(wait, lookRetry)
 			}
 			if seen && (settled || time.Since(was.at) < wait) { // merged is merged, whatever is said after
 				continue
