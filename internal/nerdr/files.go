@@ -384,6 +384,11 @@ func readFileAt(path string) ([]byte, time.Time, error) {
 func (f *Files) read() ([]task, error) {
 	entries, err := os.ReadDir(f.dir)
 	if err != nil {
+		// Said until it is read again: a folder that is there and
+		// cannot be listed is reached, and nothing in it is followed.
+		f.mu.Lock()
+		f.problems = []string{"the task folder cannot be read: " + err.Error()}
+		f.mu.Unlock()
 		return nil, err
 	}
 	var out []task
@@ -562,7 +567,11 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 				if was.known && was.found && reopened {
 					unsettled = true
 				}
-				if was.known && was.found && !reopened && (!found || samePull(pr.URL, was.pull.URL)) {
+				// But an open one GitHub finds on the branch counts though
+				// the client named another and said it closed: the new
+				// one is where the fix is now, and the task is not done.
+				another := found && pr.State == "closed" && strings.ToLower(was.pull.State) == "open"
+				if was.known && was.found && !reopened && (!found || another || samePull(pr.URL, was.pull.URL)) {
 					b.PRURL, b.PRState = was.pull.URL, strings.ToLower(was.pull.State)
 					if was.pull.CI != "" {
 						b.CI = was.pull.CI
@@ -709,13 +718,14 @@ func (f *Files) Refresh(ctx context.Context) {
 	if ask == nil {
 		ask = ghPull
 	}
-	// One time for all that is answered in this round: the answers of
-	// a round are as new as each other, whichever was asked for first.
-	began := time.Now()
 	for _, w := range wants {
 		if ctx.Err() != nil {
 			return
 		}
+		// Each from when it was asked: a round may take a minute, and a
+		// pull request be opened in a repo after it answered that it
+		// has none and before another answers that its is merged.
+		began := time.Now()
 		pr, found, err := ask(ctx, w.repo, w.branch)
 		key := w.repo + "\x00" + w.branch
 		f.mu.Lock()

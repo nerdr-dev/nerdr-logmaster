@@ -388,9 +388,22 @@ func TestAnotherPullOnTheBranch(t *testing.T) {
 		}
 		f.mu.Unlock()
 	}
+	// The first repo answered before the second said merged: a pull
+	// request may have been opened in it between the two, so it is
+	// asked again, soon, before the task is done.
 	f.Refresh(ctx)
-	if b := branches(); b[0].PRState != "closed" || b[1].PRState != "merged" {
-		t.Fatalf("as GitHub said: %+v", b)
+	if b := branches(); b[1].PRState == "merged" {
+		t.Fatalf("done on an answer from before the merge, in the same round: %+v", b)
+	}
+	f.mu.Lock()
+	for k, was := range f.looked {
+		was.at = time.Now().Add(-time.Minute)
+		f.looked[k] = was
+	}
+	f.mu.Unlock()
+	f.Refresh(ctx)
+	if b := branches(); asked["acme/api"] != 2 || asked["acme/web"] != 1 || b[0].PRState != "closed" || b[1].PRState != "merged" {
+		t.Fatalf("as GitHub said, asked %v: %+v", asked, b)
 	}
 	// The client opens another in the first repo.
 	os.WriteFile(filepath.Join(dir, "logmaster-inc-1-1.status.json"), []byte(`{"state":"open","prs":[{"repo":"acme/api","url":"https://example.test/api/pull/2","state":"open"}]}`), 0o600)
@@ -438,12 +451,49 @@ func TestAnotherPullOnTheBranch(t *testing.T) {
 	age()
 	answer["acme/api"] = StatusPull{URL: "https://example.test/api/pull/2/", State: "merged"}
 	f.Refresh(ctx)
-	if b := branches(); asked["acme/api"] != 2 || b[0].PRState != "merged" || asked["acme/web"] != 1 {
+	if b := branches(); asked["acme/api"] != 3 || b[0].PRState != "merged" || asked["acme/web"] != 1 {
 		t.Fatalf("asked %v; %+v", asked, b)
 	}
 	age()
-	if f.Refresh(ctx); asked["acme/api"] != 2 {
+	if f.Refresh(ctx); asked["acme/api"] != 3 {
 		t.Fatalf("merged, it was asked for again: %v", asked)
+	}
+
+	// The other way round: the client said its pull request closed,
+	// and GitHub finds another, open, on the branch. The task is not
+	// done though the other repo's is merged.
+	g := NewFiles(t.TempDir())
+	g.Call(ctx, "new_tab", map[string]any{"repos": []string{"acme/api", "acme/web"}, "branch": "logmaster/inc-9-1", "task": "x"}, nil)
+	os.WriteFile(filepath.Join(g.dir, "logmaster-inc-9-1.status.json"), []byte(`{"state":"open","prs":[{"repo":"acme/api","url":"https://example.test/api/pull/1","state":"closed"}]}`), 0o600)
+	os.Chtimes(filepath.Join(g.dir, "logmaster-inc-9-1.status.json"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
+	answer["acme/api"] = StatusPull{URL: "https://example.test/api/pull/2", State: "open"}
+	g.Lookup, g.Pull = f.Lookup, f.Pull
+	g.Refresh(ctx)
+	g.mu.Lock()
+	for k, was := range g.looked {
+		was.at = time.Now().Add(-time.Hour)
+		g.looked[k] = was
+	}
+	g.mu.Unlock()
+	g.Refresh(ctx)
+	var gs State
+	g.Call(ctx, "state", nil, &gs)
+	if b := gs.Tabs[0].Branches; b[0].PRState != "open" || b[0].PRURL != "https://example.test/api/pull/2" {
+		t.Fatalf("an open pull request GitHub found was put aside for the closed one the client named: %+v", b)
+	}
+
+	// A folder that is there and cannot be listed is what is wrong,
+	// until it is read again.
+	if os.Getuid() != 0 {
+		os.Chmod(g.dir, 0o300)
+		g.Call(ctx, "state", nil, &gs)
+		if p := g.Problems(); len(p) != 1 || !strings.Contains(p[0], "cannot be read") {
+			t.Fatalf("with a folder that cannot be listed: %q", p)
+		}
+		os.Chmod(g.dir, 0o700)
+		if g.Call(ctx, "state", nil, &gs); len(g.Problems()) != 0 {
+			t.Fatalf("with the folder read again: %q", g.Problems())
+		}
 	}
 }
 
