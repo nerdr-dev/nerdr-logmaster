@@ -11,7 +11,7 @@ import (
 // SchemaVersion is the version of the database's layout this program
 // reads and writes. It goes up with every change to the layout: a
 // database of an earlier one is copied before it is changed.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // backupBefore copies the database at path, whole and as it stands, to a
 // file beside it before its layout is changed, and reads the copy to see

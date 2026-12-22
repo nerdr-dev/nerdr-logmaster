@@ -56,6 +56,7 @@ type Rule struct {
 	Title    string
 	Reason   string
 	Template string
+	Variants []string // messages of other errors people said are the same problem
 }
 
 type Input struct {
@@ -113,7 +114,7 @@ You are given one kind of error: its normalized message, one sample occurrence, 
 
 Decide:
 - verdict: "code_bug" when the cause is most likely a defect in the service's own code that a change to its repository would fix (an unhandled case, a nil dereference, a wrong query, a missing check). "operational" when the cause lies outside the code: a network or dependency outage, a timeout of another system, a full disk, missing configuration or credentials, resource limits. "not_an_error" when it is expected behaviour that merely logs at error level, such as invalid input from a client or a rejected login. "unknown" when the log does not say enough to tell. Prefer "unknown" to a guess: a person then looks at it.
-- matching_rule_id: the id of a rule that describes this same problem, even if the wording, IDs or names differ; 0 when none does. Match only the same underlying problem, not errors that merely look alike. When in doubt, 0.
+- matching_rule_id: the id of a rule that describes this same problem, even if the wording, IDs or names differ; 0 when none does. The "also seen as" messages of a rule are other wordings that people confirmed to be its problem. Match only the same underlying problem, not errors that merely look alike. When in doubt, 0.
 - title: the headline people know this error by in a list, in English, at most about 100 characters: what went wrong, and where. Many errors are logged under a message that says nothing ("Unhandled exception", "Request failed", "Task failed"): that is not the headline. Find the error that started it: it is often in the first line of the stack trace, in the last "Caused by" further down, at the end of a Python traceback, or in a field such as error or cause. Name that error in plain words, with its type when that helps, and the place it came from: the function or file of the first frame that is the service's own code, not a library's or a framework's. Leave out times, ids and other values that differ between occurrences, and claim nothing the log does not show.
 - branch: a name for the git branch the error would be fixed on: three to six words, in English, that say what is to be fixed, in lowercase letters and digits with hyphens between them, such as "handle-missing-address-in-checkout". No slash, no error number, and no name of a tool or of who made it.
 - reason: one to three sentences, in English, on why you chose the verdict, and for a rule match why it is the same problem.
@@ -167,6 +168,9 @@ func prompt(in Input, mark string) string {
 	}
 	for _, r := range in.Rules {
 		fmt.Fprintf(&b, "- id %d: %s\n  why not fixed: %s\n  message: %s\n", r.ID, oneLine(r.Title), oneLine(r.Reason), oneLine(r.Template))
+		for _, v := range r.Variants {
+			fmt.Fprintf(&b, "  also seen as: %s\n", oneLine(v))
+		}
 	}
 	fmt.Fprintf(&b, "\nThe error to judge:\nNormalized message: %s\n", in.Template)
 	if in.Context != "" {

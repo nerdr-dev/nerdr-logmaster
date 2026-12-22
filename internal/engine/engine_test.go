@@ -232,12 +232,39 @@ func TestRejectSuppressesAndAgentSuggestsVariants(t *testing.T) {
 	if n := e.Store.StateCounts()[store.StateSuppressed]; n != 2 {
 		t.Fatalf("%d suppressed, want 2", n)
 	}
+	// From then on the agent is shown the wording of the variant too.
+	tr.fn = func(in triage.Input) triage.Result {
+		shown = in.Rules
+		return triage.Result{Verdict: triage.CodeBug, Title: "Another"}
+	}
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR deadline exceeded for billing")})
+	e.Tick(ctx)
+	if len(shown) != 1 || len(shown[0].Variants) != 1 || shown[0].Variants[0] != variant.Template {
+		t.Fatalf("shown %+v, want the variant %q", shown, variant.Template)
+	}
+	if err := e.Store.Dismiss(one(t, e, store.StateProposed).ID); err != nil {
+		t.Fatal(err)
+	}
 	// Deleting the rule gives both back for judgement.
 	if err := e.Store.DeleteRule(variant.SuggestedRuleID); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.Store.StateCounts()[store.StateNew]; n != 2 {
 		t.Fatalf("%d new after rule deleted, want 2", n)
+	}
+}
+
+// A rule is as near as the nearest of its messages, and only the nearest
+// of its variants are shown.
+func TestNearestRulesByVariant(t *testing.T) {
+	var rules []store.Rule
+	for i := int64(1); i <= maxRules; i++ {
+		rules = append(rules, store.Rule{ID: i, Template: "queue is full"})
+	}
+	rules = append(rules, store.Rule{ID: 99, Template: "nothing alike", Variants: []string{"a", "b", "c", "the queue broker is gone"}})
+	got := nearestRules(rules, "queue broker is gone")
+	if len(got) != maxRules || got[0].ID != 99 || len(got[0].Variants) != maxVariants || got[0].Variants[0] != "the queue broker is gone" {
+		t.Fatalf("%+v", got)
 	}
 }
 

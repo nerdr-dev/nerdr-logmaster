@@ -100,6 +100,7 @@ type Incident struct {
 type Sample struct {
 	TS      int64
 	Text    string
+	Message string // what the line says went wrong; "" for one kept before that was
 	Context string // the lines its stream logged just before it, when they were read with it
 }
 
@@ -113,6 +114,9 @@ type Rule struct {
 	ExpiresAt  int64 // 0: never
 	CreatedAt  int64
 	Prints     int
+	// Variants are the messages of the errors added to the rule later,
+	// where they differ from Template, the latest added first.
+	Variants []string
 }
 
 type Dispatch struct {
@@ -202,6 +206,16 @@ CREATE TABLE IF NOT EXISTS outbox(
   source TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
 `
 
+// backfillVariants reads the errors once, however many fingerprints the
+// rules have.
+const backfillVariants = `UPDATE rule_fingerprints SET template=m.template FROM (
+	SELECT i.rule_id, i.fingerprint, CASE
+		WHEN max(i.template=r.template) THEN r.template
+		WHEN min(i.template)=max(i.template) THEN min(i.template)
+		ELSE '' END AS template
+	FROM incidents i JOIN rules r ON r.id=i.rule_id GROUP BY i.rule_id, i.fingerprint) m
+	WHERE m.rule_id=rule_fingerprints.rule_id AND m.fingerprint=rule_fingerprints.fingerprint AND rule_fingerprints.template=''`
+
 // Open opens, and creates if need be, the database at path.
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_txlock=immediate")
@@ -259,8 +273,21 @@ func Open(path string) (*Store, error) {
 		`sources ADD COLUMN triage_guide TEXT NOT NULL DEFAULT ''`,
 		`dispatches ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0`,
 		`incidents ADD COLUMN triage_branch TEXT NOT NULL DEFAULT ''`,
+		`rule_fingerprints ADD COLUMN template TEXT NOT NULL DEFAULT ''`,
+		`samples ADD COLUMN message TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(`ALTER TABLE ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	// Before version 4 a rule did not keep the messages of its variants:
+	// they are taken from the errors it holds back. Errors of several
+	// sources can share a fingerprint and differ in message: the rule's
+	// own is taken when it is among them, and none when it cannot be
+	// known which one a person confirmed.
+	if have < 4 {
+		if _, err := db.Exec(backfillVariants); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
@@ -619,6 +646,7 @@ func (s *Store) StateCounts() map[string]int {
 type Occurrence struct {
 	Fingerprint, Service, Level, Template, Sample string
 	Repo                                          string          // what the log's own labels name as the repository; "" when none
+	Message                                       string          // what the sample says went wrong, as it was read before it was cut
 	Context                                       string          // the lines the sample's stream logged just before it
 	Hours                                         map[int64]int64 // how many of them in each hour, by the hour's start
 	Count                                         int64
@@ -697,7 +725,7 @@ func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) er
 				return err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO samples(incident_id,ts,text,context) VALUES(?,?,?,?)`, id, o.Last, o.Sample, o.Context); err != nil {
+		if _, err := tx.Exec(`INSERT INTO samples(incident_id,ts,text,message,context) VALUES(?,?,?,?,?)`, id, o.Last, o.Sample, o.Message, o.Context); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`DELETE FROM samples WHERE incident_id=? AND id NOT IN (SELECT id FROM samples WHERE incident_id=? ORDER BY ts DESC, id DESC LIMIT ?)`, id, id, samplesKept)
@@ -744,7 +772,7 @@ func matchRule(q queryer, sourceID int64, fingerprint string) int64 {
 }
 
 func (s *Store) Samples(incidentID int64) ([]Sample, error) {
-	rows, err := s.db.Query(`SELECT ts,text,context FROM samples WHERE incident_id=? ORDER BY ts DESC, id DESC`, incidentID)
+	rows, err := s.db.Query(`SELECT ts,text,message,context FROM samples WHERE incident_id=? ORDER BY ts DESC, id DESC`, incidentID)
 	if err != nil {
 		return nil, err
 	}
@@ -752,7 +780,7 @@ func (s *Store) Samples(incidentID int64) ([]Sample, error) {
 	var out []Sample
 	for rows.Next() {
 		var x Sample
-		if err := rows.Scan(&x.TS, &x.Text, &x.Context); err != nil {
+		if err := rows.Scan(&x.TS, &x.Text, &x.Message, &x.Context); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -833,7 +861,7 @@ func reject(tx *sql.Tx, incidentID int64, reason string, allSources bool, expire
 		scope = 0
 	}
 	if intoRule != 0 {
-		return intoRule, attach(tx, intoRule, scope, inc.Fingerprint)
+		return intoRule, attach(tx, intoRule, scope, inc.Fingerprint, inc.Template)
 	}
 	title := inc.Title
 	if title == "" {
@@ -845,7 +873,7 @@ func reject(tx *sql.Tx, incidentID int64, reason string, allSources bool, expire
 		return 0, err
 	}
 	ruleID, _ := r.LastInsertId()
-	return ruleID, attach(tx, ruleID, scope, inc.Fingerprint)
+	return ruleID, attach(tx, ruleID, scope, inc.Fingerprint, inc.Template)
 }
 
 // RejectMany rejects several incidents for one reason, all or none: one
@@ -908,11 +936,12 @@ func (s *Store) decide(id int64, set string) error {
 }
 
 // AddToRule confirms triage's suggestion: the incident's fingerprint joins
-// the rule, and the incident is suppressed.
+// the rule, with its message for triage to know the variant by, and the
+// incident is suppressed.
 func (s *Store) AddToRule(incidentID, ruleID int64) error {
 	return s.tx(func(tx *sql.Tx) error {
-		var fp, state string
-		if err := tx.QueryRow(`SELECT fingerprint,state FROM incidents WHERE id=?`, incidentID).Scan(&fp, &state); err != nil {
+		var fp, template, state string
+		if err := tx.QueryRow(`SELECT fingerprint,template,state FROM incidents WHERE id=?`, incidentID).Scan(&fp, &template, &state); err != nil {
 			return err
 		}
 		if !contains(decidable, state) {
@@ -925,12 +954,15 @@ func (s *Store) AddToRule(incidentID, ruleID int64) error {
 			WHERE r.id=? AND i.id=? AND r.source_id IN (0, i.source_id) AND (r.expires_at=0 OR r.expires_at>?)`, ruleID, incidentID, now()).Scan(&scope, &src); err != nil {
 			return errors.New("rule no longer exists or has expired")
 		}
-		return attach(tx, ruleID, scope, fp)
+		return attach(tx, ruleID, scope, fp, template)
 	})
 }
 
-func attach(tx *sql.Tx, ruleID, scope int64, fp string) error {
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO rule_fingerprints(rule_id,fingerprint) VALUES(?,?)`, ruleID, fp); err != nil {
+// attach puts a fingerprint under a rule, and suppresses what waits of it.
+// template is the message of the error; "" leaves one the rule has.
+func attach(tx *sql.Tx, ruleID, scope int64, fp, template string) error {
+	if _, err := tx.Exec(`INSERT INTO rule_fingerprints(rule_id,fingerprint,template) VALUES(?,?,?)
+		ON CONFLICT(rule_id,fingerprint) DO UPDATE SET template=excluded.template WHERE template=''`, ruleID, fp, template); err != nil {
 		return err
 	}
 	// What auto mode approved of this and nerdr has not been asked for
@@ -980,7 +1012,36 @@ func (s *Store) Rules(activeFor int64) ([]Rule, error) {
 		}
 		out = append(out, x)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, s.variants(out)
+}
+
+// variants fills in the Variants of rules.
+func (s *Store) variants(rules []Rule) error {
+	at := make(map[int64]int, len(rules))
+	for i, r := range rules {
+		at[r.ID] = i
+	}
+	rows, err := s.db.Query(`SELECT f.rule_id,f.template FROM rule_fingerprints f JOIN rules r ON r.id=f.rule_id
+		WHERE f.template<>'' AND f.template<>r.template GROUP BY f.rule_id,f.template ORDER BY max(f.rowid) DESC`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var template string
+		if err := rows.Scan(&id, &template); err != nil {
+			return err
+		}
+		if i, there := at[id]; there {
+			rules[i].Variants = append(rules[i].Variants, template)
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) Rule(id int64) (Rule, error) {
@@ -1050,7 +1111,7 @@ func (s *Store) UpdateRule(id int64, reason string, expiresAt int64, keepExpiry 
 			return err
 		}
 		for _, fp := range fps {
-			if err := attach(tx, id, scope, fp); err != nil {
+			if err := attach(tx, id, scope, fp, ""); err != nil {
 				return err
 			}
 		}
@@ -1837,8 +1898,12 @@ func (s *Store) Find(f Filter, limit, offset int) (out []Incident, total int, er
 	}
 	if t := strings.TrimSpace(f.Text); t != "" {
 		like := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(t) + "%"
-		where += " AND (i.title LIKE ? ESCAPE '\\' OR i.template LIKE ? ESCAPE '\\' OR i.service LIKE ? ESCAPE '\\')"
-		args = append(args, like, like, like)
+		// The list shows what the latest sample says, which need not be
+		// what the errors are grouped by. One from before the messages of
+		// samples were kept is looked for in its line.
+		where += ` AND (i.title LIKE ? ESCAPE '\' OR i.template LIKE ? ESCAPE '\' OR i.service LIKE ? ESCAPE '\' OR
+			(SELECT coalesce(nullif(x.message,''),x.text) FROM samples x WHERE x.incident_id=i.id ORDER BY x.ts DESC, x.id DESC LIMIT 1) LIKE ? ESCAPE '\')`
+		args = append(args, like, like, like, like)
 	}
 	if err := s.db.QueryRow(`SELECT count(*) FROM incidents i WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -1883,6 +1948,32 @@ func (s *Store) Hours(incidentID int64, n int) []int64 {
 			if i := int64(n) - 1 - (this - hour/3600); i >= 0 && i < int64(n) {
 				out[i] += seen
 			}
+		}
+	}
+	return out
+}
+
+// SamplesOf gives the samples of each of the incidents, without their
+// context, the latest first.
+func (s *Store) SamplesOf(ids []int64) map[int64][]Sample {
+	out := map[int64][]Sample{}
+	if len(ids) == 0 {
+		return out
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.db.Query(`SELECT incident_id,ts,text,message FROM samples WHERE incident_id IN (?`+strings.Repeat(",?", len(ids)-1)+`) ORDER BY ts DESC, id DESC`, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var x Sample
+		if rows.Scan(&id, &x.TS, &x.Text, &x.Message) == nil {
+			out[id] = append(out[id], x)
 		}
 	}
 	return out

@@ -94,6 +94,12 @@
     <p class="hint">Expected time to deploy a merged fix. If the error recurs after this window, it reopens as a regression.</p>
   </div>
   <div class="panel">
+    <h2>Highlighting</h2>
+    <label for="highlight">Highlight errors containing</label>
+    <textarea id="highlight" name="highlight" rows="4" style="min-height:0" placeholder="payment&#10;OutOfMemory&#10;Acme Corp">{{index .D.V "highlight"}}</textarea>
+    <p class="hint">One text per line, case-insensitive. Matching errors stand out in the error lists, whatever the source. Looks in the title, message and service, and in the most recent log samples. Does not affect triage, auto mode or notifications.</p>
+  </div>
+  <div class="panel">
     <h2>Notifications</h2>
     <label for="notify_url">Webhook URL</label>
     <input type="text" id="notify_url" name="notify_url" data-check="url" value="{{index .D.V "notify_url"}}" placeholder="https://ntfy.sh/my-topic">
@@ -123,7 +129,7 @@
 <div class="panel share" style="max-width:820px;margin-top:40px">
   <h2>Import &amp; export configuration</h2>
   <p class="hint">Separate from the settings above: Import and Export act at once, and Save settings does not affect them.</p>
-  <p class="hint">Export sources and settings to back up or configure another logmaster instance. Tokens are referenced by environment variable name only, and webhook URLs, task receiver settings, and auto mode stay local. Free text is exported as written (LogQL queries, lines to ignore, task templates, triage instructions), so check it for secrets before sharing the file. Importing overwrites sources with matching names and keeps auto mode disabled on newly added sources.</p>
+  <p class="hint">Export sources and settings to back up or configure another logmaster instance. Tokens are referenced by environment variable name only, and webhook URLs, task receiver settings, and auto mode stay local. Free text is exported as written (LogQL queries, lines to ignore, task templates, triage instructions, texts to highlight), so check it for secrets before sharing the file. Importing overwrites sources with matching names and keeps auto mode disabled on newly added sources.</p>
   <div class="actions">
     <a class="edit" href="/settings/export" download>Export configuration</a>
     <form method="post" action="/settings/import" enctype="multipart/form-data" class="import" data-form>
