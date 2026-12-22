@@ -39,6 +39,11 @@ checksum:
 changelog:
   use: github
 
+# A tag such as v0.2.0-rc.1 is a prerelease: not the latest release, which
+# install.sh takes, and not put in the tap.
+release:
+  prerelease: auto
+
 # A cask in nerdr-dev/homebrew-tap: brew install nerdr-dev/tap/logmaster.
 homebrew_casks:
   - repository:
@@ -49,7 +54,7 @@ homebrew_casks:
     description: Find errors in your logs, have an agent triage them, and send the bugs to nerdr
     # No tap token (an empty secret, as on a fork): release, but leave the
     # tap alone.
-    skip_upload: '{{ if index .Env "HOMEBREW_TAP_TOKEN" }}false{{ else }}true{{ end }}'
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_TOKEN" }}auto{{ else }}true{{ end }}'
     # The binary is not signed; without this Gatekeeper refuses to start it.
     hooks:
       post:

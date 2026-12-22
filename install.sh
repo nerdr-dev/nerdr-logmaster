@@ -52,11 +52,18 @@ main() {
     [ "$(sha256 "${tmp}/${archive}")" = "$want" ] || err "checksum of ${archive} does not match"
 
     tar -xzf "${tmp}/${archive}" -C "$tmp" logmaster
+    target="${INSTALL_DIR}/logmaster"
+    [ ! -d "$target" ] || err "${target} is a folder; move it, or set LOGMASTER_INSTALL_DIR"
     mkdir -p "$INSTALL_DIR"
-    # Move, not copy, so a running logmaster keeps its old binary.
-    mv "${tmp}/logmaster" "${INSTALL_DIR}/logmaster"
-    chmod +x "${INSTALL_DIR}/logmaster"
-    log "installed $("${INSTALL_DIR}/logmaster" version) to ${INSTALL_DIR}/logmaster"
+    # Tried where it is to run, before it takes the place of the one there.
+    # Then moved, not copied, so a running logmaster keeps its old binary.
+    new="${INSTALL_DIR}/.logmaster.new.$$"
+    trap 'rm -rf "$tmp" "$new"' EXIT
+    mv "${tmp}/logmaster" "$new"
+    chmod +x "$new"
+    installed="$("$new" version)" || err "the downloaded logmaster does not run in ${INSTALL_DIR}; nothing was installed"
+    mv "$new" "$target"
+    log "installed ${installed} to ${target}"
 
     case ":${PATH}:" in
         *":${INSTALL_DIR}:"*) ;;
