@@ -5,9 +5,9 @@ bugs in the code, and sends those you approve to [nerdr](https://nerdr.app),
 which fixes them.
 
 - **Sources:** Loki and log files. One source can watch many repos. Loki is signed in to with a bearer token, or with a user name and the token as password (basic sign-in, as Grafana Cloud takes it); the token is read from an environment variable and never stored.
-- **Repos:** For each error the repos to fix it in come from a label of the log stream, else from the source's map of services to repos, else from the source's default. nerdr makes one tab with all of them, and you can change them when you approve.
+- **Repos:** For each error the repos to fix it in come from a label of the log stream, else from the source's map of services to repos, else from the source's default, else from the service's name when nerdr has a repo of that name. When none of them gives one, the triage agent chooses among nerdr's repos, if the log shows which. The last two need nerdr to be what takes the tasks: with a task folder, or nothing, the triage agent is not asked for a repo. nerdr makes one tab with all of them, and you can change them when you approve. Wherever repos are named in the web client they are chosen from those nerdr has; while nerdr cannot be reached, their names are typed.
 - **Grouping:** The same error is listed once, though IDs, numbers, times and names in its text vary. In a JSON line both the message and the `error`/`err` field count, so that two errors logged under the same "request failed" are two.
-- **Triage:** An agent (`claude`, `copilot`, `codex` or `opencode`) triages each new kind of error: a code bug, operational, not an error, or unsure.
+- **Triage:** An agent (`claude`, `copilot`, `codex` or `opencode`) triages each new kind of error: a code bug, operational, not an error, or unsure. Under **Settings** you can say in your own words how it is to judge your logs, and add to that for each source.
 - **Error list:** You approve (the error goes to nerdr) or reject (the error goes into the do-not-fix list). An error you fixed yourself is marked as fixed, and a one-off is put away: neither makes a rule, and both come back if the error does. The list is searched, filtered on source and triage, ordered by how often an error was seen the last 24 hours, and many can be decided on at a time.
 - **Do not fix:** The agent looks in the list and says so when a new error looks like a rejected one. You confirm.
 - **Auto mode:** Sends code bugs to nerdr without asking. On by default; turn it off in the settings to approve each error yourself, or use the shadow mode to see what it would take. It takes nothing below the level, or seen fewer times, than the settings say: errors and worse, seen once, until you change it.
@@ -140,7 +140,9 @@ sends to its provider for triage: turn triage off if that is not allowed).
   agents in nerdr only the access they need, and let "never merge" be
   held by branch protection in the repo, not by the task text alone.
 - Auto mode never takes errors that came back after a fix, errors the agent
-  is unsure of, or errors that look like something you rejected.
+  is unsure of, or errors that look like something you rejected. Nor
+  does it send to a repo that only the triage agent named, which it
+  reads out of log text, until you allow that in the settings.
 - The web client has no login. It answers only when asked by a name it
   is known by (`-allow-host`), so that a page of another site cannot
   read it through a name of its own made to point here. And it cannot
@@ -164,20 +166,25 @@ sends to its provider for triage: turn triage off if that is not allowed).
 ## Task files
 
 With a folder as what takes the tasks, each approved error is written
-there as `logmaster-inc-N-M.task.json`, whole or not at all:
+there as `logmaster-inc-N-M-code.task.json`, whole or not at all:
 
 ```json
 {
   "logmaster_task": 1,
-  "id": "logmaster-inc-12-1",
-  "branch": "logmaster/inc-12-1",
+  "id": "logmaster-inc-12-1-k7qd",
+  "branch": "handle-missing-address-in-checkout-12-k7qd",
   "repos": ["api"],
   "task": "An error was found in the logs of prod …",
   "agent": "claude",
   "created": "2026-12-21T17:42:00Z",
-  "status_file": "logmaster-inc-12-1.status.json"
+  "status_file": "logmaster-inc-12-1-k7qd.status.json"
 }
 ```
+
+The branch is called what the triage agent, or you when you approve the
+error, would call it, with the error's number, `-try2` for a second attempt, and
+a short random code at the end, so that no other branch has its name. The files
+go by the numbers and the code alone.
 
 The client that takes a task makes the fix on the branch named, in each
 repo, and says what became of it in the status file beside the task,

@@ -243,10 +243,12 @@ func (f *Files) Call(ctx context.Context, op string, params map[string]any, out 
 }
 
 // RepoName is a repository's name as a task may name it, and reBranch a
-// task's branch as it is made when an error is approved.
+// task's branch as it is made when an error is approved (store.BranchName):
+// words, the error's number, that of the attempt after the first, and a
+// code. Those made before had only the numbers.
 var (
 	RepoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
-	reBranch = regexp.MustCompile(`^logmaster/inc-[0-9]+-[0-9]+$`)
+	reBranch = regexp.MustCompile(`^(?:logmaster/inc-([0-9]+)-([0-9]+)|[a-z0-9]+(?:-[a-z0-9]+)*-([0-9]+)(?:-try([0-9]+))?(?:-(` + code + `))?)$`)
 )
 
 // wholeStatus says whether a status names each of its pull requests so
@@ -278,7 +280,32 @@ func wholeStatus(st StatusFile, repos []string) bool {
 	return true
 }
 
-func taskID(branch string) string { return strings.ReplaceAll(branch, "/", "-") }
+// code is what ends a branch and tells it from any other of the same
+// error's number, as one of an older copy of the database has: see
+// store.BranchName.
+const code = `[bcdfghjkmnpqrstvwxz][bcdfghjkmnpqrstvwxz2-9]{3}`
+
+// taskID names a task by the numbers and the code in its branch: its
+// files keep names a client can go by, whatever the branch is called, and
+// no two tasks have the same.
+func taskID(branch string) string {
+	m := reBranch.FindStringSubmatch(branch)
+	if m == nil {
+		return strings.ReplaceAll(branch, "/", "-")
+	}
+	if m[1] != "" {
+		return "logmaster-inc-" + m[1] + "-" + m[2]
+	}
+	attempt := m[4]
+	if attempt == "" {
+		attempt = "1"
+	}
+	id := "logmaster-inc-" + m[3] + "-" + attempt
+	if m[5] != "" {
+		id += "-" + m[5]
+	}
+	return id
+}
 
 func (f *Files) write(p map[string]any) error {
 	branch, _ := p["branch"].(string)
@@ -335,7 +362,8 @@ func (f *Files) write(p map[string]any) error {
 type task struct {
 	TaskFile
 	status StatusFile
-	// unknown: its file is there and cannot be read as the task. What
+	// unknown: its file is there and cannot be read as the task, nor its
+	// branch, in place of which is its id. What
 	// became of it is not known: it is neither under way nor given up.
 	unknown bool
 	// saidAt is when its client last wrote its status.
@@ -353,7 +381,7 @@ const Unreadable = "unreadable"
 func TaskID(branch string) string { return taskID(branch) }
 
 // reTaskName is a task file's name, as they are written here.
-var reTaskName = regexp.MustCompile(`^(logmaster-inc-[0-9]+-[0-9]+)\.task\.json$`)
+var reTaskName = regexp.MustCompile(`^(logmaster-inc-[0-9]+-[0-9]+(?:-` + code + `)?)\.task\.json$`)
 
 // maxTaskFile is the most that is read of a file of the folder.
 const maxTaskFile = 8 << 20
@@ -409,7 +437,7 @@ func (f *Files) read() ([]task, error) {
 	damaged := func(name, why string) {
 		problems = append(problems, "task file "+name+" "+why+"; fix or remove it once the task is finished")
 		if m := reTaskName.FindStringSubmatch(name); m != nil {
-			out = append(out, task{TaskFile: TaskFile{ID: m[1], Branch: strings.Replace(m[1], "logmaster-", "logmaster/", 1)}, unknown: true})
+			out = append(out, task{TaskFile: TaskFile{ID: m[1], Branch: m[1]}, unknown: true})
 		}
 	}
 	for _, en := range entries {

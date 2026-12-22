@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{template "title" .}} · logmaster</title>
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
 </head>
 <body>
 <header><div class="mast">
@@ -30,7 +31,7 @@
 <main class="page-{{.Nav}}">
 {{if .Err}}<div class="flash err">{{.Err}}</div>{{end}}
 {{if .Msg}}<div class="flash">{{.Msg}}</div>{{end}}
-{{if and .NerdrSet (not .NerdrOK)}}<div class="flash err">Cannot reach {{.Receiver}}: {{.NerdrWhy}}. Approved errors will wait until it is available.</div>{{end}}
+{{if and .NerdrSet (not .NerdrOK)}}<div class="flash err">Cannot reach {{.Receiver}}: {{.NerdrWhy}}. {{if eq .Receiver "nerdr"}}Logmaster keeps trying; reload the page to check again. {{end}}Approved errors will wait until it is available.</div>{{end}}
 {{range .Problems}}<div class="flash err">Task folder issue: {{.}}. Other tasks continue to be tracked; this one will remain unchanged until resolved.</div>{{end}}
 {{template "content" .}}
 </main>

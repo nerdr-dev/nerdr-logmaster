@@ -1042,6 +1042,7 @@ func TestTryTellsOfUnknownRepos(t *testing.T) {
 	e.Open = func(store.Source) (source.Source, error) {
 		return searchSource{[]logs.Entry{entry("web", "ERROR b broke")}}, nil
 	}
+	nd.repos = []string{} // it has none, and says so
 	p, err := e.Try(context.Background(), src)
 	if err != nil || len(p.Groups) != 1 || len(p.Groups[0].Unknown) != 1 {
 		t.Fatalf("with nerdr knowing no repos: %+v, %v", p, err)
@@ -1053,6 +1054,11 @@ func TestTryTellsOfUnknownRepos(t *testing.T) {
 	nd.down = true
 	if p, _ = e.Try(context.Background(), src); len(p.Groups[0].Unknown) != 0 {
 		t.Fatalf("with nerdr not answering: %+v", p)
+	}
+	// A folder of task files knows of no repos, and has none unknown.
+	nd.down, nd.folder = false, nerdr.FilesPrefix+"/tasks"
+	if p, _ = e.Try(context.Background(), src); p.Groups[0].Repos != "api" || len(p.Groups[0].Unknown) != 0 {
+		t.Fatalf("with a task folder: %+v", p)
 	}
 }
 
@@ -1115,14 +1121,14 @@ func TestApprovalIsForTheFolderSeen(t *testing.T) {
 	nd.folder = "/a"
 	inc := proposed(t, e, src)
 	nd.folder = "/b"
-	if err := e.ApproveFor(inc.ID, "user", "", "", "/a"); !errors.Is(err, ErrFolderChanged) {
+	if err := e.ApproveFor(inc.ID, "user", "", "", "", "/a"); !errors.Is(err, ErrFolderChanged) {
 		t.Fatalf("approved for a folder that is not reached: %v", err)
 	}
 	if ds, _ := e.Store.Dispatches(inc.ID); len(ds) != 0 {
 		t.Fatalf("a task was made: %+v", ds)
 	}
 	nd.down = true // nerdr cannot be reached: what is approved waits
-	if err := e.ApproveFor(inc.ID, "user", "", "", "/b"); err != nil {
+	if err := e.ApproveFor(inc.ID, "user", "", "", "", "/b"); err != nil {
 		t.Fatal(err)
 	}
 	e.Tick(ctx)

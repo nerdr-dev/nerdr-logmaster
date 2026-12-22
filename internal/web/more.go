@@ -45,7 +45,7 @@ func (s *Server) allowed(src store.Source) error {
 		if dirs == nil {
 			dirs = DefaultFileDirs
 		}
-		return source.CheckFile(dirs, src.URL)
+		return at("url", source.CheckFile(dirs, src.URL))
 	case "loki":
 		if src.TokenEnv == "" {
 			return nil
@@ -63,7 +63,7 @@ func (s *Server) allowed(src store.Source) error {
 		if s.TokenEnvs == nil && strings.HasPrefix(src.TokenEnv, DefaultTokenPrefix) {
 			return nil
 		}
-		return fmt.Errorf("environment variable %s is not allowed for tokens: prefix it with %s or start logmaster with -allow-token-env %s=%s", src.TokenEnv, DefaultTokenPrefix, src.TokenEnv, host)
+		return at("token_env", fmt.Errorf("environment variable %s is not allowed for tokens: prefix it with %s or start logmaster with -allow-token-env %s=%s", src.TokenEnv, DefaultTokenPrefix, src.TokenEnv, host))
 	}
 	return nil
 }
@@ -199,6 +199,7 @@ type SetupSource struct {
 	PollSeconds    int    `json:"poll_seconds"`
 	Enabled        bool   `json:"enabled"`
 	TaskTemplate   string `json:"task_template,omitempty"`
+	TriageGuide    string `json:"triage_guide,omitempty"`
 	Ignore         string `json:"ignore,omitempty"`
 	MaxBehindHours int    `json:"max_behind_hours,omitempty"`
 }
@@ -208,7 +209,7 @@ type SetupSource struct {
 // not the webhook's address, which is a secret, and not auto mode: a
 // file taken in turns nothing on that sends work by itself.
 var portable = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview,
-	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageDaily,
+	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily,
 	engine.KeyCooldownHours, engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyRetainDays, engine.KeyNotifyFormat, engine.KeyNotifyEvents}
 
 func (s *Server) setupExport(w http.ResponseWriter, r *http.Request) {
@@ -230,7 +231,7 @@ func (s *Server) setupExport(w http.ResponseWriter, r *http.Request) {
 		}
 		file.Sources = append(file.Sources, SetupSource{Name: x.Name, Kind: x.Kind, URL: x.URL, Query: x.Query, TokenEnv: x.TokenEnv, User: x.User, Tenant: x.Tenant,
 			ServiceLabel: x.ServiceLabel, Repo: x.Repo, RepoLabel: x.RepoLabel, RepoMap: x.RepoMap, MinLevel: x.MinLevel, PollSeconds: x.PollSeconds, Enabled: x.Enabled,
-			TaskTemplate: x.TaskTemplate, Ignore: x.Ignore, MaxBehindHours: x.MaxBehindHours})
+			TaskTemplate: x.TaskTemplate, TriageGuide: x.TriageGuide, Ignore: x.Ignore, MaxBehindHours: x.MaxBehindHours})
 	}
 	body, _ := json.MarshalIndent(file, "", "  ")
 	w.Header().Set("Content-Type", "application/json")
@@ -287,7 +288,7 @@ func (s *Server) setupImport(w http.ResponseWriter, r *http.Request) {
 	for _, x := range file.Sources {
 		src := store.Source{Name: strings.TrimSpace(x.Name), Kind: x.Kind, URL: strings.TrimSpace(x.URL), Query: x.Query, TokenEnv: x.TokenEnv, User: x.User, Tenant: x.Tenant,
 			ServiceLabel: x.ServiceLabel, Repo: x.Repo, RepoLabel: x.RepoLabel, RepoMap: x.RepoMap, MinLevel: x.MinLevel, PollSeconds: x.PollSeconds, Enabled: x.Enabled,
-			TaskTemplate: x.TaskTemplate, Ignore: x.Ignore, MaxBehindHours: x.MaxBehindHours}
+			TaskTemplate: x.TaskTemplate, TriageGuide: x.TriageGuide, Ignore: x.Ignore, MaxBehindHours: x.MaxBehindHours}
 		if src.PollSeconds == 0 { // none said in the file
 			src.PollSeconds = defaultPollSeconds
 		}

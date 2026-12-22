@@ -3,7 +3,7 @@
 <div class="heading"><h1>Triage</h1><span class="hint">Auto-refreshes every 5 seconds. Read-only.</span></div>
 <p class="lead">The triage agent classifies each new error (code bug, operational, or not an error) and checks do-not-fix rules. Shows current activity, queue, and recent results.</p>
 
-<div class="tabs">
+<div class="tiles">
   <a href="/settings#triage_agent"><span>Status</span><b>{{if .D.On}}on{{else}}off{{end}}</b></a>
   <a href="/settings#triage_agent"><span>Agent</span><b class="word">{{.D.Agent}}</b></a>
   <a href="/?view=waiting" class="{{if not .D.Waiting}}zero{{end}}"><span>Queued</span><b>{{.D.Waiting}}</b></a>

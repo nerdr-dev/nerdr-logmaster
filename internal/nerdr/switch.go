@@ -24,6 +24,7 @@ type Switch struct {
 	folder string
 	client backend
 	stop   context.CancelFunc
+	gone   <-chan struct{} // closed when client is stopped, as for another folder
 }
 
 // backend is what takes the tasks: a nerdr, or a folder of task files.
@@ -52,7 +53,7 @@ func (s *Switch) SetFolder(folder string) {
 	if s.stop != nil {
 		s.stop()
 	}
-	s.folder, s.client, s.stop = folder, nil, nil
+	s.folder, s.client, s.stop, s.gone = folder, nil, nil, nil
 	if folder == "" {
 		return
 	}
@@ -63,7 +64,7 @@ func (s *Switch) SetFolder(folder string) {
 		f.Lookup = s.Lookup
 		client = f
 	}
-	s.client, s.stop = client, stop
+	s.client, s.stop, s.gone = client, stop, ctx.Done()
 	go client.Run(ctx)
 	go func() {
 		for {
@@ -106,6 +107,33 @@ func (s *Switch) Status() (connected bool, why string) {
 		return c.Status()
 	}
 	return false, "no task receiver is configured"
+}
+
+// AwaitTried waits until the first try at connecting to the folder it is
+// set to has gone well or failed, or ctx ends. With no folder, or one of
+// task files, there is nothing to wait for. When the folder is changed
+// meanwhile, it is the new one that is waited for.
+func (s *Switch) AwaitTried(ctx context.Context) {
+	for {
+		s.mu.Lock()
+		client, gone := s.client, s.gone
+		s.mu.Unlock()
+		c, ok := client.(interface{ Tried() <-chan struct{} })
+		if !ok {
+			return
+		}
+		select {
+		case <-c.Tried():
+		case <-gone:
+		case <-ctx.Done():
+			return
+		}
+		// A client that is stopped also ends its try: only that of the
+		// one there still is counts.
+		if s.now() == client {
+			return
+		}
+	}
 }
 
 // Problems gives what is wrong with what takes the tasks though it is

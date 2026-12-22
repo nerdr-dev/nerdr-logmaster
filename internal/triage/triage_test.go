@@ -66,8 +66,8 @@ func TestOnlyAWholeAnswerIsAJudgement(t *testing.T) {
 		`{"verdict":"code_bug","matching_rule_id":0,"title":"t","reason":"r"} and`: Unknown,
 		`not json`: Unknown,
 	} {
-		if got, rule, _, _ := judgement(text, input.Rules); got != want || (want == Unknown && rule != 0) {
-			t.Errorf("%s: judged %s with rule %d, want %s", text, got, rule, want)
+		if got := judgement(text, input.Rules, nil); got.Verdict != want || (want == Unknown && got.RuleID != 0) {
+			t.Errorf("%s: judged %s with rule %d, want %s", text, got.Verdict, got.RuleID, want)
 		}
 	}
 }
@@ -263,12 +263,12 @@ func TestAnswerFieldsOnceAndExact(t *testing.T) {
 		"both cases":           `{"verdict":"operational","VERDICT":"code_bug","matching_rule_id":0,"title":"t","reason":"r"}`,
 		"not an object at all": `["verdict"]`,
 	} {
-		if v, _, _, _ := judgement(text, []Rule{{ID: 7}}); v != Unknown {
+		if v := judgement(text, []Rule{{ID: 7}}, nil).Verdict; v != Unknown {
 			t.Errorf("%s: taken as %s", name, v)
 		}
 	}
-	if v, id, _, _ := judgement(`{"verdict":"code_bug","matching_rule_id":7,"title":"t","reason":"r"}`, []Rule{{ID: 7}}); v != CodeBug || id != 7 {
-		t.Errorf("a good answer: %s %d", v, id)
+	if r := judgement(`{"verdict":"code_bug","matching_rule_id":7,"title":"t","reason":"r"}`, []Rule{{ID: 7}}, nil); r.Verdict != CodeBug || r.RuleID != 7 || r.Branch != "" {
+		t.Errorf("a good answer: %+v", r)
 	}
 }
 
@@ -278,4 +278,100 @@ func liveAgents() []string {
 		return []string{a}
 	}
 	return Agents
+}
+
+// An answer of the wrong form is said to be, with its start for a person
+// to see; asked again, the agent is told of the form, and the agent is
+// run once each time.
+func TestInvalidAnswerIsSaid(t *testing.T) {
+	good := `{"verdict":"code_bug","matching_rule_id":0,"title":"t","reason":"r"}`
+	bin, dir := script(t, copilotSays("Here it is: "+good), false)
+	c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{"copilot": bin}}
+	in := input
+	for _, in.Again = range []bool{false, true} {
+		res, err := c.Triage(context.Background(), "copilot", "", in)
+		if err != nil || !res.Invalid || res.Verdict != Unknown || !strings.Contains(res.Reason, "The agent answered: Here it is: {") {
+			t.Fatalf("%+v, %v", res, err)
+		}
+		stdin, _ := os.ReadFile(filepath.Join(dir, "stdin"))
+		if told := strings.Contains(string(stdin), "You answered this before"); told != in.Again {
+			t.Errorf("again %v, told of the form %v", in.Again, told)
+		}
+	}
+	bin, _ = script(t, copilotSays(good), false)
+	c.Bin["copilot"] = bin
+	if res, err := c.Triage(context.Background(), "copilot", "", in); err != nil || res.Invalid || res.Verdict != CodeBug {
+		t.Fatalf("a good answer: %+v, %v", res, err)
+	}
+}
+
+// Asked for a repo, the agent must say one of those it was given or none;
+// another is as none, and not asked for, the field is not to be there.
+func TestRepoIsOneOfThoseGiven(t *testing.T) {
+	answer := func(repo string) string {
+		return `{"verdict":"code_bug","matching_rule_id":0,"title":"t","reason":"r"` + repo + `}`
+	}
+	repos := []string{"api", "web"}
+	for _, c := range []struct {
+		text    string
+		repos   []string
+		repo    string
+		invalid bool
+	}{
+		{answer(`,"repo":"web"`), repos, "web", false},
+		{answer(`,"repo":""`), repos, "", false},
+		{answer(`,"repo":"secrets"`), repos, "", false},
+		{answer(``), repos, "", true},
+		{answer(`,"repo":null`), repos, "", true},
+		{answer(`,"repo":"web"`), nil, "", true},
+	} {
+		if r := judgement(c.text, nil, c.repos); r.Repo != c.repo || r.Invalid != c.invalid {
+			t.Errorf("%s of %v: repo %q, invalid %v", c.text, c.repos, r.Repo, r.Invalid)
+		}
+	}
+	in := input
+	if strings.Contains(prompt(in, "m"), "Repositories:") {
+		t.Error("asked for a repo with none to choose from")
+	}
+	in.Repos = repos
+	if p := prompt(in, "m"); !strings.Contains(p[:strings.Index(p, "=== LOG DATA m")], "Repositories: api, web") {
+		t.Error("the repos do not stand before the log data")
+	}
+}
+
+// The message ends with the form of the answer: its fields, the rules and
+// repos of this message, and an example that is itself a valid answer.
+func TestFormOfTheAnswer(t *testing.T) {
+	in := input
+	for _, in.Repos = range [][]string{nil, {"api", "web"}} {
+		text := form(in, false)
+		for _, f := range fields(in.Repos) {
+			if !strings.Contains(text, `- "`+f+`": `) {
+				t.Errorf("the field %s is not described", f)
+			}
+		}
+		if strings.Contains(text, `"repo"`) != (in.Repos != nil) || !strings.Contains(text, "else one of 7.") {
+			t.Errorf("not of this message: %s", text)
+		}
+		example := text[strings.LastIndex(text, "\n{")+1:]
+		if r := judgement(example, in.Rules, in.Repos); r.Invalid || r.Branch == "" {
+			t.Errorf("the example is no valid answer: %s", example)
+		}
+	}
+	if strings.Contains(form(in, true), "nothing else") {
+		t.Error("an agent held to a schema by its command was told to write JSON itself")
+	}
+}
+
+// The user's word on how to judge stands before the log data, apart from it.
+func TestGuideIsNotLogData(t *testing.T) {
+	in := input
+	if strings.Contains(prompt(in, "m"), "HOW TO JUDGE") {
+		t.Error("a guide was given with none written")
+	}
+	in.Guide = "Timeouts are operational."
+	p := prompt(in, "m")
+	if at := strings.Index(p, in.Guide); at < 0 || at > strings.Index(p, "=== LOG DATA m") {
+		t.Errorf("the guide does not stand before the log data: %s", p)
+	}
 }

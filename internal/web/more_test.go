@@ -338,8 +338,8 @@ func TestNextInTheListAndTheLogPage(t *testing.T) {
 	if loc := do("POST", page(2)+"/reject", url.Values{"then": {"next"}, "reason": {"not ours"}}).Header().Get("Location"); !strings.HasPrefix(loc, page(0)+"?") {
 		t.Fatalf("after the third, to %s", loc)
 	}
-	// A reject with no reason stays where it is.
-	if loc := do("POST", page(0)+"/reject", url.Values{"then": {"next"}}).Header().Get("Location"); !strings.HasPrefix(loc, page(0)+"?err=") {
+	// A reject that is refused stays where it is.
+	if loc := do("POST", page(0)+"/reject", url.Values{"then": {"next"}, "days": {"x"}}).Header().Get("Location"); !strings.HasPrefix(loc, page(0)+"?err=") {
 		t.Fatalf("refused, to %s", loc)
 	}
 	if loc := do("POST", page(0)+"/dismiss", url.Values{"then": {"next"}}).Header().Get("Location"); !strings.HasPrefix(loc, "/?") {
@@ -398,15 +398,20 @@ func TestNextInTheListAndTheLogPage(t *testing.T) {
 		t.Fatalf("a source that is off was read: %s", loc)
 	}
 	// How often a source is read, with the field emptied, left out, and
-	// with the least said: five minutes, five minutes, five seconds.
+	// with the least said: five minutes, five minutes, five seconds. Less
+	// than that, or no number, is refused and not made into another.
 	for name, form := range map[string]url.Values{
-		"emptied": {"poll_seconds": {""}}, "left-out": {}, "least": {"poll_seconds": {"5"}}, "less": {"poll_seconds": {"1"}}} {
+		"emptied": {"poll_seconds": {""}}, "left-out": {}, "least": {"poll_seconds": {"5"}}, "less": {"poll_seconds": {"1"}}, "words": {"poll_seconds": {"often"}}} {
 		form.Set("name", name)
 		form.Set("kind", "loki")
 		form.Set("url", "http://loki:3100")
 		form.Set("min_level", "error")
 		form.Set("query", `{app="api"}`)
-		if loc := do("POST", "/sources", form).Header().Get("Location"); !strings.Contains(loc, "msg=") {
+		want := "msg="
+		if name == "less" || name == "words" {
+			want = "err=poll"
+		}
+		if loc := do("POST", "/sources", form).Header().Get("Location"); !strings.Contains(loc, want) {
 			t.Fatalf("%s: %s", name, loc)
 		}
 	}
@@ -415,7 +420,7 @@ func TestNextInTheListAndTheLogPage(t *testing.T) {
 	for _, x := range all {
 		every[x.Name] = x.PollSeconds
 	}
-	if every["emptied"] != 300 || every["left-out"] != 300 || every["least"] != 5 || every["less"] != 5 {
+	if every["emptied"] != 300 || every["left-out"] != 300 || every["least"] != 5 || len(every) != 4 {
 		t.Fatalf("read every: %v", every)
 	}
 	if body := do("GET", "/sources/new", nil).Body.String(); !strings.Contains(body, `name="poll_seconds" min="5" value="300"`) {

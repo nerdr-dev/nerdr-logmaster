@@ -35,7 +35,7 @@ func TestPruneKeepsWhatWasOnceFixed(t *testing.T) {
 	}
 	judge := func(inc Incident) {
 		t.Helper()
-		if err := st.Triaged(inc.ID, inc.Gen, StateProposed, "code_bug", "", "", 0); err != nil {
+		if err := st.Triaged(inc.ID, inc.Gen, StateProposed, "code_bug", "", "", "", "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
