@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"logmaster/internal/logs"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
 )
 
 // lokiPage is how many lines are asked for at a time.

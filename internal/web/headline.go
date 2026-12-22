@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"logmaster/internal/logs"
-	"logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
 // maxHeadline is how many letters of a message are a headline; the whole

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"logmaster/internal/nerdr"
-	"logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/nerdr"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
 // With a folder of task files as what takes the tasks, an approved error

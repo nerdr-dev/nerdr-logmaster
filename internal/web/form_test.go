@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"logmaster/internal/engine"
-	"logmaster/internal/nerdr"
-	"logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/nerdr"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
 // reposNerdr is a nerdr that knows some repos and nothing else; nil does

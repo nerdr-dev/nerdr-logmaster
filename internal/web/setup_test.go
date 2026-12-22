@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"logmaster/internal/engine"
-	"logmaster/internal/store"
-	"logmaster/internal/triage"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/triage"
 )
 
 func postForm(h http.Handler, path string, form url.Values) *httptest.ResponseRecorder {

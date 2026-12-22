@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"logmaster/internal/logs"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
 
 	_ "modernc.org/sqlite"
 )

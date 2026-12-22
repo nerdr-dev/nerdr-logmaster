@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"logmaster/internal/nerdr"
-	"logmaster/internal/source"
-	"logmaster/internal/triage"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/nerdr"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/source"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/triage"
 )
 
 // Health is whether the program does its work, for what watches it.

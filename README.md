@@ -1,5 +1,8 @@
 # logmaster
 
+[![CI](https://github.com/nerdr-dev/nerdr-logmaster/actions/workflows/ci.yml/badge.svg)](https://github.com/nerdr-dev/nerdr-logmaster/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
+
 Logmaster reads logs, finds errors, has an agent triage which of them are
 bugs in the code, and sends those you approve to [nerdr](https://nerdr.app),
 which fixes them.
@@ -26,11 +29,29 @@ which fixes them.
 - **The setup as a file:** Under **Settings** the sources and settings are exported as a JSON file and taken in by another logmaster. No secret is in it. What a file would change is shown first, and stored when you confirm it. A source that is new, or would read from another place, comes in disabled, and no file enables one that is disabled here. One changed in what it reads or sends loses its auto mode, also when it is the task template or triage instructions of the settings that change. The logs of a disabled Loki source are not searched.
 - **Is it well:** `logmaster doctor` says what is missing where it runs, and `/healthz` answers 200 when all is well and 503 with what is wrong.
 
+## Install
+
+On Linux or macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nerdr-dev/nerdr-logmaster/main/install.sh | sh
+```
+
+or with Go 1.27 or newer,
+`go install github.com/nerdr-dev/nerdr-logmaster/cmd/logmaster@latest`. The
+binaries are also on the
+[releases page](https://github.com/nerdr-dev/nerdr-logmaster/releases).
+The script puts `logmaster` in `~/.local/bin`; `LOGMASTER_INSTALL_DIR` names
+another folder, and `LOGMASTER_VERSION=v0.1.0` a release other than the latest.
+
+For triage you need `claude`, `copilot`, `codex` or `opencode`, signed in, and
+for fixes [nerdr](https://nerdr.app) or another client that takes
+[task files](#task-files).
+
 ## Run
 
 ```sh
-go build -o logmaster ./cmd/logmaster
-./logmaster -listen 127.0.0.1:8377 -nerdr-folder ~/develop
+logmaster -listen 127.0.0.1:8377 -nerdr-folder ~/develop
 ```
 
 The folder nerdr runs for can also be set in the web client, under
@@ -266,10 +287,24 @@ change by themselves:
 ## Development
 
 ```sh
-go test ./...
+make build    # ./logmaster
+make test
+make all      # every platform of a release, in dist/
 ```
+
+A release is made by pushing a tag: `git tag v0.1.0 && git push origin v0.1.0`.
 
 `internal/logs` normalizes and fingerprints, `internal/source` reads from
 Loki and files, `internal/store` is SQLite, `internal/triage` runs the
 agent, `internal/nerdr` talks to `nerdr api`, `internal/engine` ties it
 together, and `internal/web` is the web client.
+
+## Contact
+
+Email [contact@nerdr.app](mailto:contact@nerdr.app), or
+[open an issue](https://github.com/nerdr-dev/nerdr-logmaster/issues) for bugs
+and feature requests. For security problems, see [SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache License 2.0](LICENSE)

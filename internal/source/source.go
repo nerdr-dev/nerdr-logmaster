@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"logmaster/internal/logs"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
 )
 
 // Config is how a source is reached, as stored and edited by the user.
