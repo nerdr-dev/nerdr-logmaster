@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"logmaster/internal/engine"
-	"logmaster/internal/source"
-	"logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/source"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
 // DefaultFileDirs is where a file source may read when the program was

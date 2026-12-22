@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"logmaster/internal/engine"
-	"logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
 // A setup file says where logs are read from, which token is sent there,

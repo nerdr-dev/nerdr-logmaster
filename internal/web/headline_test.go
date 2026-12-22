@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"logmaster/internal/engine"
-	"logmaster/internal/logs"
-	"logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
 func TestHeadline(t *testing.T) {

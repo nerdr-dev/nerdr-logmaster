@@ -1,0 +1,7 @@
+nerdr-logmaster
+Copyright 2026 nerdr contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The logmaster binary is built with Go modules of others, under licenses of
+their own. They are listed, with their licenses, in THIRD_PARTY_LICENSES.

@@ -13,16 +13,17 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
-	"logmaster/internal/engine"
-	"logmaster/internal/nerdr"
-	"logmaster/internal/store"
-	"logmaster/internal/triage"
-	"logmaster/internal/web"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/nerdr"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/triage"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/web"
 )
 
 // env is the environment's value for key, else def. A name from before the
@@ -71,6 +72,49 @@ func list(v string) []string {
 	return out
 }
 
+// releaseVersion is the release tag, such as "v0.1.0", set by the release
+// build with -ldflags "-X main.releaseVersion=...".
+var releaseVersion string
+
+// version is the release tag for a release build; otherwise the commit
+// logmaster was built from, as Go records it, with "+changes" when the tree
+// had changes not committed; "unknown" when it was not built from a git
+// checkout.
+func version() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	rev, modified, at := "", false, ""
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			modified = s.Value == "true"
+		case "vcs.time":
+			at = s.Value
+		}
+	}
+	if rev == "" {
+		if v := info.Main.Version; v != "" && v != "(devel)" {
+			return v
+		}
+		return "unknown"
+	}
+	out := rev[:min(len(rev), 12)]
+	if modified {
+		out += "+changes"
+	}
+	if at != "" {
+		out += " (" + at + ")"
+	}
+	return out
+}
+
 func main() {
 	home, _ := os.UserHomeDir()
 	// "logmaster doctor" and "logmaster backup FILE" take the same flags
@@ -90,11 +134,16 @@ func main() {
 	tokenEnvs := flag.String("allow-token-env", env("LOGMASTER_ALLOW_TOKEN_ENV", ""), "comma-separated environment variables allowed as source tokens: NAME or NAME=host (default: "+web.DefaultTokenPrefix+"*); use * for any")
 	hosts := flag.String("allow-host", env("LOGMASTER_ALLOW_HOST", ""), "comma-separated additional hostnames allowed to access the web UI (besides localhost, this hostname, and IP addresses)")
 	triageAgents := flag.String("allow-triage-agent", env("LOGMASTER_ALLOW_TRIAGE_AGENT", ""), "comma-separated triage agents that can read files and may still be chosen in Settings: codex, opencode, or * for any (default none)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
-		fmt.Fprint(flag.CommandLine.Output(), "logmaster [flags]              start the server\nlogmaster doctor [flags]       check configuration and dependencies\nlogmaster backup [flags] FILE  write a consistent copy of the database to FILE\n")
+		fmt.Fprint(flag.CommandLine.Output(), "logmaster [flags]              start the server\nlogmaster doctor [flags]       check configuration and dependencies\nlogmaster backup [flags] FILE  write a consistent copy of the database to FILE\nlogmaster version              print the version\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if *showVersion || command == "" && flag.Arg(0) == "version" {
+		fmt.Println("logmaster", version())
+		return
+	}
 	if *dbPath == "" {
 		path, err := defaultDB(home)
 		if err != nil {
@@ -237,7 +286,7 @@ func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string,
 		defer cancel()
 		srv.Shutdown(shut)
 	}()
-	log.Info("logmaster listening", "listen", "http://"+listen, "db", dbPath, "nerdr", folder)
+	log.Info("logmaster listening", "version", version(), "listen", "http://"+listen, "db", dbPath, "nerdr", folder)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

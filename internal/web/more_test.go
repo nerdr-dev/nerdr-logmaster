@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"logmaster/internal/engine"
-	"logmaster/internal/logs"
-	"logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
 func newServer(t *testing.T) (*Server, *store.Store, *engine.Engine) {
@@ -143,7 +143,7 @@ func TestKnownHost(t *testing.T) {
 		return w.Code
 	}
 	own, _ := os.Hostname()
-	for host, want := range map[string]int{"127.0.0.1:8377": 200, "localhost:8377": 200, "[::1]:8377": 200, "100.64.10.10:20030": 200,
+	for host, want := range map[string]int{"127.0.0.1:8377": 200, "localhost:8377": 200, "[::1]:8377": 200, "100.64.0.1:20030": 200,
 		"logs.tailnet.example": 200, "LOGS.tailnet.example:443": 200, own + ":8377": 200,
 		"evil.example:8377": 403, "127.0.0.1.evil.example": 403, "": 403} {
 		if got := get(host); got != want {

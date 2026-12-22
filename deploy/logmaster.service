@@ -5,7 +5,7 @@ Description=logmaster
 After=network-online.target
 
 [Service]
-ExecStart=%h/bin/logmaster
+ExecStart=%h/.local/bin/logmaster
 Environment=LOGMASTER_LISTEN=127.0.0.1:8377
 Environment=LOGMASTER_NERDR_FOLDER=%h/develop
 # Triage runs the claude command, as you are signed in to it:

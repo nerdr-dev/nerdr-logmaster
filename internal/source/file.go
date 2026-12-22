@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"logmaster/internal/logs"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
 )
 
 // fileFirstRead is how much of a file's end the first poll reads.

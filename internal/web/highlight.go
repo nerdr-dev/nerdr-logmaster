@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"logmaster/internal/engine"
-	"logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
 // highlight is what the user wants to have stand out: texts, one a line

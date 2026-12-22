@@ -14,11 +14,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"logmaster/internal/logs"
-	"logmaster/internal/nerdr"
-	"logmaster/internal/source"
-	"logmaster/internal/store"
-	"logmaster/internal/triage"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/nerdr"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/source"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/triage"
 	"sync"
 )
 
