@@ -10,7 +10,8 @@
   <a href="/settings#triage_daily_cap"><span>Runs today</span><b>{{.D.Runs}}<small> / {{.D.Daily}}</small></b></a>
   <a href="/settings#triage_daily_cap"><span>Tokens today</span><b>{{.D.Tokens}}</b></a>
 </div>
-{{if not .D.On}}<div class="flash err">Triage is off: {{.D.Why}}. New errors skip triage and go straight to Needs review.</div>
+{{if .D.Blocked}}<div class="flash err">Triage does not run: {{.D.Why}}. New errors wait here until you choose another agent in Settings, or restart logmaster with the agent allowed.</div>
+{{else if not .D.On}}<div class="flash err">Triage is off: {{.D.Why}}. New errors skip triage and go straight to Needs review.</div>
 {{else if .D.Spent}}<div class="flash err">Daily triage limit reached. Queued errors will be processed after midnight, or raise the limit in Settings.</div>{{end}}
 
 <h2>Currently running</h2>
@@ -21,7 +22,7 @@
     <div class="sub">{{.Source}}{{if .Service}} · {{.Service}}{{end}} · {{.Count}} occurrences · {{.Agent}} · started {{ago .Since}}</div></div>
 </div>
 {{else}}
-<div class="empty">{{if .D.On}}Idle. The agent starts automatically when new errors arrive.{{else}}Idle (triage is off).{{end}}</div>
+<div class="empty">{{if .D.On}}Idle. The agent starts automatically when new errors arrive.{{else}}Idle (triage {{if .D.Blocked}}does not run{{else}}is off{{end}}).{{end}}</div>
 {{end}}
 
 <h2>Queue</h2>

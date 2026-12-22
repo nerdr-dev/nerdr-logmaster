@@ -1580,3 +1580,26 @@ func branchOf(e *Engine, inc store.Incident, attempt int) string {
 	}
 	panic("no such attempt")
 }
+
+// With an agent in the settings that may not be run, errors wait, and it
+// is said why; allowed, they are judged.
+func TestBlockedTriageAgent(t *testing.T) {
+	e, tr, _, src := setup(t)
+	runs := 0
+	tr.fn = func(triage.Input) triage.Result { runs++; return triage.Result{Verdict: triage.CodeBug, Title: "t"} }
+	e.Store.SetSetting(KeyTriageAgent, "codex")
+	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke")})
+	e.Tick(context.Background())
+	one(t, e, store.StateNew)
+	if on, why := e.TriageOn(); on || runs != 0 || !strings.Contains(why, "-allow-triage-agent codex") {
+		t.Fatalf("on %v, %d runs, %q", on, runs, why)
+	}
+	if h := e.Health(); h.OK || !strings.Contains(strings.Join(h.Wrong, " "), "-allow-triage-agent") {
+		t.Errorf("health: %+v", h)
+	}
+	e.AllowTriageAgents = []string{"codex"}
+	e.Tick(context.Background())
+	if runs != 1 {
+		t.Fatalf("allowed, %d runs", runs)
+	}
+}

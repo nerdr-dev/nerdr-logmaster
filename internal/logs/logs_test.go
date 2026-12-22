@@ -1,6 +1,8 @@
 package logs
 
 import (
+	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -345,5 +347,36 @@ func TestJSONErrorFieldTellsErrorsApart(t *testing.T) {
 	e = Entry{Line: `{"level":"error","error":"disk full"}`}
 	if Parse(&e); e.Message != "disk full" {
 		t.Fatalf("message %q", e.Message)
+	}
+}
+
+// Thousands of names that become the same are cleaned in no time, each
+// value is kept once, and a name that looks like a number given is not
+// written over.
+func TestRedactManyNamesMadeTheSame(t *testing.T) {
+	const n = 20000
+	in := map[string]any{"<email>#2": "two", "<email>#3": "three"}
+	for i := range n {
+		in["user"+strconv.Itoa(i)+"@example.com"] = i
+	}
+	line, _ := json.Marshal(in)
+	done := make(chan string, 1)
+	go func() { done <- Redact(string(line)) }()
+	var out string
+	select {
+	case out = <-done:
+	case <-time.After(20 * time.Second): // it was many minutes
+		t.Fatal("one line takes too long")
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != n+2 {
+		t.Fatalf("%d names of %d, %v", len(got), n+2, err)
+	}
+	seen := map[any]bool{}
+	for _, v := range got {
+		seen[v] = true
+	}
+	if len(seen) != n+2 || strings.Contains(out, "example.com") {
+		t.Fatalf("%d values of %d; an address is left: %v", len(seen), n+2, strings.Contains(out, "example.com"))
 	}
 }

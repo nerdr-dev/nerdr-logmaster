@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -237,97 +236,4 @@ func (s *Server) setupExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", `attachment; filename="logmaster-setup-`+time.Now().Format("2006-01-02")+`.json"`)
 	w.Write(append(body, '\n'))
-}
-
-// setupImport takes in a setup another logmaster gave. All of it is
-// checked before any of it is stored. A source of a name there is one
-// of already is changed to what the file says; no source is allowed
-// auto mode by a file, and auto mode itself stays as it is.
-func (s *Server) setupImport(w http.ResponseWriter, r *http.Request) {
-	const most = 4 << 20
-	r.Body = http.MaxBytesReader(w, r.Body, most+1<<16)
-	upload, _, err := r.FormFile("file")
-	if err != nil {
-		back(w, r, "/settings", "", errors.New("choose a configuration file to import"))
-		return
-	}
-	defer upload.Close()
-	var file SetupFile
-	if err := json.NewDecoder(io.LimitReader(upload, most)).Decode(&file); err != nil || file.Setup != 1 {
-		back(w, r, "/settings", "", errors.New("could not parse file as a logmaster configuration file"))
-		return
-	}
-	// The settings go the way a form's do: what is stored, with what
-	// the file has laid over it, checked as a form is.
-	form := url.Values{}
-	for _, k := range settingKeys {
-		form.Set(k, s.Store.Setting(k, settingDefaults[k]))
-	}
-	for _, k := range portable {
-		if v, ok := file.Settings[k]; ok {
-			form.Set(k, v)
-		}
-	}
-	form["notify_event"] = strings.Split(form.Get(engine.KeyNotifyEvents), ",")
-	values, err := s.checkSettings(form)
-	if err != nil {
-		back(w, r, "/settings", "", fmt.Errorf("import aborted due to invalid settings: %w", err))
-		return
-	}
-	have, err := s.Store.Sources()
-	if err != nil {
-		back(w, r, "/settings", "", err)
-		return
-	}
-	byName := map[string]store.Source{}
-	for _, x := range have {
-		byName[x.Name] = x
-	}
-	var sources []store.Source
-	seen := map[string]bool{}
-	for _, x := range file.Sources {
-		src := store.Source{Name: strings.TrimSpace(x.Name), Kind: x.Kind, URL: strings.TrimSpace(x.URL), Query: x.Query, TokenEnv: x.TokenEnv, User: x.User, Tenant: x.Tenant,
-			ServiceLabel: x.ServiceLabel, Repo: x.Repo, RepoLabel: x.RepoLabel, RepoMap: x.RepoMap, MinLevel: x.MinLevel, PollSeconds: x.PollSeconds, Enabled: x.Enabled,
-			TaskTemplate: x.TaskTemplate, TriageGuide: x.TriageGuide, Ignore: x.Ignore, MaxBehindHours: x.MaxBehindHours}
-		if src.PollSeconds == 0 { // none said in the file
-			src.PollSeconds = defaultPollSeconds
-		}
-		if old, ok := byName[src.Name]; ok {
-			src.ID, src.Auto = old.ID, old.Auto
-		}
-		err := checkSource(&src)
-		if err == nil && seen[src.Name] {
-			err = errors.New("duplicate source name in file")
-		}
-		if err == nil {
-			err = s.allowed(src)
-		}
-		if err != nil {
-			back(w, r, "/settings", "", fmt.Errorf("import aborted due to source %q: %w", src.Name, err))
-			return
-		}
-		seen[src.Name] = true
-		sources = append(sources, src)
-	}
-	if err := s.Engine.SaveSettings(values); err != nil {
-		back(w, r, "/settings", "", err)
-		return
-	}
-	added, changed := 0, 0
-	for _, src := range sources {
-		if _, err := s.Store.SaveSource(src); err != nil {
-			back(w, r, "/settings", "", fmt.Errorf("imported settings and %d sources, then failed saving source %q: %w", added+changed, src.Name, err))
-			return
-		}
-		if src.ID == 0 {
-			added++
-		} else {
-			changed++
-		}
-	}
-	msg := fmt.Sprintf("Configuration imported: settings updated, %d sources added, %d updated.", added, changed)
-	if added > 0 {
-		msg += " Auto mode is disabled on newly added sources; enable it after verifying repo mappings."
-	}
-	back(w, r, "/settings", msg, nil)
 }

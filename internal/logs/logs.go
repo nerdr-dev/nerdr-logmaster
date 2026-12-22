@@ -351,18 +351,24 @@ func redactJSON(v any) any {
 		// value can: the name as it was decides whether the value goes,
 		// and is then cleaned itself.
 		out := make(map[string]any, len(v))
+		// Names made the same are numbered on from the last number given,
+		// not from the start for each: a line of thousands of addresses
+		// as names would else take minutes, with all sources waiting.
+		last := map[string]int{}
 		for k, x := range v {
 			if reSecretKey.MatchString(k) {
 				x = "<redacted>"
 			} else {
 				x = redactJSON(x)
 			}
-			name := redactText(k)
-			for i := 2; ; i++ { // two names made the same
+			base := redactText(k)
+			name := base
+			for { // two names made the same
 				if _, taken := out[name]; !taken {
 					break
 				}
-				name = redactText(k) + "#" + strconv.Itoa(i)
+				last[base] = max(last[base], 1) + 1
+				name = base + "#" + strconv.Itoa(last[base])
 			}
 			out[name] = x
 		}

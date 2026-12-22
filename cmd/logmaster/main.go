@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -88,6 +89,7 @@ func main() {
 	fileDirs := flag.String("allow-file-dir", env("LOGMASTER_ALLOW_FILE_DIR", ""), "comma-separated folders file sources may read from (default "+strings.Join(web.DefaultFileDirs, ",")+"); use * for any")
 	tokenEnvs := flag.String("allow-token-env", env("LOGMASTER_ALLOW_TOKEN_ENV", ""), "comma-separated environment variables allowed as source tokens: NAME or NAME=host (default: "+web.DefaultTokenPrefix+"*); use * for any")
 	hosts := flag.String("allow-host", env("LOGMASTER_ALLOW_HOST", ""), "comma-separated additional hostnames allowed to access the web UI (besides localhost, this hostname, and IP addresses)")
+	triageAgents := flag.String("allow-triage-agent", env("LOGMASTER_ALLOW_TRIAGE_AGENT", ""), "comma-separated triage agents that can read files and may still be chosen in Settings: codex, opencode, or * for any (default none)")
 	flag.Usage = func() {
 		fmt.Fprint(flag.CommandLine.Output(), "logmaster [flags]              start the server\nlogmaster doctor [flags]       check configuration and dependencies\nlogmaster backup [flags] FILE  write a consistent copy of the database to FILE\n")
 		flag.PrintDefaults()
@@ -102,10 +104,17 @@ func main() {
 		*dbPath = path
 	}
 
+	for _, a := range list(*triageAgents) {
+		if a != "*" && !slices.Contains(triage.Agents, a) {
+			fmt.Fprintf(os.Stderr, "logmaster: -allow-triage-agent: no triage agent is named %q\n", a)
+			os.Exit(2)
+		}
+	}
+
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	switch command {
 	case "doctor":
-		os.Exit(doctor(*dbPath, *folder, *bin, strings.Fields(*sandbox), *noTriage, fileDirsOr(list(*fileDirs))))
+		os.Exit(doctor(*dbPath, *folder, *bin, strings.Fields(*sandbox), *noTriage, fileDirsOr(list(*fileDirs)), list(*triageAgents)))
 	case "backup":
 		if flag.NArg() != 1 {
 			fmt.Fprintln(os.Stderr, "logmaster backup: specify a destination file")
@@ -121,7 +130,7 @@ func main() {
 		return
 	}
 	allow := web.Server{FileDirs: list(*fileDirs), TokenEnvs: list(*tokenEnvs), Hosts: list(*hosts)}
-	if err := run(log, *listen, *dbPath, *folder, *bin, strings.Fields(*sandbox), *noTriage, allow); err != nil {
+	if err := run(log, *listen, *dbPath, *folder, *bin, strings.Fields(*sandbox), *noTriage, list(*triageAgents), allow); err != nil {
 		fmt.Fprintln(os.Stderr, "logmaster:", err)
 		os.Exit(1)
 	}
@@ -139,7 +148,7 @@ func fileDirsOr(named []string) []string {
 	return named
 }
 
-func doctor(dbPath, folder, bin string, sandbox []string, noTriage bool, fileDirs []string) int {
+func doctor(dbPath, folder, bin string, sandbox []string, noTriage bool, fileDirs, triageAgents []string) int {
 	fmt.Println("database:", dbPath)
 	if _, err := os.Stat(dbPath); err != nil {
 		fmt.Println("  MISSING  database does not exist yet (created on first run):", err)
@@ -151,7 +160,7 @@ func doctor(dbPath, folder, bin string, sandbox []string, noTriage bool, fileDir
 		return 1
 	}
 	defer st.Close()
-	eng := &engine.Engine{Store: st, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)), FixedNerdrFolder: folder, FileDirs: fileDirs}
+	eng := &engine.Engine{Store: st, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)), FixedNerdrFolder: folder, FileDirs: fileDirs, AllowTriageAgents: triageAgents}
 	if !noTriage {
 		eng.Triager = &triage.CLI{}
 	}
@@ -177,7 +186,7 @@ func doctor(dbPath, folder, bin string, sandbox []string, noTriage bool, fileDir
 	return 0
 }
 
-func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string, noTriage bool, allow web.Server) error {
+func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string, noTriage bool, triageAgents []string, allow web.Server) error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return err
 	}
@@ -193,9 +202,12 @@ func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string,
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	eng := &engine.Engine{Store: st, Log: log, FileDirs: fileDirsOr(allow.FileDirs)}
+	eng := &engine.Engine{Store: st, Log: log, FileDirs: fileDirsOr(allow.FileDirs), AllowTriageAgents: triageAgents}
 	if !noTriage {
-		eng.Triager = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "triage"), Sandbox: sandbox}
+		eng.Triager = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "triage"), Sandbox: sandbox, Allow: triageAgents}
+	}
+	if on, why := eng.TriageOn(); !on {
+		log.Warn("triage does not run", "why", why)
 	}
 	// The folder nerdr runs for is a setting, changed in the web client
 	// while this runs; one given at the start stands whatever it says.

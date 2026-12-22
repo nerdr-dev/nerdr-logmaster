@@ -191,6 +191,10 @@ type Engine struct {
 	// of them is opened so that no link leads out of it. See source.Config.
 	FileDirs []string
 
+	// AllowTriageAgents are the triage agents with tools that may be run:
+	// see triage.Permitted.
+	AllowTriageAgents []string
+
 	Store   *store.Store
 	Triager Triager // nil: nothing is triaged
 	Nerdr   Nerdr   // nil: nerdr is not set up
@@ -1046,7 +1050,31 @@ func (e *Engine) TriageOn() (bool, string) {
 	if err != nil {
 		return false, "could not read triage setting: " + err.Error()
 	}
+	if on {
+		if err := e.triageBlocked(); err != nil {
+			return false, err.Error()
+		}
+	}
 	return on, why
+}
+
+// TriageBlocked says whether triage is on and yet does not run, since the
+// agent of the settings may not: new errors then wait, where with triage
+// off they go to a person.
+func (e *Engine) TriageBlocked() bool {
+	on, _, err := e.triageOn()
+	return err == nil && on && e.triageBlocked() != nil
+}
+
+// triageBlocked says why the agent of the settings may not be run, if it
+// may not. New errors then wait: it is put right with another agent, or
+// at the next start.
+func (e *Engine) triageBlocked() error {
+	agent, err := e.Store.SettingStrict(KeyTriageAgent, triage.DefaultAgent)
+	if err != nil {
+		return err
+	}
+	return triage.Permitted(agent, e.AllowTriageAgents)
 }
 
 // TriageWork is an error the triage agent is judging.
@@ -1163,6 +1191,9 @@ func (e *Engine) triagePending(ctx context.Context) {
 			e.Store.Triaged(inc.ID, inc.Gen, store.StateProposed, "untriaged", "", "Untriaged: "+why+".", "", "", 0)
 		}
 		return
+	}
+	if e.triageBlocked() != nil {
+		return // said on every page, by /healthz and by doctor
 	}
 	e.mu.Lock()
 	resting := time.Now().Before(e.triageAfter)
@@ -1351,7 +1382,7 @@ var errNotRun = errors.New("the agent may no longer be run on this error")
 // triage is on, the day's limit is not reached, and inc still waits for
 // the judgement that was begun. What cannot be read is a no.
 func (e *Engine) mayTriage(inc store.Incident) bool {
-	if on, _, err := e.triageOn(); err != nil || !on || e.triageSpent() {
+	if on, _, err := e.triageOn(); err != nil || !on || e.triageBlocked() != nil || e.triageSpent() {
 		return false
 	}
 	now, err := e.Store.Incident(inc.ID)
@@ -2264,6 +2295,11 @@ var ErrNerdrBusy = errors.New("cannot change the task receiver while tasks are q
 // they give. The folder is not changed while anything is with nerdr or
 // on its way there: it was approved for the repos of the nerdr there is.
 func (e *Engine) SaveSettings(values map[string]string) error {
+	return e.SaveSettingsSeen(values, store.Seen{})
+}
+
+// SaveSettingsSeen is SaveSettings only while the settings are as seen has them.
+func (e *Engine) SaveSettingsSeen(values map[string]string, seen store.Seen) error {
 	e.nerdrMu.Lock() // nothing is sent meanwhile
 	defer e.nerdrMu.Unlock()
 	// What takes the tasks after this, by the settings as they will be.
@@ -2281,13 +2317,22 @@ func (e *Engine) SaveSettings(values map[string]string) error {
 			return ErrTaskDir
 		}
 	}
-	if err := e.Store.SetSettingsIdle(values, after != e.NerdrFolder()); errors.Is(err, store.ErrBusy) {
+	if err := e.Store.SetSettingsIdle(values, after != e.NerdrFolder(), seen); errors.Is(err, store.ErrBusy) {
 		return ErrNerdrBusy
 	} else if err != nil {
 		return err
 	}
 	e.ApplyNerdrFolder()
 	return nil
+}
+
+// ImportSetup stores the settings and sources of a setup file, all or
+// none, if what is stored is still as the one who confirmed them saw it.
+// None of the settings are of what takes the tasks.
+func (e *Engine) ImportSetup(values map[string]string, sources []store.Source, seen store.Setup) error {
+	e.nerdrMu.Lock() // nothing is sent meanwhile
+	defer e.nerdrMu.Unlock()
+	return e.Store.ApplySetup(values, sources, seen)
 }
 
 // AwaitReceiver waits, for a short while at most, until it is known
