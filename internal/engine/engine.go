@@ -51,6 +51,7 @@ const (
 	KeyAutoMinLevel  = store.KeyAutoMinLevel // the lowest level auto mode takes
 	KeyAutoMinCount  = store.KeyAutoMinCount // and how often an error must have been seen
 	KeyAutoGuessed   = store.KeyAutoGuessed  // "1": auto mode also sends to a repo that only triage named
+	KeyHighlight     = "highlight"           // texts, one a line, whose errors stand out in the list
 	KeyRetainDays    = "retain_days"         // errors done with are deleted this long after they were last seen; 0: never
 	KeyNotifyURL     = "notify_url"          // where notices are posted; "": nowhere
 	KeyNerdrFolder   = "nerdr_folder"        // the folder nerdr runs for, when the program was started with none
@@ -81,7 +82,9 @@ const (
 	// triagePerRound is how many errors one round sends to the agent.
 	triagePerRound = 5
 	maxRules       = 30
+	maxVariants    = 3 // of each rule
 	maxSample      = 8000
+	maxMessage     = 1000 // of a sample, to be read in a list
 	maxService     = 100
 )
 
@@ -570,6 +573,10 @@ func (e *Engine) groupFrom(src store.Source, entries []logs.Entry, keyIn map[str
 			latest[fp] = en.Time
 			g.Sample, g.Context = en.Line, lead
 			g.Sample = shorten(g.Sample)
+			g.Message = strings.Join(strings.Fields(en.Message), " ")
+			if len(g.Message) > maxMessage {
+				g.Message = strings.ToValidUTF8(g.Message[:maxMessage], "") + "…"
+			}
 		}
 		g.First, g.Last = min(g.First, ts), max(g.Last, ts)
 	}
@@ -1401,25 +1408,35 @@ func (e *Engine) logUnlogged() error {
 	return nil
 }
 
-// nearestRules picks the rules whose message shares most words with
-// template: those the model is asked to compare against.
+// nearestRules picks the rules with a message that shares most words with
+// template: those the model is asked to compare against. Of a rule's
+// variants it is shown the nearest.
 func nearestRules(rules []store.Rule, template string) []triage.Rule {
 	words := map[string]bool{}
 	for _, w := range strings.Fields(strings.ToLower(template)) {
 		words[w] = true
 	}
+	shared := func(text string) (n int) {
+		for _, w := range strings.Fields(strings.ToLower(text)) {
+			if words[w] {
+				n++
+			}
+		}
+		return n
+	}
 	score := make(map[int64]int, len(rules))
 	for _, r := range rules {
-		for _, w := range strings.Fields(strings.ToLower(r.Template + " " + r.Title)) {
-			if words[w] {
-				score[r.ID]++
-			}
+		score[r.ID] = shared(r.Template + " " + r.Title)
+		for _, v := range r.Variants {
+			score[r.ID] = max(score[r.ID], shared(v))
 		}
 	}
 	sort.SliceStable(rules, func(i, j int) bool { return score[rules[i].ID] > score[rules[j].ID] })
 	var out []triage.Rule
 	for _, r := range rules[:min(len(rules), maxRules)] {
-		out = append(out, triage.Rule{ID: r.ID, Title: r.Title, Reason: r.Reason, Template: r.Template})
+		variants := append([]string(nil), r.Variants...)
+		sort.SliceStable(variants, func(i, j int) bool { return shared(variants[i]) > shared(variants[j]) })
+		out = append(out, triage.Rule{ID: r.ID, Title: r.Title, Reason: r.Reason, Template: r.Template, Variants: variants[:min(len(variants), maxVariants)]})
 	}
 	return out
 }

@@ -56,18 +56,19 @@
 <table>
 <tr>{{if .D.Bulk}}<th class="tick"><input type="checkbox" aria-label="Select all" onclick="for (const b of this.form.querySelectorAll('input[name=id]')) b.checked = this.checked"></th>{{end}}<th>Last seen</th><th>Error</th><th>Source</th><th>Triage</th><th class="num" title="Current hour plus the previous 23 hours">Last 24h</th><th class="num">Total</th></tr>
 {{range .D.Incidents}}
-<tr class="row-{{.Level}}">
+{{$hits := index $.D.Hits .ID}}{{$says := index $.D.Says .ID}}<tr class="row-{{.Level}}{{if $hits}} hit{{end}}">
   {{if $.D.Bulk}}<td class="tick"><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select error {{.ID}}"></td>{{end}}
   <td class="nowrap">{{ts .LastSeen}}<div class="sub">{{ago .LastSeen}}</div></td>
   <td class="issue"><div class="issue-title">
     <span class="severity" title="{{.Level}}" aria-label="{{.Level}}" role="img">!</span>
-    <div><a href="/incident/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</a>
+    <div><a href="/incident/{{.ID}}" class="headline">{{headline .Title $says $.D.Highlight}}</a>
+    {{range $hits}}<span class="chip hit" title="Highlighted: contains this text">{{.}}</span>{{end}}
     {{if .Regression}}<span class="chip bad">regression</span>{{end}}
     {{if .SuggestedRuleID}}<span class="chip warn">matches rejected error</span>{{end}}
     {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
     {{with index $.D.Dispatch .ID}}{{if .PRURL}}<a class="chip" href="{{.PRURL}}">PR{{if .PRState}}: {{.PRState}}{{end}}</a>{{end}}{{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}{{if and .AgentState (eq .State "open")}}<span class="chip">agent: {{.AgentState}}</span>{{end}}{{end}}
     {{if ne .State "proposed"}}{{if eq $.D.View "errors"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
-    <div class="sub">#{{.ID}}{{if .Title}} · {{.Template}}{{end}}</div></div></div></td>
+    <div class="sub pattern" title="{{$says}}">#{{.ID}}{{with pattern .Title $says $.D.Highlight}} · {{.}}{{end}}</div></div></div></td>
   <td class="origin">{{.SourceName}}{{if .Service}}<div class="sub">{{.Service}}</div>{{end}}</td>
   <td class="verdict">{{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
   <td class="num">{{if .Recent}}{{.Recent}}{{else}}<span class="hint">–</span>{{end}}</td>

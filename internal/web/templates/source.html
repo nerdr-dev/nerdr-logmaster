@@ -11,7 +11,7 @@
   <div class="scroll" tabindex="0"><table>
   <tr><th>Error</th><th>Service</th><th>Count</th><th>Target repos</th></tr>
   {{range .Groups}}
-  <tr class="row-{{.Level}}"><td>{{.Template}}</td><td class="nowrap">{{.Service}}</td><td class="num">{{.Count}}</td>
+  <tr class="row-{{.Level}}"><td>{{tidy .Template}}</td><td class="nowrap">{{.Service}}</td><td class="num">{{.Count}}</td>
     <td>{{if .Repos}}{{.Repos}}<div class="sub">from {{.From}}</div>{{range .Unknown}}<span class="chip bad">unknown to nerdr: {{.}}</span>{{end}}{{else}}<span class="chip warn">no repo</span>{{end}}</td></tr>
   {{end}}
   </table></div>

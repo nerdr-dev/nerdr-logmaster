@@ -18,7 +18,7 @@
 <tr><th>Error</th><th>Reason</th><th>Applies to</th><th>Variants</th><th>Created</th><th></th></tr>
 {{range .D.Rules}}
 <tr>
-  <td>{{.Title}}{{if ne .Title .Template}}<div class="sub">{{.Template}}</div>{{end}}</td>
+  <td>{{if ne .Title .Template}}<span class="headline">{{headline .Title ""}}</span><div class="sub">{{tidy .Template}}</div>{{else}}<span class="headline">{{headline "" (tidy .Title)}}</span>{{with pattern "" (tidy .Template) nil}}<div class="sub">{{.}}</div>{{end}}{{end}}</td>
   <td>{{.Reason}}
     <details><summary>Edit</summary>
     <form method="post" action="/rules/{{.ID}}/edit" data-form>

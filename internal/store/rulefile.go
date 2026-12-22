@@ -25,6 +25,9 @@ type FileRule struct {
 	Source       string   `json:"source,omitempty"`  // the source's name; none for every source
 	Expires      string   `json:"expires,omitempty"` // RFC 3339; none for never
 	Fingerprints []string `json:"fingerprints"`
+	// Messages are those of the fingerprints, where they are known and
+	// differ from Template. A file from before they were kept has none.
+	Messages map[string]string `json:"messages,omitempty"`
 }
 
 // RuleFileFormat is the kind of file made here. What may be in a rule
@@ -65,17 +68,24 @@ func (s *Store) ExportRules() (RuleFile, error) {
 			return err
 		}
 		for i, id := range ids {
-			prints, err := tx.Query(`SELECT fingerprint FROM rule_fingerprints WHERE rule_id=? ORDER BY fingerprint`, id)
+			prints, err := tx.Query(`SELECT fingerprint,template FROM rule_fingerprints WHERE rule_id=? ORDER BY fingerprint`, id)
 			if err != nil {
 				return err
 			}
 			for prints.Next() {
-				var fp string
-				if err := prints.Scan(&fp); err != nil {
+				var fp, message string
+				if err := prints.Scan(&fp, &message); err != nil {
 					prints.Close()
 					return err
 				}
-				file.Rules[i].Fingerprints = append(file.Rules[i].Fingerprints, fp)
+				x := &file.Rules[i]
+				x.Fingerprints = append(x.Fingerprints, fp)
+				if message != "" && message != x.Template {
+					if x.Messages == nil {
+						x.Messages = map[string]string{}
+					}
+					x.Messages[fp] = message
+				}
 			}
 			if err := prints.Close(); err != nil {
 				return err
@@ -179,7 +189,7 @@ func (s *Store) ImportRules(file RuleFile) (res Imported, err error) {
 			}
 			id, _ := made.LastInsertId()
 			for _, fp := range fresh {
-				if err := attach(tx, id, scope, fp); err != nil {
+				if err := attach(tx, id, scope, fp, r.Messages[fp]); err != nil {
 					return err
 				}
 			}

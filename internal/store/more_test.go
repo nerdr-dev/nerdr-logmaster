@@ -208,6 +208,16 @@ func TestUpgradeFromVersion2(t *testing.T) {
 		`ALTER TABLE incidents DROP COLUMN triage_branch`,
 		`ALTER TABLE dispatches DROP COLUMN guessed`,
 		`INSERT INTO dispatches(incident_id,attempt,branch,repo,task,actor,state,created_at) VALUES(1,1,'b','api','t','auto','merged',1)`,
+		`INSERT INTO incidents(source_id,fingerprint,service,template,state,rule_id,count,first_seen,last_seen) VALUES(1,'g','api','beta late','suppressed',1,1,1,2)`,
+		`INSERT INTO rules(title,template,created_at) VALUES('beta','beta broke',1)`,
+		// One rule for all sources, with errors of two sources under each
+		// fingerprint: h has the rule's own message, k none that is known.
+		`INSERT INTO incidents(source_id,fingerprint,service,template,state,rule_id,count,first_seen,last_seen) VALUES
+			(1,'h','api','gamma: a','suppressed',2,1,1,2),(2,'h','api','gamma: b','suppressed',2,1,1,2),
+			(1,'k','api','delta: a','suppressed',2,1,1,2),(2,'k','api','delta: b','suppressed',2,1,1,2)`,
+		`INSERT INTO rules(title,template,created_at) VALUES('gamma','gamma: b',1)`,
+		`ALTER TABLE rule_fingerprints DROP COLUMN template`,
+		`INSERT INTO rule_fingerprints(rule_id,fingerprint) VALUES(1,'g'),(1,'gone'),(2,'h'),(2,'k')`,
 		`PRAGMA user_version=2`,
 	} {
 		if _, err := st.db.Exec(q); err != nil {
@@ -230,8 +240,17 @@ func TestUpgradeFromVersion2(t *testing.T) {
 		(SELECT count(*) FROM pragma_table_info('sources') WHERE name='triage_guide') +
 		(SELECT count(*) FROM pragma_table_info('dispatches') WHERE name='guessed')`).Scan(&columns)
 	old.QueryRow(`SELECT count(*) FROM incidents`).Scan(&errs)
-	if version != 2 || columns != 0 || errs != 1 {
+	if version != 2 || columns != 0 || errs != 6 {
 		t.Fatalf("the copy is of version %d, with %d of the new columns and %d errors", version, columns, errs)
+	}
+	if rules, err := st.Rules(0); err != nil || len(rules) != 2 || len(rules[0].Variants) != 0 || len(rules[1].Variants) != 1 || rules[1].Variants[0] != "beta late" {
+		t.Fatalf("the rules after the upgrade: %+v, %v", rules, err)
+	}
+	var own, unknown string
+	st.db.QueryRow(`SELECT template FROM rule_fingerprints WHERE fingerprint='h'`).Scan(&own)
+	st.db.QueryRow(`SELECT template FROM rule_fingerprints WHERE fingerprint='k'`).Scan(&unknown)
+	if own != "gamma: b" || unknown != "" {
+		t.Fatalf("messages after the upgrade: %q and %q", own, unknown)
 	}
 	incs, err := st.Incidents([]string{StateNew}, 10, 0)
 	if err != nil || len(incs) != 1 || incs[0].SourceID != src || incs[0].Count != 3 || incs[0].TriageRepo != "" {

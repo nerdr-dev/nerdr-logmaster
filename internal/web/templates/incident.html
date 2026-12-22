@@ -2,10 +2,11 @@
 {{define "content"}}
 {{with .D.I}}
 <p class="crumb"><a href="/">Errors</a> / #{{.ID}}</p>
-<h1>{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</h1>
+<h1 class="headline">{{headline .Title $.D.Says $.D.Highlight}}</h1>
 <p class="lead">
   <span class="chip">{{state .State}}</span>
   {{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}
+  {{range $.D.Hits}}<span class="chip hit" title="Highlighted: contains this text">{{.}}</span>{{end}}
   {{if .Regression}}<span class="chip bad">regression</span>{{end}}
   {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
 </p>
@@ -24,7 +25,7 @@
       <dt>Last seen</dt><dd>{{ts .D.I.LastSeen}} ({{ago .D.I.LastSeen}})</dd>
       {{if .D.I.MergedAt}}<dt>Fixed</dt><dd>{{ts .D.I.MergedAt}}</dd>{{end}}
       {{if eq .D.I.State "dismissed"}}<dt>Dismissed</dt><dd>{{ts .D.I.DismissedAt}}</dd>{{end}}
-      <dt>Pattern</dt><dd><code>{{.D.I.Template}}</code></dd>
+      <dt>Pattern</dt><dd><code title="What errors are grouped by: … stands for what varies">{{tidy .D.I.Template}}</code></dd>
     </dl>
     {{if .D.I.Reason}}<h2>Triage</h2><p>{{.D.I.Reason}}</p>{{end}}
     {{if and .D.Decidable (ne .D.AutoMode "off") .D.AutoMode}}
@@ -67,10 +68,10 @@
   <div class="panel">
     <h2>Possible match for a rejected error</h2>
     <p>{{.D.Suggested.Title}}<br><span class="hint">{{.D.Suggested.Reason}}</span></p>
-    <p class="hint">The triage agent thinks this is the same issue. Confirming adds this variant to the rule.</p>
+    <p class="hint">The triage agent thinks this is the same issue. Confirming adds this variant to the rule, and the agent will recognize its wording later. If it is a different issue, reject it as a new rule instead.</p>
     <form method="post" action="/incident/{{.D.I.ID}}/merge" class="actions">
       <input type="hidden" name="rule" value="{{.D.Suggested.ID}}">
-      <button class="primary">Add to rule</button>
+      <button class="primary">Same issue: add to existing rule</button> <button name="then" value="next" title="Add to the existing rule and open the next error">Add &amp; next</button>
     </form>
   </div>
   {{end}}
@@ -88,7 +89,7 @@
         <div><label for="days">Expires after (days)</label>
           <input type="number" id="days" name="days" min="0" max="36500" placeholder="never"></div>
       </div>
-      <div class="actions"><button class="danger">Reject</button> <button name="then" value="next" title="Reject and open the next error">Reject &amp; next</button></div>
+      <div class="actions"><button class="danger">Reject as new rule</button> <button name="then" value="next" title="Reject as a new rule and open the next error">Reject &amp; next</button></div>
     </form>
   </div>
 

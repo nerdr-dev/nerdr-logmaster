@@ -167,3 +167,47 @@ func TestRulesFromOneToAnother(t *testing.T) {
 		t.Fatalf("a refused file left %d rules", len(rules))
 	}
 }
+
+// The messages of a rule's variants go with it to another logmaster.
+func TestVariantsInRuleFile(t *testing.T) {
+	from, err := Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer from.Close()
+	id, _ := from.SaveSource(Source{Name: "prod", Kind: "file", URL: "/nowhere", MinLevel: "error"})
+	src, _ := from.Source(id)
+	if err := from.RecordPoll(src, []Occurrence{
+		{Fingerprint: fpA, Service: "api", Level: "error", Template: "billing timed out", Count: 1, First: 1, Last: 1},
+		{Fingerprint: fpB, Service: "api", Level: "error", Template: "billing deadline exceeded", Count: 1, First: 1, Last: 1},
+	}, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]int64{}
+	incs, _ := from.Incidents([]string{StateNew}, 10, 0)
+	for _, inc := range incs {
+		ids[inc.Fingerprint] = inc.ID
+	}
+	if err := from.Reject(ids[fpA], "", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := from.Rules(0)
+	if err := from.AddToRule(ids[fpB], rules[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	file, err := from.ExportRules()
+	if err != nil || len(file.Rules) != 1 || len(file.Rules[0].Messages) != 1 || file.Rules[0].Messages[fpB] != "billing deadline exceeded" {
+		t.Fatalf("exported %+v, %v", file, err)
+	}
+	to, err := Open(filepath.Join(t.TempDir(), "b.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer to.Close()
+	if _, err := to.ImportRules(file); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := to.Rules(0); err != nil || len(rules) != 1 || len(rules[0].Variants) != 1 || rules[0].Variants[0] != "billing deadline exceeded" {
+		t.Fatalf("taken in: %+v, %v", rules, err)
+	}
+}

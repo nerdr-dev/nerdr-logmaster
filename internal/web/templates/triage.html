@@ -17,7 +17,7 @@
 {{with .D.Now}}
 <div class="panel working">
   <span class="pulse" aria-hidden="true"></span>
-  <div><a href="/incident/{{.IncidentID}}">{{.Title}}</a>
+  <div><a href="/incident/{{.IncidentID}}" class="headline">{{headline "" (tidy .Title)}}</a>
     <div class="sub">{{.Source}}{{if .Service}} · {{.Service}}{{end}} · {{.Count}} occurrences · {{.Agent}} · started {{ago .Since}}</div></div>
 </div>
 {{else}}
@@ -30,7 +30,7 @@
 <tr><th>Error</th><th>Source</th><th>Occurrences</th><th>Last seen</th><th>Status</th></tr>
 {{range .D.Queue}}
 <tr class="row-{{.Inc.Level}}">
-  <td><a href="/incident/{{.Inc.ID}}">{{.Inc.Template}}</a></td>
+  <td><a href="/incident/{{.Inc.ID}}" class="headline">{{headline .Inc.Title (index $.D.Says .Inc.ID)}}</a></td>
   <td>{{.Inc.SourceName}}{{if .Inc.Service}}<div class="sub">{{.Inc.Service}}</div>{{end}}</td>
   <td class="num">{{.Inc.Count}}</td>
   <td class="nowrap">{{ago .Inc.LastSeen}}</td>
@@ -50,7 +50,7 @@
 {{range .D.Runs50}}
 <tr{{if .Error}} class="row-error"{{end}}>
   <td class="nowrap">{{ts .At}}</td>
-  <td>{{if .Title}}<a href="/incident/{{.IncidentID}}">{{.Title}}</a>{{else}}<span class="hint">deleted error</span>{{end}}
+  <td>{{if .Title}}<a href="/incident/{{.IncidentID}}" class="headline">{{headline "" (tidy .Title)}}</a>{{else}}<span class="hint">deleted error</span>{{end}}
     {{if .Error}}<div class="sub">{{.Error}}</div>{{else if .Reason}}<div class="sub">{{.Reason}}</div>{{end}}</td>
   <td>{{if .Error}}<span class="chip bad">failed</span>{{else if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
   <td class="nowrap">{{.Model}}</td>

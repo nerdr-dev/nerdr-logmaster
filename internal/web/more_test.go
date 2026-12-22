@@ -435,3 +435,55 @@ func TestNextInTheListAndTheLogPage(t *testing.T) {
 type failing struct{}
 
 func (failing) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+// Adding to the rule triage suggests can go on to the next error, as
+// rejecting can; one that is refused stays where it is.
+func TestAddToRuleAndNext(t *testing.T) {
+	s, st, eng := newServer(t)
+	id, _ := st.SaveSource(store.Source{Name: "prod", Kind: "file", URL: "/nowhere", MinLevel: "error", PollSeconds: 3600, Repo: "api"})
+	src, _ := st.Source(id)
+	eng.Ingest(src, []logs.Entry{
+		{Time: time.Now(), Line: "ERROR alpha broke", Service: "api"},
+		{Time: time.Now(), Line: "ERROR beta broke", Service: "api"},
+		{Time: time.Now(), Line: "ERROR gamma broke", Service: "api"}})
+	incs, err := st.Incidents([]string{store.StateNew}, 10, 0)
+	if err != nil || len(incs) != 3 {
+		t.Fatalf("%d errors, %v", len(incs), err)
+	}
+	if err := st.Reject(incs[0].ID, "noise", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := st.Rules(0)
+	for _, inc := range incs[1:] {
+		if err := st.Triaged(inc.ID, inc.Gen, store.StateProposed, "operational", "t", "r", "", "", rules[0].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := s.Handler()
+	do := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Host = "localhost"
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	page := func(i int) string { return "/incident/" + strconv.FormatInt(incs[i].ID, 10) }
+	if body := do("GET", page(1), nil).Body.String(); !strings.Contains(body, "Same issue: add to existing rule") || !strings.Contains(body, "Add &amp; next") || !strings.Contains(body, "Reject as new rule") {
+		t.Fatal("the error page does not offer both, or not the next")
+	}
+	next := url.Values{"rule": {strconv.FormatInt(rules[0].ID, 10)}, "then": {"next"}}
+	if loc := do("POST", page(1)+"/merge", url.Values{"rule": {"999"}, "then": {"next"}}).Header().Get("Location"); !strings.HasPrefix(loc, page(1)+"?err=") {
+		t.Fatalf("refused, to %s", loc)
+	}
+	if loc := do("POST", page(1)+"/merge", next).Header().Get("Location"); !strings.HasPrefix(loc, page(2)+"?") {
+		t.Fatalf("after the first, to %s", loc)
+	}
+	if inc, _ := st.Incident(incs[1].ID); inc.State != store.StateSuppressed || inc.RuleID != rules[0].ID {
+		t.Fatalf("added, the error is %+v", inc)
+	}
+	if loc := do("POST", page(2)+"/merge", next).Header().Get("Location"); !strings.HasPrefix(loc, "/?") {
+		t.Fatalf("after the last, to %s", loc)
+	}
+}

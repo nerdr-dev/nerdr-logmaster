@@ -94,8 +94,9 @@ var funcs = template.FuncMap{
 		}
 		return out
 	},
-	"notice":  engine.NoticeLabel,
-	"pretty":  pretty,
+	"notice":   engine.NoticeLabel,
+	"pretty":   pretty,
+	"headline": headline, "pattern": pattern, "tidy": tidy,
 	"logview": logView, "reshaped": reshaped,
 	"has": func(list, item string) bool { return slices.Contains(strings.Split(list, ","), item) },
 }
@@ -359,6 +360,10 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d["Dispatch"] = s.Store.LatestDispatches(ids)
+	kept := s.samplesOf(incs)
+	said := messages(incs, kept)
+	d["Says"] = said
+	d["Highlight"], d["Hits"] = s.highlights(incs, kept, said)
 	s.render(w, r, "incidents", "errors", d)
 }
 
@@ -443,6 +448,10 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 	dispatches, _ := s.Store.Dispatches(inc.ID)
 	d := map[string]any{"I": inc, "Src": src, "Samples": samples, "Dispatches": dispatches, "Hours": s.Store.Hours(inc.ID, 48),
 		"To": s.Engine.ReceiverName()}
+	said := map[int64]string{inc.ID: says(inc.Template, samples)}
+	d["Says"] = said[inc.ID]
+	mark, hits := s.highlights([]store.Incident{inc}, map[int64][]store.Sample{inc.ID: samples}, said)
+	d["Highlight"], d["Hits"] = mark, hits[inc.ID]
 	switch inc.State {
 	case store.StateNew, store.StateProposed, store.StateOther, store.StateFailed, store.StateClosed:
 		d["Decidable"] = true
@@ -650,6 +659,10 @@ func (s *Server) triagePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	waiting := make([]store.Incident, len(queue))
+	for i, q := range queue {
+		waiting[i] = q.Inc
+	}
 	runs, err := s.Store.TriageRuns(50)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -658,7 +671,7 @@ func (s *Server) triagePage(w http.ResponseWriter, r *http.Request) {
 	y, m, d := time.Now().Date()
 	today, in, out, _, _ := s.Store.TriageStats(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
 	daily := s.Store.SettingInt(engine.KeyTriageDaily, 200)
-	s.render(w, r, "triage", "triage", map[string]any{"On": on, "Why": why, "Now": s.Engine.TriageNow(), "Queue": queue, "Waiting": total, "Failed": failed, "Runs50": runs,
+	s.render(w, r, "triage", "triage", map[string]any{"On": on, "Why": why, "Now": s.Engine.TriageNow(), "Queue": queue, "Says": messages(waiting, s.samplesOf(waiting)), "Waiting": total, "Failed": failed, "Runs50": runs,
 		"Runs": today, "Daily": daily, "Spent": today >= daily, "Tokens": in + out,
 		"Agent": strings.TrimSpace(s.Store.Setting(engine.KeyTriageAgent, triage.DefaultAgent) + " " + s.Store.Setting(engine.KeyTriageModel, ""))})
 }
@@ -982,7 +995,7 @@ func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
 
 var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview, engine.KeyAutoMode,
 	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyCooldownHours,
-	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyAutoGuessed, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
+	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyAutoGuessed, engine.KeyHighlight, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
 
 var settingDefaults = map[string]string{
 	engine.KeyReceiver: "nerdr", engine.KeyTaskLookup: "0", engine.KeyAutoGuessed: "0",
@@ -1127,6 +1140,10 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 			}
 		case engine.KeyTriageGuide:
 			if err := checkGuide(v); err != nil {
+				return nil, at(k, err)
+			}
+		case engine.KeyHighlight:
+			if _, err := highlightTexts(v); err != nil {
 				return nil, at(k, err)
 			}
 		case engine.KeyTaskTemplate:
