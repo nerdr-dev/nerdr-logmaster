@@ -42,6 +42,8 @@ You need:
 curl -fsSL https://raw.githubusercontent.com/nerdr-dev/nerdr-logmaster/main/install.sh | sh
 ```
 
+or with Homebrew: `brew install nerdr-dev/tap/logmaster`.
+
 **2. Start it** with the folder nerdr runs for. Use a regular terminal, not one
 inside nerdr: nerdr's API rejects programs started by nerdr.
 
