@@ -14,6 +14,12 @@ install:
 - `LOGMASTER_INSTALL_DIR` sets a different folder.
 - `LOGMASTER_VERSION=v0.1.0` installs a specific release instead of the latest.
 
+With Homebrew:
+
+```sh
+brew install nerdr-dev/tap/logmaster
+```
+
 With Go 1.27 or newer, you can also run:
 
 ```sh
