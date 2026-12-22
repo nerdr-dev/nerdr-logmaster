@@ -31,6 +31,9 @@ archives:
       - NOTICE
       - THIRD_PARTY_LICENSES
       - README.md
+      - SECURITY.md
+      - docs/*.md
+      - docs/images/*.png
       - deploy/logmaster.service
 
 checksum:

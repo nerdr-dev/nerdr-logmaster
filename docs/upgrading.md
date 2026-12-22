@@ -1,0 +1,53 @@
+# Upgrading
+
+Logmaster updates the database on startup. Before changing the database for a new
+version, it writes a full copy (`logmaster.db.before-vN-DATE`) next to the original
+and logs a message.
+
+**To roll back,** stop logmaster, replace the database with the copy, and run the
+earlier version. An earlier version cannot open a database from a later version.
+Logmaster does not delete these copies, so remove them when you no longer need them.
+
+## What to check
+
+**Flags you may need**
+
+- **File sources and tokens:** Existing sources keep working. A new source, or an
+  existing source you point elsewhere, needs `-allow-file-dir` for a file outside
+  `/var/log` and `-allow-token-env` for a token variable whose name does not start
+  with `LOGMASTER_`.
+- **Hostname:** If you access the web client using a hostname other than `localhost`
+  or the machine's own hostname, pass it with `-allow-host` or set it as the public
+  URL under **Settings**. IP addresses always work.
+- **`codex` and `opencode`:** These agents only run triage when enabled with
+  `-allow-triage-agent`. Until you add the flag, new errors wait for triage.
+
+**The nerdr folder**
+
+Start logmaster the first time with the same folder you used before. Tasks already in
+nerdr are assumed to belong to that folder. An error that was approved but not yet
+sent must be approved again.
+
+**What behaves differently**
+
+- **Known errors may show up as new.** JSON lines with both a message and an `error`
+  or `err` field are grouped differently. A do-not-fix rule made for the old grouping
+  no longer applies automatically: the agent flags the match, and you confirm.
+- **Auto mode is off for new sources** until you enable it on the source's page.
+- **Auto mode no longer sends warnings.** Set **Minimum level** to Warning under
+  **Settings** to include them again.
+- **Triage processes the most severe errors first,** then the most frequent.
+
+## From loggmaster
+
+The program used to be called loggmaster, with two Gs.
+
+- **Service:** The service file now reads `~/.config/logmaster/env`. Move your env
+  file there from `~/.config/loggmaster/`, and change the `LOGGMASTER_` prefix on its
+  variables to `LOGMASTER_`.
+- **Variables:** A `LOGGMASTER_` variable is still read when the corresponding
+  `LOGMASTER_` variable is not set. The service file sets some of the new variables
+  itself, and those take precedence. An old `LOGGMASTER_NERDR_FOLDER`, for example,
+  is ignored in favor of the folder set in the service file.
+- **Database:** `~/.local/share/loggmaster/loggmaster.db` is still used as long as
+  there is no database at the new path.

@@ -38,7 +38,7 @@ is not a vulnerability. The redaction of secrets goes by patterns and does
 not catch everything; a kind of secret it misses is welcome as an issue,
 with a made-up value.
 
-[Security](README.md#security) in the README says how it is built.
+[Security](docs/security.md) describes how logmaster limits these risks.
 
 ## What happens next
 
