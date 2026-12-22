@@ -51,6 +51,18 @@ var WithTools = map[string]bool{"codex": true, "opencode": true}
 
 const DefaultAgent = "claude"
 
+// Permitted says whether agent may be run: one with tools only when it is
+// among allow, or allow has "*". It can read files and put them in its
+// answer, and which agent runs, and what it is told, is set in the web
+// client, which has no login: that it may is for the one who starts the
+// program to say.
+func Permitted(agent string, allow []string) error {
+	if !WithTools[agent] || slices.Contains(allow, agent) || slices.Contains(allow, "*") {
+		return nil
+	}
+	return fmt.Errorf("%s can read files on this machine, so it is used for triage only when logmaster is started with -allow-triage-agent %s", agent, agent)
+}
+
 type Rule struct {
 	ID       int64
 	Title    string
@@ -99,6 +111,8 @@ type CLI struct {
 	// through, its own command and arguments added to it: the user's
 	// sandbox, as with an agent's command in nerdr.
 	Sandbox []string
+	// Allow are the agents with tools that may be run: see Permitted.
+	Allow []string
 }
 
 func (c *CLI) bin(agent string) string {
@@ -242,6 +256,10 @@ func form(in Input, told bool) string {
 func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result, error) {
 	if agent == "" {
 		agent = DefaultAgent
+	}
+	// Asked here too, whatever the settings were let to say.
+	if err := Permitted(agent, c.Allow); err != nil {
+		return Result{}, err
 	}
 	// Absolute: the command is started in it, and a relative one would
 	// then be looked for inside itself.

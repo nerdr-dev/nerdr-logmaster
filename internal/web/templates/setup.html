@@ -1,0 +1,32 @@
+{{define "title"}}Confirm import{{end}}
+{{define "changes"}}<dl class="facts">
+{{range .}}<dt>{{.What}}</dt><dd>{{if .Was}}<div class="hint">was</div><pre>{{.Was}}</pre><div class="hint">will be</div>{{end}}<pre>{{if .Is}}{{.Is}}{{else}}(empty){{end}}</pre></dd>
+{{end}}</dl>{{end}}
+{{define "content"}}
+<p class="crumb"><a href="/settings">Settings</a> / Import</p>
+<h1>Confirm import</h1>
+<p class="lead">Nothing is imported yet. A configuration file decides where logs are read from, which tokens are sent there, and what the agents are told. Check every change below.</p>
+{{with .D.Plan}}
+{{if .Settings}}
+<div class="panel">
+  <h2>Settings</h2>
+  {{if .AutoSources}}<div class="flash err">These settings also apply to sources that allow auto mode and keep it: {{range $i, $n := .AutoSources}}{{if $i}}, {{end}}{{$n}}{{end}}.</div>{{end}}
+  {{template "changes" .Settings}}
+</div>
+{{end}}
+{{range .Sources}}
+<div class="panel">
+  <h2>{{if .New}}New source{{else}}Changed source{{end}}: {{.Name}}</h2>
+  {{if .Off}}<p>It will be saved <b>disabled</b>, because it {{if .New}}is new{{else}}reads from another place or with other credentials{{end}}. Enable it under Sources when you have checked the address and the token variable.</p>{{end}}
+  {{if .AutoOff}}<p>Auto mode will be <b>turned off</b> for it, because what it reads or sends changes, by its own fields or by the task template or triage instructions in the settings above.</p>{{end}}
+  {{if .Changes}}{{template "changes" .Changes}}{{end}}
+</div>
+{{end}}
+{{if .Same}}<p class="hint">{{.Same}} sources in the file are already the same here.</p>{{end}}
+{{end}}
+<form method="post" action="/settings/import/confirm">
+  <input type="hidden" name="setup" value="{{.D.Setup}}">
+  <input type="hidden" name="mark" value="{{.D.Mark}}">
+  <div class="actions"><button class="primary">Import these changes</button> <a href="/settings">Cancel</a></div>
+</form>
+{{end}}

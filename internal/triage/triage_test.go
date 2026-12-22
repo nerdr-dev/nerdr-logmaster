@@ -126,7 +126,7 @@ func TestLive(t *testing.T) {
 	}
 	for _, agent := range liveAgents() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		res, err := (&CLI{Dir: filepath.Join(t.TempDir(), "work")}).Triage(ctx, agent, os.Getenv("LOGMASTER_LIVE_MODEL_"+strings.ToUpper(agent)), input)
+		res, err := (&CLI{Dir: filepath.Join(t.TempDir(), "work"), Allow: []string{"*"}}).Triage(ctx, agent, os.Getenv("LOGMASTER_LIVE_MODEL_"+strings.ToUpper(agent)), input)
 		cancel()
 		if err != nil {
 			t.Errorf("%s: %v", agent, err)
@@ -222,7 +222,7 @@ func TestCodexAndOpencodeCommands(t *testing.T) {
 	} {
 		bin, dir := script(t, out, false)
 		// Started through the user's sandbox, when there is one.
-		c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{agent: "the-agent"}, Sandbox: []string{bin, "--"}}
+		c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{agent: "the-agent"}, Allow: []string{"codex", "opencode"}, Sandbox: []string{bin, "--"}}
 		in := input
 		in.Sample = "ERROR a line with a NUL \x00 in it"
 		res, err := c.Triage(context.Background(), agent, "", in)
@@ -373,5 +373,26 @@ func TestGuideIsNotLogData(t *testing.T) {
 	p := prompt(in, "m")
 	if at := strings.Index(p, in.Guide); at < 0 || at > strings.Index(p, "=== LOG DATA m") {
 		t.Errorf("the guide does not stand before the log data: %s", p)
+	}
+}
+
+// An agent with tools is not started unless it was allowed at the start,
+// whatever the settings say.
+func TestAgentsWithToolsNeedLeave(t *testing.T) {
+	for _, agent := range []string{"codex", "opencode"} {
+		bin, dir := script(t, "", false)
+		c := &CLI{Dir: filepath.Join(t.TempDir(), "work"), Bin: map[string]string{agent: bin}, Sandbox: []string{bin}}
+		if _, err := c.Triage(context.Background(), agent, "", input); err == nil || !strings.Contains(err.Error(), "-allow-triage-agent "+agent) {
+			t.Errorf("%s: %v", agent, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "stdin")); err == nil {
+			t.Errorf("%s was started", agent)
+		}
+		if Permitted(agent, []string{agent}) != nil || Permitted(agent, []string{"*"}) != nil {
+			t.Errorf("%s is not allowed when it is", agent)
+		}
+	}
+	if Permitted("claude", nil) != nil || Permitted("copilot", nil) != nil {
+		t.Error("an agent with no tools needs leave")
 	}
 }

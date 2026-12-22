@@ -22,6 +22,8 @@
 <datalist id="known-repos"{{if .D.ReposSaid}} data-said{{end}}>{{range .D.Repos}}<option value="{{.}}"></option>{{end}}</datalist>
 <form method="post" action="/sources" data-form class="panel" style="max-width:820px">
   <input type="hidden" name="id" value="{{.D.S.ID}}">
+  <input type="hidden" name="version" value="{{.D.S.Version}}">
+  <input type="hidden" name="seen" value="{{.D.Seen}}">
   <div class="row">
     <div><label for="name">Name</label><input type="text" id="name" name="name" value="{{.D.S.Name}}" required data-required="Enter a name for the source."></div>
     <div><label for="kind">Type</label>

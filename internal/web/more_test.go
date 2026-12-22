@@ -236,6 +236,9 @@ func TestSetupAsAFile(t *testing.T) {
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
+		if w.Code == http.StatusOK { // shown, and confirmed
+			w = confirm(h, w.Body.String())
+		}
 		loc, _ := url.QueryUnescape(w.Header().Get("Location"))
 		return loc
 	}

@@ -23,7 +23,7 @@ which fixes them.
 - **Going through the list:** Each decision on an error's page has an "and the next" beside it, which takes you on to the next error that waits.
 - **Why auto mode waits:** An error's page says what keeps auto mode from it: seen too few times, no repo named, the hour's share sent, and so on.
 - **Far behind:** A Loki source can be set to read at most so many hours back, so that the errors of a long stop are not judged and sent as new, and a source that is behind can be moved to now under **Sources**.
-- **The setup as a file:** Under **Settings** the sources and settings are exported as a JSON file and taken in by another logmaster. No secret is in it.
+- **The setup as a file:** Under **Settings** the sources and settings are exported as a JSON file and taken in by another logmaster. No secret is in it. What a file would change is shown first, and stored when you confirm it. A source that is new, or would read from another place, comes in disabled, and no file enables one that is disabled here. One changed in what it reads or sends loses its auto mode, also when it is the task template or triage instructions of the settings that change. The logs of a disabled Loki source are not searched.
 - **Is it well:** `logmaster doctor` says what is missing where it runs, and `/healthz` answers 200 when all is well and 503 with what is wrong.
 
 ## Run
@@ -53,6 +53,7 @@ Open the address in a browser and add a source under **Sources**.
 | `-nerdr-folder` | `LOGMASTER_NERDR_FOLDER` | (none) | The folder nerdr runs for. When not given, the one set under Settings in the web client; with neither, nothing can be sent |
 | `-nerdr-bin` | `LOGMASTER_NERDR_BIN` | `nerdr` | The nerdr command |
 | `-triage-sandbox` | `LOGMASTER_TRIAGE_SANDBOX` | (none) | A command the triage agent is started through, such as `my-sandbox --` |
+| `-allow-triage-agent` | `LOGMASTER_ALLOW_TRIAGE_AGENT` | (none) | The triage agents with tools that may be chosen under Settings, comma separated: `codex`, `opencode`; `*` for any |
 | `-no-triage` | | off | Never run an agent for triage: every new error goes to the error list not triaged |
 | `-allow-file-dir` | `LOGMASTER_ALLOW_FILE_DIR` | `/var/log` | The folders a file source may be set up to read in, comma separated; `*` for any |
 | `-allow-token-env` | `LOGMASTER_ALLOW_TOKEN_ENV` | those named `LOGMASTER_…` | The environment variables a source may be set up to send as its token, comma separated: `NAME`, or `NAME=host` for that server alone; `*` for any |
@@ -110,6 +111,9 @@ the triage agent has at hand while it reads matters:
   read, and a log line that talks it round can get that into the answer.
   `opencode` is denied all but reading files (`OPENCODE_PERMISSION`), gets
   nothing of your own opencode environment, and the same goes for it.
+  So neither runs unless logmaster is started with
+  `-allow-triage-agent codex` (or `opencode`): until then new errors
+  wait for triage, and every page says why.
 - `-triage-sandbox "my-sandbox --"` starts whichever agent you chose
   through your own sandbox, as `command` does for an agent in nerdr.
 
@@ -154,7 +158,9 @@ sends to its provider for triage: turn triage off if that is not allowed).
   folder is not followed, and a path with `..` in it is refused. Loki
   is asked at the address given and nowhere else: an answer that sends
   the request on is an error, so give the address Loki itself is at.
-  An address holds no user name or password. Still: whoever reaches the client can
+  An address holds no user name or password. A triage agent that can
+  read files is not to be chosen there without `-allow-triage-agent`.
+  No page is shown inside a page of another site. Still: whoever reaches the client can
   approve errors and change the task text, so serve it only where those
   who reach it may (localhost, a tailnet), or behind a proxy that asks
   who they are.
@@ -250,6 +256,9 @@ change by themselves:
   address in numbers, not the machine's own name), give the name with
   `-allow-host` or as this logmaster's address under Settings.
 - A new source is no longer allowed auto mode by itself.
+- `codex` and `opencode` triage only with `-allow-triage-agent`. If you
+  use one of them, start logmaster with the flag: until then new errors
+  wait for triage.
 - Triage takes the gravest errors first, then those seen most.
 - Auto mode no longer sends warnings. Set "Lowest level it takes" to
   Warning in the settings to have it as before.

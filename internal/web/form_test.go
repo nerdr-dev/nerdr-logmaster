@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -89,6 +90,11 @@ func TestFormsAreToldTheField(t *testing.T) {
 	eng.Nerdr = reposNerdr{"web"}
 	form := source("min_level", "warn")
 	form.Set("id", "1")
+	asOpened := func() { // as the source's page has it
+		src, _ := st.Source(1)
+		form.Set("version", strconv.FormatInt(src.Version, 10))
+	}
+	asOpened()
 	if _, a := send("/sources", form); a["to"] == "" || all[0].ID != 1 {
 		t.Errorf("a source with a repo that is gone could not be changed: %v", a)
 	}
@@ -101,12 +107,14 @@ func TestFormsAreToldTheField(t *testing.T) {
 		t.Errorf("nerdr has no repos, and one was taken: %v", a)
 	}
 	eng.Nerdr = reposNerdr(nil)
+	asOpened()
 	if _, a := send("/sources", form); a["to"] == "" {
 		t.Errorf("nerdr does not answer, and a name was refused: %v", a)
 	}
 
 	// What is said on how to judge is kept, and goes with the setup.
 	form.Set("triage_guide", "Staging:\r\nnever a bug.")
+	asOpened()
 	send("/sources", form)
 	if src, _ := st.Source(1); src.TriageGuide != "Staging:\nnever a bug." {
 		t.Errorf("the source's triage instructions: %q", src.TriageGuide)

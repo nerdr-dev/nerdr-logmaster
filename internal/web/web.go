@@ -3,6 +3,7 @@
 package web
 
 import (
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,7 @@ type Server struct {
 	// allowed and knownHost. nil is the default of each.
 	FileDirs, TokenEnvs, Hosts []string
 	pages                      map[string]*template.Template
+	key                        [32]byte // of this run: signs what a setup page showed
 }
 
 var stateLabels = map[string]string{
@@ -119,7 +121,8 @@ func spark(hours []int64) template.HTML {
 // Handler gives the web client's routes.
 func (s *Server) Handler() http.Handler {
 	s.pages = map[string]*template.Template{}
-	for _, p := range []string{"incidents", "incident", "logs", "rules", "sources", "source", "settings", "triage"} {
+	rand.Read(s.key[:])
+	for _, p := range []string{"incidents", "incident", "logs", "rules", "sources", "source", "settings", "setup", "triage"} {
 		s.pages[p] = template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+p+".html"))
 	}
 	mux := http.NewServeMux()
@@ -146,9 +149,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /settings/export", s.setupExport)
 	mux.HandleFunc("POST /settings/import", s.setupImport)
+	mux.HandleFunc("POST /settings/import/confirm", s.setupConfirm)
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("POST /settings", s.settingsSave)
-	return s.knownHost(sameOrigin(mux))
+	return noFrame(s.knownHost(sameOrigin(mux)))
+}
+
+// noFrame has no page shown inside another site's: a click there would be
+// one made here, and pass for the user's own, sameOrigin and all.
+func noFrame(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // sameOrigin refuses changes asked for by other sites' pages: the client
@@ -612,6 +626,12 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		src, err := s.Store.Source(srcID)
 		var entries []logs.Entry
 		var cut bool
+		// A Loki that is off is not asked at all: it may have come from
+		// a setup file, and nobody here has said that it may be, nor
+		// that its token may go there. A file is only read here.
+		if err == nil && !src.Enabled && src.Kind == "loki" {
+			err = errors.New("source is disabled; check where it reads from under Sources and enable it to search its logs")
+		}
 		if err == nil {
 			entries, cut, err = s.Engine.Search(r.Context(), src, source.Query{From: from, To: to, Contains: q.Get("text"), Raw: q.Get("logql")}, q.Get("level"), limit)
 		}
@@ -671,7 +691,7 @@ func (s *Server) triagePage(w http.ResponseWriter, r *http.Request) {
 	y, m, d := time.Now().Date()
 	today, in, out, _, _ := s.Store.TriageStats(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
 	daily := s.Store.SettingInt(engine.KeyTriageDaily, 200)
-	s.render(w, r, "triage", "triage", map[string]any{"On": on, "Why": why, "Now": s.Engine.TriageNow(), "Queue": queue, "Says": messages(waiting, s.samplesOf(waiting)), "Waiting": total, "Failed": failed, "Runs50": runs,
+	s.render(w, r, "triage", "triage", map[string]any{"On": on, "Why": why, "Blocked": s.Engine.TriageBlocked(), "Now": s.Engine.TriageNow(), "Queue": queue, "Says": messages(waiting, s.samplesOf(waiting)), "Waiting": total, "Failed": failed, "Runs50": runs,
 		"Runs": today, "Daily": daily, "Spent": today >= daily, "Tokens": in + out,
 		"Agent": strings.TrimSpace(s.Store.Setting(engine.KeyTriageAgent, triage.DefaultAgent) + " " + s.Store.Setting(engine.KeyTriageModel, ""))})
 }
@@ -799,10 +819,19 @@ func (s *Server) sourceEdit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	texts, err := s.Store.SettingsStrict(sourceSettings)
+	if err != nil {
+		http.Error(w, "could not read settings: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	repos, said := s.Engine.Repos(r.Context())
-	s.render(w, r, "source", "sources", map[string]any{"S": src, "Repos": repos, "ReposSaid": said, "To": s.Engine.ReceiverName(), "UsesNerdr": s.Engine.UsesNerdr(), "CanSend": s.Engine.NerdrSet(),
-		"DefaultTemplate": s.Store.Setting(engine.KeyTaskTemplate, engine.DefaultTaskTemplate)})
+	s.render(w, r, "source", "sources", map[string]any{"S": src, "Seen": store.MarkOf(texts), "Repos": repos, "ReposSaid": said, "To": s.Engine.ReceiverName(), "UsesNerdr": s.Engine.UsesNerdr(), "CanSend": s.Engine.NerdrSet(),
+		"DefaultTemplate": texts[engine.KeyTaskTemplate]})
 }
+
+// sourceSettings are the settings a source sends by: a page that lets it
+// do so by itself is to be of them as they are.
+var sourceSettings = map[string]string{engine.KeyTaskTemplate: engine.DefaultTaskTemplate, engine.KeyTriageGuide: ""}
 
 // formSource reads the source of a form, and says what is wrong with it.
 func formSource(r *http.Request) (store.Source, error) {
@@ -814,6 +843,12 @@ func formSource(r *http.Request) (store.Source, error) {
 		TriageGuide:  strings.TrimSpace(strings.ReplaceAll(r.FormValue("triage_guide"), "\r\n", "\n")),
 		Ignore:       strings.TrimSpace(strings.ReplaceAll(r.FormValue("ignore"), "\r\n", "\n"))}
 	src.ID, _ = strconv.ParseInt(f("id"), 10, 64)
+	// The source as the page had it: a test keeps it, and saving asks
+	// that it is still so. None said is none that is.
+	src.Version = -1
+	if n, err := strconv.ParseInt(f("version"), 10, 64); err == nil {
+		src.Version = n
+	}
 	// With none said, as often as a new source is: an emptied field is
 	// not a wish for the most often there is.
 	var badPoll, badBehind error
@@ -945,13 +980,9 @@ func (s *Server) sourceTest(w http.ResponseWriter, r *http.Request) {
 		err = s.allowed(src) // the test reads too
 	}
 	repos, said := s.Engine.Repos(r.Context())
-	d := map[string]any{"S": src, "Repos": repos, "ReposSaid": said, "Tried": true, "To": s.Engine.ReceiverName(), "UsesNerdr": s.Engine.UsesNerdr(), "CanSend": s.Engine.NerdrSet(),
+	d := map[string]any{"S": src, "Seen": r.FormValue("seen"), "Repos": repos, "ReposSaid": said, "Tried": true, "To": s.Engine.ReceiverName(), "UsesNerdr": s.Engine.UsesNerdr(), "CanSend": s.Engine.NerdrSet(),
 		"DefaultTemplate": s.Store.Setting(engine.KeyTaskTemplate, engine.DefaultTaskTemplate)}
 	if err == nil {
-		// The version of the stored source goes with it, should it be saved from this page.
-		if old, e := s.Store.Source(src.ID); e == nil {
-			src.Version = old.Version
-		}
 		var p engine.Preview
 		if p, err = s.Engine.Try(r.Context(), src); err == nil {
 			d["Preview"] = p
@@ -976,7 +1007,9 @@ func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
 		err = s.reposThere(r, src)
 	}
 	if err == nil {
-		if _, err = s.Store.SaveSource(src); err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		if err = s.Store.SaveSourceSeen(src, store.Seen{Defaults: sourceSettings, Mark: r.FormValue("seen")}); errors.Is(err, store.ErrStale) {
+			err = errors.New("this source was changed or deleted since the page was opened; nothing was saved. Reload the page and make your change again")
+		} else if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 			err = at("name", fmt.Errorf("a source named %q already exists", src.Name))
 		}
 	}
@@ -1005,21 +1038,30 @@ var settingDefaults = map[string]string{
 	engine.KeyNotifyFormat: "json", engine.KeyNotifyEvents: engine.DefaultNotifyEvents,
 }
 
-func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
-	// All at one time: a form with some as they were and some as another
-	// tab just saved them would save that mix.
+// allSettings are the settings of the form, with what each is when not set.
+func allSettings() map[string]string {
 	defs := map[string]string{}
 	for _, k := range settingKeys {
 		defs[k] = settingDefaults[k]
 	}
-	v, err := s.Store.SettingsStrict(defs)
+	return defs
+}
+
+func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
+	// All at one time: a form with some as they were and some as another
+	// tab just saved them would save that mix.
+	v, err := s.Store.SettingsStrict(allSettings())
 	if err != nil {
 		http.Error(w, "could not read settings: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	y, m, d := time.Now().Date()
 	runs, in, out, _, _ := s.Store.TriageStats(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
-	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents, "WithTools": triage.WithTools,
+	blocked := map[string]bool{}
+	for _, a := range triage.Agents {
+		blocked[a] = triage.Permitted(a, s.Engine.AllowTriageAgents) != nil
+	}
+	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Seen": store.MarkOf(v), "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents, "WithTools": triage.WithTools, "Blocked": blocked,
 		"NoticeKinds": engine.NoticeKinds, "FixedNerdrFolder": s.Engine.FixedNerdrFolder})
 }
 
@@ -1030,7 +1072,7 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		back(w, r, "/settings", "", err)
 		return
 	}
-	if err := s.Engine.SaveSettings(values); err != nil {
+	if err := s.Engine.SaveSettingsSeen(values, store.Seen{Defaults: allSettings(), Mark: r.PostForm.Get("seen")}); err != nil {
 		if errors.Is(err, engine.ErrTaskDir) {
 			err = at("task_dir", err)
 		} else if errors.Is(err, engine.ErrNerdrBusy) {
@@ -1137,6 +1179,11 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 		case engine.KeyTriageAgent:
 			if !slices.Contains(triage.Agents, v) {
 				v = triage.DefaultAgent
+			}
+			// One stored already is let be, so that the rest can be
+			// saved: it is not run either.
+			if err := triage.Permitted(v, s.Engine.AllowTriageAgents); err != nil && v != s.Store.Setting(k, triage.DefaultAgent) {
+				return nil, at(k, err)
 			}
 		case engine.KeyTriageGuide:
 			if err := checkGuide(v); err != nil {

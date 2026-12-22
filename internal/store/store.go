@@ -345,13 +345,19 @@ func (s *Store) SettingStrict(key, def string) (string, error) {
 // together: defs names them, with what each is when it is not set. As
 // with SettingStrict, what could not be read is an error, never a default.
 func (s *Store) SettingsStrict(defs map[string]string) (map[string]string, error) {
+	return settingsFrom(s.db, defs)
+}
+
+func settingsFrom(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, defs map[string]string) (map[string]string, error) {
 	keys, args := make([]string, 0, len(defs)), make([]any, 0, len(defs))
 	out := make(map[string]string, len(defs))
 	for k, def := range defs {
 		keys, args = append(keys, "?"), append(args, k)
 		out[k] = def
 	}
-	rows, err := s.db.Query(`SELECT key,value FROM settings WHERE key IN (`+strings.Join(keys, ",")+`)`, args...)
+	rows, err := q.Query(`SELECT key,value FROM settings WHERE key IN (`+strings.Join(keys, ",")+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -428,9 +434,43 @@ func (s *Store) Source(id int64) (Source, error) {
 // A change of where it reads from starts its cursor afresh. Every change
 // gives the source a new version, so that a poll begun before it is not
 // recorded after it.
-func (s *Store) SaveSource(x Source) (int64, error) {
+func (s *Store) SaveSource(x Source) (id int64, err error) {
+	id = x.ID
+	err = s.tx(func(tx *sql.Tx) error {
+		id, err = saveSource(tx, x)
+		return err
+	})
+	return id, err
+}
+
+// SaveSourceSeen is SaveSource for one who edited x as it was at its
+// Version: changed or deleted since, nothing is stored, and ErrStale is
+// given. What was changed meanwhile, auto mode turned off by an import
+// say, is not to be undone by a page from before it. With auto mode on,
+// the settings it sends by are to be as they were seen too.
+func (s *Store) SaveSourceSeen(x Source, seen Seen) error {
+	return s.tx(func(tx *sql.Tx) error {
+		if x.Auto {
+			if err := seen.check(tx); err != nil {
+				return err
+			}
+		}
+		if x.ID != 0 {
+			var version int64
+			if err := tx.QueryRow(`SELECT version FROM sources WHERE id=?`, x.ID).Scan(&version); errors.Is(err, sql.ErrNoRows) || (err == nil && version != x.Version) {
+				return ErrStale
+			} else if err != nil {
+				return err
+			}
+		}
+		_, err := saveSource(tx, x)
+		return err
+	})
+}
+
+func saveSource(tx *sql.Tx, x Source) (int64, error) {
 	if x.ID == 0 {
-		r, err := s.db.Exec(`INSERT INTO sources(name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,repo_label,repo_map,ignore,auth_user,max_behind_hours,triage_guide)
+		r, err := tx.Exec(`INSERT INTO sources(name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,repo_label,repo_map,ignore,auth_user,max_behind_hours,triage_guide)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
 			x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap, x.Ignore, x.User, x.MaxBehindHours, x.TriageGuide)
 		if err != nil {
@@ -442,24 +482,16 @@ func (s *Store) SaveSource(x Source) (int64, error) {
 	// an error is fixed in, and so whether auto mode could send it, may be
 	// another now. Those it would still take are marked again in the next
 	// round, and a mark worked out from the source as it was is refused.
-	tx, err := s.db.Begin()
-	if err != nil {
-		return x.ID, err
-	}
-	defer tx.Rollback()
 	if _, err := tx.Exec(`UPDATE incidents SET auto_would=0 WHERE source_id=? AND auto_would=1`, x.ID); err != nil {
 		return x.ID, err
 	}
-	_, err = tx.Exec(`UPDATE sources SET version=version+1,
+	_, err := tx.Exec(`UPDATE sources SET version=version+1,
 		cursor=CASE WHEN kind=? AND url=? THEN cursor ELSE '' END,
 		last_poll_at=CASE WHEN last_error<>'' THEN 0 ELSE last_poll_at END,
 		name=?,kind=?,url=?,query=?,token_env=?,tenant=?,service_label=?,repo=?,min_level=?,poll_seconds=?,enabled=?,auto=?,task_template=?,repo_label=?,repo_map=?,ignore=?,auth_user=?,max_behind_hours=?,triage_guide=?,last_error=''
 		WHERE id=?`, x.Kind, x.URL, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
 		x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap, x.Ignore, x.User, x.MaxBehindHours, x.TriageGuide, x.ID)
-	if err != nil {
-		return x.ID, err
-	}
-	return x.ID, tx.Commit()
+	return x.ID, err
 }
 
 // DeleteSource removes a source with all that was its own: its incidents,
@@ -1230,8 +1262,11 @@ var ErrBusy = errors.New("busy")
 // SetSettingsIdle is SetSettings, but with idle only when nothing is
 // with nerdr or on its way there: else ErrBusy, and nothing is stored.
 // Seen as it is stored, so that nothing approved meanwhile slips between.
-func (s *Store) SetSettingsIdle(values map[string]string, idle bool) error {
+func (s *Store) SetSettingsIdle(values map[string]string, idle bool, seen Seen) error {
 	return s.tx(func(tx *sql.Tx) error {
+		if err := seen.check(tx); err != nil {
+			return err
+		}
 		if idle {
 			var busy int
 			if err := tx.QueryRow(`SELECT count(*) FROM dispatches WHERE state IN (?,?,?)`, DispatchPending, DispatchRequested, DispatchOpen).Scan(&busy); err != nil {

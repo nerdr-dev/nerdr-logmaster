@@ -45,6 +45,8 @@ func (e *Engine) Health() Health {
 	}
 	if on, _, err := e.triageOn(); err != nil {
 		wrong("cannot read triage setting: %v", err)
+	} else if err := e.triageBlocked(); on && err != nil {
+		wrong("triage does not run: %v", err)
 	} else if on {
 		if _, _, _, lastErr, at := e.Store.TriageStats(time.Now()); lastErr != "" && time.Since(time.Unix(at, 0)) < 15*time.Minute {
 			wrong("last triage run failed: %s", lastErr)
@@ -156,6 +158,9 @@ func (e *Engine) Doctor(ctx context.Context, nerdrBin string, sandbox []string) 
 	default:
 		agent := e.Store.Setting(KeyTriageAgent, triage.DefaultAgent)
 		have("triage agent ("+agent+")", agent)
+		if err := e.triageBlocked(); err != nil {
+			add("triage agent allowed", false, "%v", err)
+		}
 		if len(sandbox) > 0 {
 			have("triage sandbox command", sandbox[0])
 		}

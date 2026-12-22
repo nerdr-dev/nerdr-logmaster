@@ -32,6 +32,7 @@ func TestRefusedSettingsChangeNothing(t *testing.T) {
 	eng := &engine.Engine{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	h := (&Server{Engine: eng, Store: st, Hosts: []string{"example.com"}, FileDirs: []string{"*"}, TokenEnvs: []string{"*"}}).Handler()
 	post := func(form url.Values) *httptest.ResponseRecorder {
+		form.Set("seen", seenOf(h, "/settings"))
 		r := httptest.NewRequest("POST", "/settings", strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
@@ -247,6 +248,7 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 			form.Set(k, st.Setting(k, settingDefaults[k]))
 		}
 		form.Set("nerdr_folder", folder)
+		form.Set("seen", seenOf(h, "/settings"))
 		return do("POST", "/settings", form).Header().Get("Location")
 	}
 	if loc := set("/no/such/folder/of/nerdr"); !strings.Contains(loc, "err=") || st.Setting(engine.KeyNerdrFolder, "") != "" {
@@ -325,6 +327,7 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 		}
 		form.Set("receiver", receiver)
 		form.Set("task_dir", dir)
+		form.Set("seen", seenOf(h, "/settings"))
 		return do("POST", "/settings", form).Header().Get("Location")
 	}
 	had := eng.Nerdr
