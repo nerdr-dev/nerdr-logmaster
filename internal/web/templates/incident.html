@@ -57,7 +57,7 @@
   <div class="panel">
     <h2>Recent occurrences</h2>
     {{range .D.Samples}}<div class="hint">{{ts .TS}} · <a href="{{around $.D.I.SourceID .TS}}">view surrounding logs</a></div>
-    {{if .Context}}<pre class="before" title="Preceding log lines from the same stream">{{.Context}}</pre>{{end}}<pre>{{.Text}}</pre>{{else}}<p class="hint">No log samples stored.</p>{{end}}
+    {{if .Context}}<pre class="log before" tabindex="0" title="Preceding log lines from the same stream">{{.Context}}</pre>{{end}}<pre class="log" tabindex="0">{{logview .Text}}</pre>{{if reshaped .Text}}<details class="raw"><summary>As logged</summary><pre>{{.Text}}</pre></details>{{end}}{{else}}<p class="hint">No log samples stored.</p>{{end}}
     <p class="hint">Dimmed lines show preceding logs from the same stream when available. Secrets and email addresses are redacted before storage.</p>
   </div>
 </div>
@@ -77,30 +77,11 @@
 
   {{if .D.Decidable}}
   <div class="panel">
-    {{if not .D.CanSend}}
-    <h2>Approve and send</h2>
-    <p class="hint">No task receiver is configured, so approved errors cannot be sent. <a href="/settings#receiver">Configure one in Settings</a> (nerdr or a task folder).</p>
-    {{else}}
-    <h2>Approve and send to {{if eq .D.To "nerdr"}}nerdr{{else}}task folder{{end}}</h2>
-    <form method="post" action="/incident/{{.D.I.ID}}/approve">
-      <input type="hidden" name="folder" value="{{.D.Folder}}">
-      <label for="repos">Repos</label>
-      <input type="text" id="repos" name="repos" value="{{.D.Repos}}" required placeholder="api, shared">
-      <p class="hint">{{if .D.Repos}}From {{.D.ReposFrom}}.{{else}}No repo is configured for this error. Enter one here, or <a href="/sources/{{.D.Src.ID}}">configure repos on the source</a>.{{end}} Separate multiple repos with commas; {{if eq .D.To "nerdr"}}nerdr opens one tab with all of them{{else}}all of them are included in the task{{end}}.{{if .D.Known}} Known nerdr repos: {{range $i, $r := .D.Known}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}.{{end}}</p>
-      <label for="task">Task instructions</label>
-      <textarea id="task" name="task" rows="16">{{.D.Task}}</textarea>
-      <p class="hint">Built from the task template; you can edit it before sending. {{if eq .D.To "nerdr"}}nerdr will open a tab{{if .D.Agent}} using <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} and request a code review when done{{end}}.{{else}}Written as a task file (including log data) for an external client{{if .D.Agent}} requesting <b>{{.D.Agent}}</b>{{end}}. Code review is not requested automatically for task folders.{{end}}</p>
-      <div class="actions"><button class="primary">Approve and send</button> <button name="then" value="next" title="Approve and open the next error">Approve &amp; next</button></div>
-    </form>
-    {{end}}
-  </div>
-
-  <div class="panel">
     <h2>Reject (do not fix)</h2>
-    <form method="post" action="/incident/{{.D.I.ID}}/reject">
-      <label for="reason">Reason</label>
-      <input type="text" id="reason" name="reason" required placeholder="e.g. Known upstream provider issue, not ours to fix">
-      <p class="hint">Saved with the rule so the triage agent can recognize similar errors later.</p>
+    <form method="post" action="/incident/{{.D.I.ID}}/reject" data-form>
+      <label for="reason">Reason (optional)</label>
+      <input type="text" id="reason" name="reason" placeholder="e.g. Known upstream provider issue, not ours to fix">
+      <p class="hint">Saved with the rule. A reason helps the triage agent recognize similar errors later.</p>
       <div class="row">
         <div><label for="scope">Applies to</label>
           <select id="scope" name="scope"><option value="source">{{.D.I.SourceName}} only</option><option value="all">All sources</option></select></div>
@@ -118,6 +99,30 @@
       <form method="post" action="/incident/{{.D.I.ID}}/resolve" class="inline"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>
       <form method="post" action="/incident/{{.D.I.ID}}/dismiss" class="inline"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next error">Dismiss &amp; next</button></form>
     </div>
+  </div>
+
+  <div class="panel">
+    {{if not .D.CanSend}}
+    <h2>Approve and send</h2>
+    <p class="hint">No task receiver is configured, so approved errors cannot be sent. <a href="/settings#receiver">Configure one in Settings</a> (nerdr or a task folder).</p>
+    {{else}}
+    <h2>Approve and send to {{if eq .D.To "nerdr"}}nerdr{{else}}task folder{{end}}</h2>
+    <datalist id="known-repos"{{if .D.ReposSaid}} data-said{{end}}>{{range .D.Known}}<option value="{{.}}"></option>{{end}}</datalist>
+    <form method="post" action="/incident/{{.D.I.ID}}/approve" data-form>
+      <input type="hidden" name="folder" value="{{.D.Folder}}">
+      <label for="repos">Repos</label>
+      <input type="text" id="repos" name="repos" data-repos value="{{.D.Repos}}" required data-required="Choose at least one repo to fix this in." placeholder="api, shared">
+      <p class="hint">{{if .D.Repos}}From {{.D.ReposFrom}}.{{else}}No repo is configured for this error. Choose one here, or <a href="/sources/{{.D.Src.ID}}">configure repos on the source</a>.{{end}} {{if not .D.ReposSaid}}Separate multiple repos with commas. {{end}}{{if eq .D.To "nerdr"}}With several, nerdr opens one tab with all of them{{else}}All of them are included in the task{{end}}.{{if and (not .D.ReposSaid) (eq .D.To "nerdr")}} nerdr's repos could not be read just now; reload the page to choose from a list.{{end}}</p>
+      <label for="branch">Branch name</label>
+      <input type="text" id="branch" name="branch" value="{{.D.Branch}}" autocomplete="off" spellcheck="false">
+      <p class="hint">{{if .D.I.TriageBranch}}Suggested by the triage agent. {{end}}The error number and a short random code are added at the end, so that no other branch has the same name: <code>{{.D.Branch}}-{{.D.I.ID}}-…</code></p>
+      <label for="task">Task instructions</label>
+      <textarea id="task" name="task" rows="16"{{if .D.TaskFor}} data-task-for="{{.D.TaskFor}}" data-repo-mark="{{.D.RepoMark}}"{{end}}>{{.D.Task}}</textarea>
+      {{if .D.TaskFor}}<noscript><p class="hint">The instructions name the repos. If you choose others above, change them here too.</p></noscript>{{end}}
+      <p class="hint">Built from the task template; you can edit it before sending. {{if eq .D.To "nerdr"}}nerdr will open a tab{{if .D.Agent}} using <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} and request a code review when done{{end}}.{{else}}Written as a task file (including log data) for an external client{{if .D.Agent}} requesting <b>{{.D.Agent}}</b>{{end}}. Code review is not requested automatically for task folders.{{end}}</p>
+      <div class="actions"><button class="primary">Approve and send</button> <button name="then" value="next" title="Approve and open the next error">Approve &amp; next</button></div>
+    </form>
+    {{end}}
   </div>
 
   <div class="panel">

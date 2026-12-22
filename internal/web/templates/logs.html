@@ -2,15 +2,15 @@
 {{define "content"}}
 <h1>Logs</h1>
 <p class="lead">Search a source directly. Read-only: does not create errors or start fixes.</p>
-<form method="get" action="/logs" class="panel">
+<form method="get" action="/logs" class="panel" data-form>
   <div class="row">
     <div><label for="source">Source</label>
-      <select id="source" name="source" required>
+      <select id="source" name="source" required data-required="Choose a source to search.">
         <option value="">Choose a source</option>
         {{range .D.Sources}}<option value="{{.ID}}" {{if eq .ID $.D.Source}}selected{{end}}>{{.Name}}</option>{{end}}
       </select></div>
     <div><label for="from">From</label><input type="datetime-local" id="from" name="from" value="{{.D.From}}"></div>
-    <div><label for="to">To</label><input type="datetime-local" id="to" name="to" value="{{.D.To}}"></div>
+    <div><label for="to">To</label><input type="datetime-local" id="to" name="to" data-after="from" value="{{.D.To}}"></div>
     <div><label for="level">Level</label>
       <select id="level" name="level">
         <option value="">All</option>
@@ -23,7 +23,7 @@
     <div><label for="text">Contains</label><input type="text" id="text" name="text" value="{{.D.Contains}}"></div>
     <div><label for="logql">LogQL (Loki only; overrides source query)</label><input type="text" id="logql" name="logql" value="{{.D.Raw}}" placeholder='{app="api"} | json | status >= 500'></div>
   </div>
-  <div class="actions"><button class="primary">Search</button> <span class="hint">or last</span> {{range .D.Spans}}<button name="span" value="{{.Key}}" title="Search the last {{.Label}}">{{.Label}}</button> {{end}}</div>
+  <div class="actions"><button class="primary">Search</button> <span class="hint">or last</span> {{range .D.Spans}}<button name="span" value="{{.Key}}" data-skip="to" title="Search the last {{.Label}}">{{.Label}}</button> {{end}}</div>
 </form>
 {{if .D.Error}}<div class="flash err">Search failed: {{.D.Error}}</div>{{end}}
 {{if .D.Cut}}<div class="flash err">Results truncated: more lines exist in this time range{{if not .D.Entries}}, and none of the lines read matched{{end}}. Narrow the time range or filter to see more.</div>{{end}}

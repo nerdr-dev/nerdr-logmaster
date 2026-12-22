@@ -2,7 +2,7 @@
 {{define "content"}}
 <p class="crumb"><a href="/sources">Sources</a> / {{if .D.S.ID}}Edit{{else}}Add{{end}}</p>
 <h1>{{if .D.S.ID}}{{.D.S.Name}}{{else}}New source{{end}}</h1>
-{{if .D.TryError}}<div class="flash err">Could not read source: {{.D.TryError}}</div>{{end}}
+{{if .D.TryError}}<div class="flash err"{{if .D.TryField}} data-error-field="{{.D.TryField}}" data-error="{{.D.TryError}}"{{end}}>Could not read source: {{.D.TryError}}</div>{{end}}
 {{with .D.Preview}}
 <div class="panel" style="max-width:820px">
   <h2>Preview (last hour)</h2>
@@ -19,10 +19,11 @@
   {{else}}<p class="hint">No log lines found in the last hour, or the query matched no streams.</p>{{end}}
 </div>
 {{end}}
-<form method="post" action="/sources" class="panel" style="max-width:820px">
+<datalist id="known-repos"{{if .D.ReposSaid}} data-said{{end}}>{{range .D.Repos}}<option value="{{.}}"></option>{{end}}</datalist>
+<form method="post" action="/sources" data-form class="panel" style="max-width:820px">
   <input type="hidden" name="id" value="{{.D.S.ID}}">
   <div class="row">
-    <div><label for="name">Name</label><input type="text" id="name" name="name" value="{{.D.S.Name}}" required></div>
+    <div><label for="name">Name</label><input type="text" id="name" name="name" value="{{.D.S.Name}}" required data-required="Enter a name for the source."></div>
     <div><label for="kind">Type</label>
       <select id="kind" name="kind">
         <option value="loki" {{if eq .D.S.Kind "loki"}}selected{{end}}>Loki</option>
@@ -30,12 +31,12 @@
       </select></div>
   </div>
   <label for="url">URL or path</label>
-  <input type="text" id="url" name="url" value="{{.D.S.URL}}" required placeholder="http://loki.internal:3100">
+  <input type="text" id="url" name="url" value="{{.D.S.URL}}" required data-required="Enter the URL or path to read from." placeholder="http://loki.internal:3100">
   <p class="hint"><span data-kind="loki">Loki server URL.</span> <span data-kind="file">Full path to the log file on the logmaster host.</span></p>
 
   <div data-kind="loki">
   <label for="query">LogQL query</label>
-  <input type="text" id="query" name="query" value="{{.D.S.Query}}" placeholder='{namespace="prod"}'>
+  <input type="text" id="query" name="query" value="{{.D.S.Query}}" data-required="Enter a LogQL query that says which streams to read." placeholder='{namespace="prod"}'>
   <p class="hint">Streams to read. The level filter below is applied after reading, so the query does not need to filter by level.</p>
   </div>
 
@@ -63,20 +64,24 @@
   </div>
 
   <h2>Repo mapping</h2>
-  <p class="hint">A source can cover multiple repos. Target repos are resolved in order: the log stream's repo label, the first matching rule in the service-to-repo map, the default repos, and finally the service name if nerdr knows a repo with that name. nerdr opens one tab with all matched repos.{{if .D.Repos}} Known nerdr repos: {{range $i, $r := .D.Repos}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}.{{end}}</p>
+  <p class="hint">A source can cover multiple repos. Target repos are resolved in order: the log stream's repo label, the first matching rule in the service-to-repo map, {{if .D.UsesNerdr}}the default repos, the service name if nerdr knows a repo with that name, and finally the repo the triage agent chooses among nerdr's repos (auto mode uses that one only if Settings allow it). nerdr opens one tab with all matched repos.{{else}}and the default repos. With <a href="/settings#receiver">nerdr as the task receiver</a>, repos can also be chosen from a list and found by service name or by the triage agent.{{end}}{{if and (not .D.ReposSaid) .D.UsesNerdr}} <b>nerdr's repos could not be read just now, so the names are typed here.</b> Reload the page to choose from a list.{{end}}</p>
   <div class="row">
     <div data-kind="loki"><label for="repo_label">Repo label</label><input type="text" id="repo_label" name="repo_label" value="{{.D.S.RepoLabel}}" placeholder="repo">
-      <p class="hint">Stream label whose value is the repo name in nerdr. Only stream labels are read, never log message text.</p></div>
-    <div><label for="repo">Default repos</label><input type="text" id="repo" name="repo" value="{{.D.S.Repo}}" placeholder="api, shared">
-      <p class="hint">Fallback when neither the label nor the map matches. Separate multiple repos with commas.</p></div>
+      <p class="hint">Stream label whose value is the repo name{{if .D.UsesNerdr}} in nerdr{{end}}. Only stream labels are read, never log message text.</p></div>
+    <div><label for="repo">Default repos</label><input type="text" id="repo" name="repo" data-repos value="{{.D.S.Repo}}" placeholder="api, shared">
+      <p class="hint">Fallback when neither the label nor the map matches.{{if not .D.ReposSaid}} Separate multiple repos with commas.{{end}}</p></div>
   </div>
   <label for="repo_map">Service-to-repo map</label>
-  <textarea id="repo_map" name="repo_map" rows="5" style="min-height:0" placeholder="checkout = shop-backend&#10;web-* = shop-frontend, design-system&#10;* = platform">{{.D.S.RepoMap}}</textarea>
-  <p class="hint">One rule per line: <code>service = repo, repo</code>. Use <code>*</code> as a wildcard in service names. The first matching line wins.</p>
+  <textarea id="repo_map" name="repo_map" data-repo-map rows="5" style="min-height:0" placeholder="checkout = shop-backend&#10;web-* = shop-frontend, design-system&#10;* = platform">{{.D.S.RepoMap}}</textarea>
+  <p class="hint">{{if not .D.ReposSaid}}One rule per line: <code>service = repo, repo</code>. {{end}}Use <code>*</code> as a wildcard in service names. The first matching rule wins.</p>
 
   <label for="ignore">Lines to ignore</label>
   <textarea id="ignore" name="ignore" rows="4" style="min-height:0" placeholder="health check failed&#10;/^GET \/metrics /">{{.D.S.Ignore}}</textarea>
   <p class="hint">One per line: a case-insensitive substring or a <code>/regex/</code>. Matched against the first line of each log entry (not stack trace lines). Matching entries and their stack traces are dropped before grouping or triage.</p>
+
+  <label for="triage_guide">Triage instructions for this source</label>
+  <textarea id="triage_guide" name="triage_guide" rows="4" maxlength="8000" style="min-height:0" placeholder="This is a staging environment: missing credentials are operational.">{{.D.S.TriageGuide}}</textarea>
+  <p class="hint">How the triage agent is to judge errors from this source. Added after the instructions in Settings.</p>
 
   <label for="task_template">Source task template</label>
   <textarea id="task_template" name="task_template" rows="7" placeholder="{{.D.DefaultTemplate}}">{{.D.S.TaskTemplate}}</textarea>
@@ -101,6 +106,7 @@
   var kind = document.getElementById("kind"), url = document.getElementById("url");
   function show() {
     document.querySelectorAll("[data-kind]").forEach(function (el) { el.hidden = el.dataset.kind != kind.value; });
+    url.dataset.check = kind.value == "file" ? "path" : "url";
     url.placeholder = kind.value == "file" ? "/var/log/app/app.log" : "http://loki.internal:3100";
   }
   kind.addEventListener("change", show);

@@ -52,12 +52,13 @@
 </form>
 {{end}}
 {{if .D.Incidents}}
-{{if .D.Bulk}}<form method="post" action="/incidents/bulk"><input type="hidden" name="here" value="{{.D.Here}}">{{end}}
+{{if .D.Bulk}}<form method="post" action="/incidents/bulk" data-form><input type="hidden" name="here" value="{{.D.Here}}">{{end}}
 <table>
-<tr>{{if .D.Bulk}}<th class="tick"><input type="checkbox" aria-label="Select all" onclick="for (const b of this.form.querySelectorAll('input[name=id]')) b.checked = this.checked"></th>{{end}}<th>Error</th><th>Source</th><th>Triage</th><th class="num" title="Current hour plus the previous 23 hours">Last 24h</th><th class="num">Total</th><th>Last seen</th></tr>
+<tr>{{if .D.Bulk}}<th class="tick"><input type="checkbox" aria-label="Select all" onclick="for (const b of this.form.querySelectorAll('input[name=id]')) b.checked = this.checked"></th>{{end}}<th>Last seen</th><th>Error</th><th>Source</th><th>Triage</th><th class="num" title="Current hour plus the previous 23 hours">Last 24h</th><th class="num">Total</th></tr>
 {{range .D.Incidents}}
 <tr class="row-{{.Level}}">
   {{if $.D.Bulk}}<td class="tick"><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select error {{.ID}}"></td>{{end}}
+  <td class="nowrap">{{ts .LastSeen}}<div class="sub">{{ago .LastSeen}}</div></td>
   <td class="issue"><div class="issue-title">
     <span class="severity" title="{{.Level}}" aria-label="{{.Level}}" role="img">!</span>
     <div><a href="/incident/{{.ID}}">{{if .Title}}{{.Title}}{{else}}{{.Template}}{{end}}</a>
@@ -71,21 +72,20 @@
   <td class="verdict">{{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
   <td class="num">{{if .Recent}}{{.Recent}}{{else}}<span class="hint">–</span>{{end}}</td>
   <td class="num">{{.Count}}</td>
-  <td class="nowrap">{{ago .LastSeen}}</td>
 </tr>
 {{end}}
 </table>
 {{if .D.Bulk}}
 <div class="bulk">
   <span>Selected</span>
-  <select name="action" aria-label="Bulk action" onchange="this.form.reason.hidden = this.value != 'reject'">
+  <select name="action" data-required="Choose an action." aria-label="Bulk action" onchange="this.form.reason.hidden = this.value != 'reject'">
     <option value="">Choose action</option>
     <option value="dismiss">Dismiss (reappears if seen again)</option>
     <option value="resolve">Mark as fixed</option>
     <option value="reject">Reject (do not fix)</option>
     {{if ne .D.View "waiting"}}<option value="retriage">Retriage</option>{{end}}
   </select>
-  <input type="text" name="reason" placeholder="Reason not to fix" aria-label="Reason" hidden>
+  <input type="text" name="reason" placeholder="Reason not to fix (optional)" aria-label="Reason (optional)" hidden>
   <button>Apply</button>
 </div>
 </form>

@@ -41,7 +41,7 @@ type fakeNerdr struct {
 	reviews int
 	refuse  string
 	down    bool
-	repos   []string // the repos it knows
+	repos   []string // the repos it knows; nil: it does not say
 	folder  string   // the folder it runs for
 }
 
@@ -63,6 +63,9 @@ func (f *fakeNerdr) Call(_ context.Context, op string, p map[string]any, out any
 	case "review":
 		f.reviews++
 	case "repos":
+		if f.repos == nil {
+			return &nerdr.AnswerError{Text: "does not say"}
+		}
 		var known []nerdr.Repo
 		for _, name := range f.repos {
 			known = append(known, nerdr.Repo{Name: name})
@@ -154,7 +157,7 @@ func TestFromLogToMergedFixAndRegression(t *testing.T) {
 	call := nd.newTabs[0]
 	branch := call["branch"].(string)
 	task := call["task"].(string)
-	if branch != "logmaster/inc-1-1" || call["repos"].([]string)[0] != "api" {
+	if branch != branchOf(e, inc, 1) || call["repos"].([]string)[0] != "api" {
 		t.Fatalf("new_tab %v", call)
 	}
 	if !strings.Contains(task, "Do not merge") || !strings.Contains(task, "<<< LOGDATA-") || !strings.Contains(task, "user <n> not found") || strings.Contains(task, "hunter2") {
@@ -310,7 +313,7 @@ func TestNerdrRefusalAndCrashRecovery(t *testing.T) {
 	// between asking and writing it down: no second tab is asked for.
 	nd.refuse = ""
 	e.Approve(inc.ID, "user", "", "")
-	nd.tabs = []nerdr.Tab{{ID: "t9", Branches: []nerdr.Branch{{Repo: "api", Branch: "logmaster/inc-1-2"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t9", Branches: []nerdr.Branch{{Repo: "api", Branch: branchOf(e, inc, 2)}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateSent)
 	if len(nd.newTabs) != 0 {
@@ -350,7 +353,7 @@ func TestNoGivingUpWithoutNerdrsState(t *testing.T) {
 		t.Fatalf("gave up with no word from nerdr: %+v", ds[0])
 	}
 	nd.down = false
-	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: "logmaster/inc-1-1"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: branchOf(e, inc, 1)}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateSent)
 
@@ -375,8 +378,8 @@ func TestBranchInAnotherRepoIsNotOurs(t *testing.T) {
 	ctx := context.Background()
 	inc := proposed(t, e, src)
 	// Another repository has a branch of the same name, merged even.
-	nd.tabs = []nerdr.Tab{{ID: "t7", Branches: []nerdr.Branch{{Repo: "web", Branch: "logmaster/inc-1-1", PRState: "MERGED"}}}}
 	e.Approve(inc.ID, "user", "", "")
+	nd.tabs = []nerdr.Tab{{ID: "t7", Branches: []nerdr.Branch{{Repo: "web", Branch: branchOf(e, inc, 1), PRState: "MERGED"}}}}
 	e.Tick(ctx)
 	if len(nd.newTabs) != 1 {
 		t.Fatalf("no tab asked for: the other repository's branch was taken for ours")
@@ -395,7 +398,7 @@ func TestReviewAskedOnceFromState(t *testing.T) {
 	// The agent finished while we were not connected: no agent event
 	// comes, the state at reconnect is all there is.
 	nd.tabs = []nerdr.Tab{{ID: "t1", Agents: []nerdr.Agent{{ID: "t1", State: "done"}, {ID: "r1", State: "done", Reviewer: true}},
-		Branches: []nerdr.Branch{{Repo: "api", Branch: "logmaster/inc-1-1"}}}}
+		Branches: []nerdr.Branch{{Repo: "api", Branch: branchOf(e, inc, 1)}}}}
 	e.HandleEvent(ctx, nerdr.Event{Event: nerdr.Connected})
 	e.HandleEvent(ctx, nerdr.Event{Event: "lost"})
 	e.HandleEvent(ctx, nerdr.Event{Event: "agent", TabID: "t1", Agent: &nerdr.Agent{ID: "t1", State: "done"}})
@@ -425,7 +428,7 @@ func TestDeleteSourceTakesItsOwnOnly(t *testing.T) {
 		}
 	}
 	e.Approve(fixed.ID, "user", "", "")
-	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: fmt.Sprintf("logmaster/inc-%d-1", fixed.ID), PRState: "MERGED"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: branchOf(e, fixed, 1), PRState: "MERGED"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateMerged)
 
@@ -731,7 +734,7 @@ func TestRegressionUnderALaterRule(t *testing.T) {
 	e.Store.SetSetting(KeyCooldownHours, "0")
 	inc := proposed(t, e, a)
 	e.Approve(inc.ID, "user", "", "")
-	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: "logmaster/inc-1-1", PRState: "MERGED"}}}}
+	nd.tabs = []nerdr.Tab{{ID: "t1", Branches: []nerdr.Branch{{Repo: "api", Branch: branchOf(e, inc, 1), PRState: "MERGED"}}}}
 	e.Tick(ctx)
 	one(t, e, store.StateMerged)
 
@@ -1538,4 +1541,15 @@ func TestRuleGoneAfterJudgeAgainAsked(t *testing.T) {
 			t.Errorf("the error is %s, rule %d, %q, %q, %q", got.State, got.SuggestedRuleID, got.Verdict, got.Title, got.Reason)
 		}
 	}
+}
+
+// branchOf is the branch of an attempt at inc, which is approved.
+func branchOf(e *Engine, inc store.Incident, attempt int) string {
+	ds, _ := e.Store.Dispatches(inc.ID)
+	for _, d := range ds {
+		if d.Attempt == attempt {
+			return d.Branch
+		}
+	}
+	panic("no such attempt")
 }

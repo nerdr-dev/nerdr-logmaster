@@ -7,8 +7,8 @@
   <p class="hint">Export your rules as JSON to reuse in another logmaster instance. Rules match by service name and error fingerprint. Source-specific rules attach to a matching source name, or apply to all sources if none matches. Duplicate rules are skipped. Because the triage agent reads these rules, only import files from sources you trust.</p>
   <div class="actions">
     <a class="edit" href="/rules/export" download>Export rules</a>
-    <form method="post" action="/rules/import" enctype="multipart/form-data" class="import">
-      <input type="file" name="file" accept=".json,application/json" required aria-label="Rules file">
+    <form method="post" action="/rules/import" enctype="multipart/form-data" class="import" data-form>
+      <input type="file" name="file" accept=".json,application/json" required data-required="Choose a rules file to import." aria-label="Rules file">
       <button>Import</button>
     </form>
   </div>
@@ -21,12 +21,12 @@
   <td>{{.Title}}{{if ne .Title .Template}}<div class="sub">{{.Template}}</div>{{end}}</td>
   <td>{{.Reason}}
     <details><summary>Edit</summary>
-    <form method="post" action="/rules/{{.ID}}/edit">
-      <label for="reason{{.ID}}">Reason</label><input type="text" id="reason{{.ID}}" name="reason" value="{{.Reason}}" required>
+    <form method="post" action="/rules/{{.ID}}/edit" data-form>
+      <label for="reason{{.ID}}">Reason (optional)</label><input type="text" id="reason{{.ID}}" name="reason" value="{{.Reason}}">
       <label for="expiry{{.ID}}">Expiration</label>
       <div class="row">
         <div><select id="expiry{{.ID}}" name="expiry"><option value="keep">Keep current</option><option value="never">Never</option><option value="days">In N days</option></select></div>
-        <div><input type="number" name="days" min="1" max="36500" placeholder="days" aria-label="Days"></div>
+        <div><input type="number" name="days" min="1" max="36500" data-when="expiry=days" data-required="Enter the number of days." placeholder="days" aria-label="Days"></div>
       </div>
       <div class="actions"><button>Save</button></div>
     </form></details></td>

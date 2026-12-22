@@ -895,3 +895,70 @@ func TestAMergePutAsideConfirmsNothing(t *testing.T) {
 		t.Fatalf("with a status that is a link to nothing: %+v, %q", b, f.Problems())
 	}
 }
+
+// A task's files go by the numbers in its branch, whatever it is called,
+// and no two of the branches there can be give the same.
+func TestTaskIDOfBranch(t *testing.T) {
+	for branch, want := range map[string]string{
+		"logmaster/inc-9-2":             "logmaster-inc-9-2",
+		"handle-missing-address-9":      "logmaster-inc-9-1",
+		"handle-missing-address-9-try2": "logmaster-inc-9-2",
+		"handle-missing-9-k7qd":         "logmaster-inc-9-1-k7qd",
+		"handle-missing-9-try2-k7qd":    "logmaster-inc-9-2-k7qd",
+		"handle-404-9-try12-bcd2":       "logmaster-inc-9-12-bcd2",
+		"http-500-in-api-9":             "logmaster-inc-9-1",
+		"again-try2-9":                  "logmaster-inc-9-1",
+		"error-7-9-try2":                "logmaster-inc-9-2",
+	} {
+		if got := TaskID(branch); got != want || !reBranch.MatchString(branch) {
+			t.Errorf("%s: %s, want %s", branch, got, want)
+		}
+	}
+	for _, branch := range []string{"../x-1", "x", "X-1", "a/b-1", "-1", "x-1\n"} {
+		if reBranch.MatchString(branch) {
+			t.Errorf("%q is taken for a task's branch", branch)
+		}
+	}
+}
+
+// Two tasks of the same error's number, one of them approved before the
+// database was put back to an older copy, are two: neither's file nor
+// status is the other's, and putting one away leaves the other.
+func TestTasksOfOneNumberAreTwo(t *testing.T) {
+	dir := t.TempDir()
+	f := NewFiles(dir)
+	ctx := context.Background()
+	const older, newer = "api-9-k7qd", "api-9-bcd2"
+	add := func(branch string) {
+		t.Helper()
+		if err := f.Call(ctx, "new_tab", map[string]any{"repos": []string{"api"}, "branch": branch, "task": branch}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func() map[string]string {
+		t.Helper()
+		var st State
+		if err := f.Call(ctx, "state", nil, &st); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, tab := range st.Tabs {
+			for _, b := range tab.Branches {
+				out[b.Branch] = b.PRState
+			}
+		}
+		return out
+	}
+	add(older)
+	os.WriteFile(filepath.Join(dir, TaskID(older)+".status.json"), []byte(`{"state":"open","prs":[{"url":"https://example.test/1","state":"merged"}]}`), 0o600)
+	add(newer)
+	if got := state(); len(got) != 2 || got[older] != "merged" || got[newer] != "" {
+		t.Fatalf("the tasks are %v", got)
+	}
+	if err := f.Call(ctx, "archive", map[string]any{"branches": []string{newer}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); len(got) != 1 || got[older] != "merged" {
+		t.Fatalf("with the newer put away: %v", got)
+	}
+}

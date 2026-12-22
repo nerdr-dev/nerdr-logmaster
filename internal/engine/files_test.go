@@ -64,7 +64,7 @@ func TestTasksToAFolder(t *testing.T) {
 		t.Fatalf("the task is for %q", d.Folder)
 	}
 	ds := []store.Dispatch{d}
-	name := strings.ReplaceAll(ds[0].Branch, "/", "-")
+	name := nerdr.TaskID(ds[0].Branch)
 	if body, err := os.ReadFile(filepath.Join(dir, name+".task.json")); err != nil || !strings.Contains(string(body), `"api"`) || !strings.Contains(string(body), ds[0].Branch) {
 		t.Fatalf("the task file: %s, %v", body, err)
 	}
@@ -120,7 +120,7 @@ func TestTasksToAFolder(t *testing.T) {
 	e.Approve(other.ID, "user", "", "")
 	e.Tick(ctx)
 	ds = []store.Dispatch{under(other.ID)}
-	os.WriteFile(filepath.Join(dir, strings.ReplaceAll(ds[0].Branch, "/", "-")+".status.json"), []byte(`{"state":"failed"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, nerdr.TaskID(ds[0].Branch)+".status.json"), []byte(`{"state":"failed"}`), 0o600)
 	e.HandleEvent(ctx, nerdr.Event{Event: "lost"})
 	if ds, _ = e.Store.Dispatches(other.ID); ds[0].State != store.DispatchClosed {
 		t.Fatalf("given up, the task is %s", ds[0].State)
@@ -128,7 +128,7 @@ func TestTasksToAFolder(t *testing.T) {
 	// And one given up before it was ever seen here as taken: that is
 	// its answer at once, not no answer after ten minutes.
 	e.Store.UpdateDispatch(ds[0].ID, store.DispatchUpdate{State: str(store.DispatchRequested)})
-	os.WriteFile(filepath.Join(dir, strings.ReplaceAll(ds[0].Branch, "/", "-")+".status.json"), []byte(`{"state":"failed","note":"could not build"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, nerdr.TaskID(ds[0].Branch)+".status.json"), []byte(`{"state":"failed","note":"could not build"}`), 0o600)
 	e.Tick(ctx)
 	if ds, _ = e.Store.Dispatches(other.ID); ds[0].State != store.DispatchFailed || !strings.Contains(ds[0].Error, "failed: could not build") {
 		t.Fatalf("given up before it was seen as taken, the task is %s: %s", ds[0].State, ds[0].Error)

@@ -135,6 +135,16 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 7px 20px;
 dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 11px 13px; overflow-x: auto; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 14px; }
 pre.before { color: var(--muted); margin-bottom: -15px; border-bottom-style: dashed; border-radius: 8px 8px 0 0; background: transparent; }
+/* a line of the log is a line here: a long one is scrolled to */
+pre.log { white-space: pre; overflow-wrap: normal; overflow: auto; max-height: 520px; tab-size: 4; }
+pre.log.before { max-height: 160px; }
+.l-bad { color: var(--bad); font-weight: 600; }
+.l-warn { color: var(--warn); font-weight: 600; }
+.l-place { color: var(--accent); font-weight: 600; }
+.l-key { color: var(--muted); font-weight: 600; }
+.l-num { color: var(--ok); }
+.l-lib { color: var(--faint); }
+details.raw { margin: -6px 0 16px; }
 pre.before + pre { border-radius: 0 0 8px 8px; }
 code { font: 12px var(--mono); background: var(--code); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; }
 
@@ -254,8 +264,14 @@ form.import { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wr
 form.import input[type=file] { font: inherit; font-size: 13px; max-width: 100%; }
 
 /* the triage page: what the agent works on */
-.tabs b.word { font-size: 16px; letter-spacing: 0; overflow-wrap: anywhere; }
-.tabs b small { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.tiles a { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+.tiles a:hover { border-color: var(--accent); text-decoration: none; }
+.tiles span { color: var(--muted); font-size: 12px; }
+.tiles b { font: 600 18px/1.35 var(--sans); font-variant-numeric: tabular-nums; }
+.tiles b.word { font-size: 16px; overflow-wrap: anywhere; }
+.tiles .zero b { color: var(--muted); }
+.tiles b small { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
 .working { display: flex; gap: 14px; align-items: center; }
 .working .sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
 .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex: none; animation: pulse 1.6s ease-out infinite; }
@@ -264,3 +280,31 @@ form.import input[type=file] { font: inherit; font-size: 13px; max-width: 100%; 
 
 ul.why { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
 ul.why li { margin: 2px 0; }
+
+/* what is wrong with a field, at the field */
+.field-error { color: var(--bad); font-size: 12.5px; font-weight: 500; line-height: 1.45; margin: 5px 0 0; flex-basis: 100%; }
+:is(input, select, textarea)[aria-invalid=true], .picker.invalid { border-color: var(--bad); }
+:is(input, select, textarea)[aria-invalid=true]:focus { box-shadow: 0 0 0 3px var(--bad-soft); }
+.field-note { color: var(--warn); font-size: 12.5px; font-weight: 500; line-height: 1.45; margin: 5px 0 0; }
+form[aria-busy=true] button { opacity: .6; cursor: progress; }
+
+/* choosing repositories */
+.picker { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 4px 6px; min-height: 36px; cursor: text;
+  border: 1px solid var(--line2); border-radius: 7px; background: var(--panel); }
+.picker:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.picker > input[type=text] { flex: 1 1 110px; width: auto; min-width: 0; min-height: 26px; padding: 2px 4px; border: none; box-shadow: none; background: none; outline: none; }
+.picker .chip { font-size: 12.5px; color: var(--ink); }
+.picker .chip.bad { color: var(--bad); }
+.picker .chip button { min-height: 0; padding: 0 2px; border: none; box-shadow: none; background: none; color: inherit; font-size: 14px; line-height: 1; }
+.picker ul { position: absolute; z-index: 20; top: calc(100% + 4px); left: -1px; right: -1px; max-height: 260px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
+  background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 8px 24px rgba(16, 20, 27, .18); }
+.picker li { padding: 7px 10px 7px 28px; border-radius: 5px; font-size: 13.5px; cursor: pointer; position: relative; }
+.picker li:hover, .picker li.active { background: var(--accent-soft); }
+.picker li[aria-selected=true]::before { content: "✓"; position: absolute; left: 10px; color: var(--accent); font-weight: 700; }
+.picker li.none { color: var(--muted); cursor: default; background: none; }
+.map-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.map-row > input { flex: 1 1 0; min-width: 0; }
+.map-row > .picker { flex: 2 1 0; min-width: 0; }
+.map-row > input.note { color: var(--muted); font-style: italic; }
+.map-row > button { padding: 7px 10px; }
+@media (max-width: 600px) { .map-row { flex-wrap: wrap; } .map-row > input, .map-row > .picker { flex-basis: 100%; } .map-row > span { display: none; } }

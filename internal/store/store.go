@@ -51,6 +51,7 @@ type Source struct {
 	Tenant       string
 	ServiceLabel string
 	Repo         string // the repositories its errors are fixed in when the logs and the map name none; comma separated
+	TriageGuide  string // how triage is to judge its errors, added to what the settings say
 	RepoLabel    string // the label of a log stream that names the repository (Loki)
 	RepoMap      string // lines of "service pattern = repo, repo": which repositories a service's errors are fixed in
 	MinLevel     string
@@ -89,6 +90,8 @@ type Incident struct {
 	AutoWould       bool // auto mode would have sent it (shadow mode)
 	MergedAt        int64
 	Repo            string // the repository the log's own labels named, when the source has a repo label
+	TriageRepo      string // the repository triage thinks it is to be fixed in, of those nerdr had then; "" when it named none
+	TriageBranch    string // what triage would call the branch of the fix, as it wrote it
 	DismissedAt     int64
 	Gen             int64 // goes up each time it is sent to triage anew: a verdict is for the time it was asked
 	Recent          int64 // how often it was seen the last 24 hours, by whole hours: this hour and the 23 before it
@@ -135,6 +138,7 @@ type Dispatch struct {
 	CreatedAt   int64
 	RequestedAt int64
 	Folder      string // the folder of the nerdr it was approved for; "" from before that was kept
+	Guessed     bool   // only triage named its repository, and no person has looked at it
 }
 
 type Store struct {
@@ -251,6 +255,10 @@ func Open(path string) (*Store, error) {
 		`sources ADD COLUMN down INTEGER NOT NULL DEFAULT 0`,
 		`sources ADD COLUMN auth_user TEXT NOT NULL DEFAULT ''`,
 		`sources ADD COLUMN max_behind_hours INTEGER NOT NULL DEFAULT 0`,
+		`incidents ADD COLUMN triage_repo TEXT NOT NULL DEFAULT ''`,
+		`sources ADD COLUMN triage_guide TEXT NOT NULL DEFAULT ''`,
+		`dispatches ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0`,
+		`incidents ADD COLUMN triage_branch TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(`ALTER TABLE ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
@@ -357,14 +365,14 @@ func (s *Store) SetSettings(values map[string]string) error {
 
 // ---- sources ----
 
-const sourceCols = `id,name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,cursor,last_poll_at,last_error,version,repo_label,repo_map,ignore,auth_user,max_behind_hours`
+const sourceCols = `id,name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,cursor,last_poll_at,last_error,version,repo_label,repo_map,ignore,auth_user,max_behind_hours,triage_guide`
 
 type scanner interface{ Scan(...any) error }
 
 func scanSource(r scanner) (Source, error) {
 	var x Source
 	err := r.Scan(&x.ID, &x.Name, &x.Kind, &x.URL, &x.Query, &x.TokenEnv, &x.Tenant, &x.ServiceLabel, &x.Repo, &x.MinLevel,
-		&x.PollSeconds, &x.Enabled, &x.Auto, &x.TaskTemplate, &x.Cursor, &x.LastPollAt, &x.LastError, &x.Version, &x.RepoLabel, &x.RepoMap, &x.Ignore, &x.User, &x.MaxBehindHours)
+		&x.PollSeconds, &x.Enabled, &x.Auto, &x.TaskTemplate, &x.Cursor, &x.LastPollAt, &x.LastError, &x.Version, &x.RepoLabel, &x.RepoMap, &x.Ignore, &x.User, &x.MaxBehindHours, &x.TriageGuide)
 	return x, err
 }
 
@@ -395,9 +403,9 @@ func (s *Store) Source(id int64) (Source, error) {
 // recorded after it.
 func (s *Store) SaveSource(x Source) (int64, error) {
 	if x.ID == 0 {
-		r, err := s.db.Exec(`INSERT INTO sources(name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,repo_label,repo_map,ignore,auth_user,max_behind_hours)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
-			x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap, x.Ignore, x.User, x.MaxBehindHours)
+		r, err := s.db.Exec(`INSERT INTO sources(name,kind,url,query,token_env,tenant,service_label,repo,min_level,poll_seconds,enabled,auto,task_template,repo_label,repo_map,ignore,auth_user,max_behind_hours,triage_guide)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
+			x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap, x.Ignore, x.User, x.MaxBehindHours, x.TriageGuide)
 		if err != nil {
 			return 0, err
 		}
@@ -418,9 +426,9 @@ func (s *Store) SaveSource(x Source) (int64, error) {
 	_, err = tx.Exec(`UPDATE sources SET version=version+1,
 		cursor=CASE WHEN kind=? AND url=? THEN cursor ELSE '' END,
 		last_poll_at=CASE WHEN last_error<>'' THEN 0 ELSE last_poll_at END,
-		name=?,kind=?,url=?,query=?,token_env=?,tenant=?,service_label=?,repo=?,min_level=?,poll_seconds=?,enabled=?,auto=?,task_template=?,repo_label=?,repo_map=?,ignore=?,auth_user=?,max_behind_hours=?,last_error=''
+		name=?,kind=?,url=?,query=?,token_env=?,tenant=?,service_label=?,repo=?,min_level=?,poll_seconds=?,enabled=?,auto=?,task_template=?,repo_label=?,repo_map=?,ignore=?,auth_user=?,max_behind_hours=?,triage_guide=?,last_error=''
 		WHERE id=?`, x.Kind, x.URL, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
-		x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap, x.Ignore, x.User, x.MaxBehindHours, x.ID)
+		x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap, x.Ignore, x.User, x.MaxBehindHours, x.TriageGuide, x.ID)
 	if err != nil {
 		return x.ID, err
 	}
@@ -550,14 +558,14 @@ func (s *Store) RecordPoll(src Source, occs []Occurrence, cursor *string, cooldo
 // ---- incidents ----
 
 const incidentCols = `i.id,i.source_id,coalesce(s.name,''),i.fingerprint,i.service,i.level,i.template,i.title,i.state,i.verdict,i.reason,
-	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,i.regression,i.auto_would,i.merged_at,i.repo,i.dismissed_at,i.gen,
-	(SELECT coalesce(sum(h.n),0) FROM incident_hours h WHERE h.incident_id=i.id AND h.hour>(CAST(strftime('%s','now') AS INTEGER)/3600-24)*3600 AND h.hour<=CAST(strftime('%s','now') AS INTEGER))`
+	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,i.regression,i.auto_would,i.merged_at,i.repo,i.triage_repo,i.triage_branch,i.dismissed_at,i.gen,
+	(SELECT coalesce(sum(h.n),0) FROM incident_hours h WHERE h.incident_id=i.id AND h.hour>(CAST(strftime('%s','now') AS INTEGER)/3600-24)*3600 AND h.hour<=CAST(strftime('%s','now') AS INTEGER)) AS recent`
 const incidentFrom = ` FROM incidents i LEFT JOIN sources s ON s.id=i.source_id `
 
 func scanIncident(r scanner) (Incident, error) {
 	var x Incident
 	err := r.Scan(&x.ID, &x.SourceID, &x.SourceName, &x.Fingerprint, &x.Service, &x.Level, &x.Template, &x.Title, &x.State, &x.Verdict,
-		&x.Reason, &x.SuggestedRuleID, &x.RuleID, &x.Count, &x.FirstSeen, &x.LastSeen, &x.Regression, &x.AutoWould, &x.MergedAt, &x.Repo, &x.DismissedAt, &x.Gen, &x.Recent)
+		&x.Reason, &x.SuggestedRuleID, &x.RuleID, &x.Count, &x.FirstSeen, &x.LastSeen, &x.Regression, &x.AutoWould, &x.MergedAt, &x.Repo, &x.TriageRepo, &x.TriageBranch, &x.DismissedAt, &x.Gen, &x.Recent)
 	return x, err
 }
 
@@ -704,7 +712,7 @@ func reopen(tx *sql.Tx, id, sourceID int64, fingerprint string) error {
 		_, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=? WHERE id=?`, StateSuppressed, ruleID, id)
 		return err
 	}
-	_, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=0, suggested_rule_id=0, auto_would=0, verdict='', title='', reason='', notified=0, gen=gen+1 WHERE id=?`, StateNew, id)
+	_, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=0, suggested_rule_id=0, auto_would=0, verdict='', title='', reason='', triage_repo='', triage_branch='', notified=0, gen=gen+1 WHERE id=?`, StateNew, id)
 	return err
 }
 
@@ -755,23 +763,24 @@ func (s *Store) Samples(incidentID int64) ([]Sample, error) {
 // Triaged stores triage's judgement of an incident still waiting for it,
 // as it waited when the judging began: gen is the incident's then. One
 // put away and taken back meanwhile waits anew, for a judgement of what
-// it is now.
-func (s *Store) Triaged(id, gen int64, state, verdict, title, reason string, suggestedRule int64) error {
+// it is now. repo is where triage would fix it, or "".
+func (s *Store) Triaged(id, gen int64, state, verdict, title, reason, repo, branch string, suggestedRule int64) error {
 	// A rule deleted, or run out, while the agent judged is not written
 	// back: the error then stays new, and is judged again without it.
-	_, err := s.db.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, suggested_rule_id=?, notified=0, held=0 WHERE id=? AND state=? AND gen=?
+	_, err := s.db.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, triage_repo=?, triage_branch=?, suggested_rule_id=?, notified=0, held=0 WHERE id=? AND state=? AND gen=?
 		AND (?=0 OR EXISTS(SELECT 1 FROM rules WHERE id=? AND (expires_at=0 OR expires_at>?)))`,
-		state, verdict, title, reason, suggestedRule, id, StateNew, gen, suggestedRule, suggestedRule, now())
+		state, verdict, title, reason, repo, branch, suggestedRule, id, StateNew, gen, suggestedRule, suggestedRule, now())
 	return err
 }
 
-// SetState moves an incident from one of the states in from.
+// SetState moves an incident from one of the states in from. Back to
+// triage, the repo it named before is forgotten: it is to be named anew.
 func (s *Store) SetState(id int64, to string, from ...string) error {
-	args := []any{to, id}
+	args := []any{to, to, StateNew, id}
 	for _, f := range from {
 		args = append(args, f)
 	}
-	r, err := s.db.Exec(`UPDATE incidents SET state=?, auto_would=0, gen=gen+1 WHERE id=? AND state IN (?`+strings.Repeat(",?", len(from)-1)+`)`, args...)
+	r, err := s.db.Exec(`UPDATE incidents SET state=?, auto_would=0, gen=gen+1, triage_repo=CASE WHEN ?=? THEN '' ELSE triage_repo END WHERE id=? AND state IN (?`+strings.Repeat(",?", len(from)-1)+`)`, args...)
 	if err != nil {
 		return err
 	}
@@ -811,6 +820,7 @@ func (s *Store) Reject(incidentID int64, reason string, allSources bool, expires
 // rule is made: the incident's fingerprint joins that one, which must be
 // one for its source or for all.
 func reject(tx *sql.Tx, incidentID int64, reason string, allSources bool, expiresAt, intoRule int64) (int64, error) {
+	reason = orNoReason(reason)
 	inc, err := scanIncident(tx.QueryRow(`SELECT `+incidentCols+incidentFrom+`WHERE i.id=?`, incidentID))
 	if err != nil {
 		return 0, err
@@ -992,11 +1002,23 @@ func (s *Store) SetRuleExpiry(id, expiresAt int64) error {
 	return err
 }
 
+// NoReason is the reason of a rule when none was given. It is read by the
+// triage agent too, and says no more than is known.
+const NoReason = "Not selected for fixing (no reason given)"
+
+func orNoReason(reason string) string {
+	if reason = strings.TrimSpace(reason); reason == "" {
+		return NoReason
+	}
+	return reason
+}
+
 // UpdateRule changes a rule's reason, and when it stops holding: 0 is
 // never, and with keepExpiry it is left as it is, read here with the
 // change. One that is in force after the change covers what waits of its
 // fingerprints again, as when it was made: it may have been expired.
 func (s *Store) UpdateRule(id int64, reason string, expiresAt int64, keepExpiry bool) error {
+	reason = orNoReason(reason)
 	return s.tx(func(tx *sql.Tx) error {
 		var scope, was int64
 		if err := tx.QueryRow(`SELECT source_id,expires_at FROM rules WHERE id=?`, id).Scan(&scope, &was); err != nil {
@@ -1093,7 +1115,7 @@ func rematch(tx *sql.Tx, incidents []held) error {
 		if other := matchRule(tx, h.sourceID, h.fingerprint); other != 0 {
 			_, err = tx.Exec(`UPDATE incidents SET rule_id=? WHERE id=?`, other, h.id)
 		} else {
-			_, err = tx.Exec(`UPDATE incidents SET state=?, rule_id=0, verdict='', reason='', gen=gen+1 WHERE id=?`, StateNew, h.id)
+			_, err = tx.Exec(`UPDATE incidents SET state=?, rule_id=0, verdict='', reason='', triage_repo='', gen=gen+1 WHERE id=?`, StateNew, h.id)
 		}
 		if err != nil {
 			return err
@@ -1114,7 +1136,7 @@ func unsuggest(tx *sql.Tx, where string, args ...any) error {
 		return col + `=CASE WHEN state IN ('` + StateProposed + `','` + StateNew + `') THEN ` + to + ` ELSE ` + col + ` END`
 	}
 	_, err := tx.Exec(`UPDATE incidents SET suggested_rule_id=0, auto_would=0, gen=gen+1, `+
-		back("verdict", "''")+`, `+back("title", "''")+`, `+back("reason", "''")+`, `+back("state", "'"+StateNew+"'")+`
+		back("verdict", "''")+`, `+back("title", "''")+`, `+back("reason", "''")+`, `+back("triage_repo", "''")+`, `+back("triage_branch", "''")+`, `+back("state", "'"+StateNew+"'")+`
 		WHERE suggested_rule_id IN (SELECT id FROM rules WHERE `+where+`)`, args...)
 	return err
 }
@@ -1139,7 +1161,7 @@ func releaseRules(tx *sql.Tx, where string, args ...any) error {
 
 // ---- dispatches ----
 
-const dispatchCols = `id,incident_id,attempt,branch,repo,agent,model,task,review,actor,state,tab_id,pr_url,pr_state,ci,agent_state,review_sent,error,created_at,requested_at,prs,folder`
+const dispatchCols = `id,incident_id,attempt,branch,repo,agent,model,task,review,actor,state,tab_id,pr_url,pr_state,ci,agent_state,review_sent,error,created_at,requested_at,prs,folder,guessed`
 
 // ErrBusy is a setting not changed for what is under way.
 var ErrBusy = errors.New("busy")
@@ -1244,7 +1266,7 @@ func (s *Store) ClearAutoWould(id int64) error {
 func scanDispatch(r scanner) (Dispatch, error) {
 	var x Dispatch
 	err := r.Scan(&x.ID, &x.IncidentID, &x.Attempt, &x.Branch, &x.Repo, &x.Agent, &x.Model, &x.Task, &x.Review, &x.Actor, &x.State,
-		&x.TabID, &x.PRURL, &x.PRState, &x.CI, &x.AgentState, &x.ReviewSent, &x.Error, &x.CreatedAt, &x.RequestedAt, &x.PRs, &x.Folder)
+		&x.TabID, &x.PRURL, &x.PRState, &x.CI, &x.AgentState, &x.ReviewSent, &x.Error, &x.CreatedAt, &x.RequestedAt, &x.PRs, &x.Folder, &x.Guessed)
 	return x, err
 }
 
@@ -1268,6 +1290,9 @@ type Auto struct {
 	// the task were worked out from: a source changed since is not sent
 	// from on what it was.
 	SourceVersion int64
+	// Gen is the incident's, as it was when they were: one judged anew
+	// since may be for another repository.
+	Gen int64
 }
 
 // settingTx reads a whole number setting in a transaction; def when it is not set.
@@ -1404,7 +1429,8 @@ var ErrAutoFull = errors.New("auto mode concurrency or hourly limit reached")
 
 // Approve queues an incident for nerdr: the incident becomes approved and
 // its dispatch pending in one transaction, so that a crash can neither
-// lose the approval nor send it twice. The branch name is fixed here.
+// lose the approval nor send it twice. The branch name
+// is fixed here, from what d.Branch calls it.
 //
 // With auto, it is auto mode that approves, and all it goes by is looked
 // at again here, in the transaction: between its choosing the incident
@@ -1432,13 +1458,17 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 				return err
 			}
 			if err := tx.QueryRow(`SELECT count(*) FROM incidents i WHERE i.id=? AND `+cond+`
-				AND (SELECT version FROM sources s WHERE s.id=i.source_id)=?`, incidentID, auto.SourceVersion).Scan(&ok); err != nil {
+				AND (SELECT version FROM sources s WHERE s.id=i.source_id)=? AND i.gen=?`, incidentID, auto.SourceVersion, auto.Gen).Scan(&ok); err != nil {
 				return err
 			}
 			if mode == "" {
 				mode = DefaultAutoMode
 			}
-			if mode != "on" || ok != 1 {
+			guesses, err := guessesAllowed(tx)
+			if err != nil {
+				return err
+			}
+			if mode != "on" || ok != 1 || (d.Guessed && !guesses) {
 				return ErrState
 			}
 			maxOpen, err := settingTx(tx, KeyAutoMaxOpen, auto.MaxOpen)
@@ -1461,9 +1491,9 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 		}
 		tx.QueryRow(`SELECT coalesce(max(attempt),0)+1 FROM dispatches WHERE incident_id=?`, incidentID).Scan(&d.Attempt)
 		d.IncidentID, d.State, d.CreatedAt = incidentID, DispatchPending, now()
-		d.Branch = fmt.Sprintf("logmaster/inc-%d-%d", incidentID, d.Attempt)
-		r, err := tx.Exec(`INSERT INTO dispatches(incident_id,attempt,branch,repo,agent,model,task,review,actor,state,created_at,folder) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-			d.IncidentID, d.Attempt, d.Branch, d.Repo, d.Agent, d.Model, d.Task, d.Review, d.Actor, d.State, d.CreatedAt, d.Folder)
+		d.Branch = BranchName(d.Branch, incidentID, d.Attempt, branchCode())
+		r, err := tx.Exec(`INSERT INTO dispatches(incident_id,attempt,branch,repo,agent,model,task,review,actor,state,created_at,folder,guessed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			d.IncidentID, d.Attempt, d.Branch, d.Repo, d.Agent, d.Model, d.Task, d.Review, d.Actor, d.State, d.CreatedAt, d.Folder, d.Guessed)
 		if err != nil {
 			return err
 		}
@@ -1574,14 +1604,28 @@ func (s *Store) Request(id int64, maxOpen, perHour int) error {
 var ErrRecalled = errors.New("error is no longer eligible for auto mode")
 
 // RecallAuto takes back what auto mode approved and nerdr has not yet
-// been asked for, when auto mode is no longer on or the error's source no
-// longer allows it: the errors wait for a person again.
+// been asked for, when auto mode is no longer on, the error's source no
+// longer allows it, or only triage named the repo and that is no longer
+// enough: the errors wait for a person again.
 func (s *Store) RecallAuto() error {
 	return s.tx(func(tx *sql.Tx) error {
 		_, err := recallAuto(tx, 0)
 		return err
 	})
 }
+
+// guessesAllowed says whether auto mode may send to a repo only triage named.
+func guessesAllowed(tx *sql.Tx) (bool, error) {
+	var v string
+	err := tx.QueryRow(`SELECT value FROM settings WHERE key=?`, KeyAutoGuessed).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return v == "1", err
+}
+
+// KeyAutoGuessed is the setting of it, "1" for yes.
+const KeyAutoGuessed = "auto_triage_repo"
 
 // recallAuto does RecallAuto for the dispatch id, or for all with id 0,
 // and says how many went back.
@@ -1597,7 +1641,11 @@ func recallAuto(tx *sql.Tx, id int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return recallWhere(tx, `(?=0 OR d.id=?) AND (?<>'on' OR NOT EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1) OR NOT (`+guard+`))`, id, id, mode)
+	guesses, err := guessesAllowed(tx)
+	if err != nil {
+		return 0, err
+	}
+	return recallWhere(tx, `(?=0 OR d.id=?) AND (?<>'on' OR (d.guessed=1 AND NOT ?) OR NOT EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1) OR NOT (`+guard+`))`, id, id, mode, guesses)
 }
 
 // recallWhere takes back the dispatches auto mode approved and nerdr has
@@ -1705,9 +1753,10 @@ func (s *Store) ClaimReview(id int64) bool {
 
 // ---- triage log ----
 
-func (s *Store) LogTriage(incidentID int64, model string, in, out int64, verdict, reason, errText string) {
-	s.db.Exec(`INSERT INTO triage_runs(incident_id,at,model,input_tokens,output_tokens,verdict,reason,error) VALUES(?,?,?,?,?,?,?,?)`,
+func (s *Store) LogTriage(incidentID int64, model string, in, out int64, verdict, reason, errText string) error {
+	_, err := s.db.Exec(`INSERT INTO triage_runs(incident_id,at,model,input_tokens,output_tokens,verdict,reason,error) VALUES(?,?,?,?,?,?,?,?)`,
 		incidentID, now(), model, in, out, verdict, reason, errText)
+	return err
 }
 
 // TriageRun is one run of the triage agent, as it was logged.
@@ -1742,11 +1791,18 @@ func (s *Store) TriageRuns(limit int) ([]TriageRun, error) {
 	return out, rows.Err()
 }
 
+// CountTriageRuns counts the runs from t on, those of its very second too, for a limit to be held: what cannot
+// be read is an error, and not none.
+func (s *Store) CountTriageRuns(t time.Time) (runs int, err error) {
+	err = s.db.QueryRow(`SELECT (SELECT count(*) FROM triage_runs WHERE at>=?1) + (SELECT count(*) FROM spent WHERE kind=?2 AND at>=?1)`, t.Unix(), spentTriage).Scan(&runs)
+	return runs, err
+}
+
 // TriageStats gives the runs and tokens used since t, and the last error with its time.
 func (s *Store) TriageStats(t time.Time) (runs int, in, out int64, lastErr string, lastErrAt int64) {
-	s.db.QueryRow(`SELECT count(*), coalesce(sum(input_tokens),0), coalesce(sum(output_tokens),0) FROM triage_runs WHERE at>?`, t.Unix()).Scan(&runs, &in, &out)
+	s.db.QueryRow(`SELECT count(*), coalesce(sum(input_tokens),0), coalesce(sum(output_tokens),0) FROM triage_runs WHERE at>=?`, t.Unix()).Scan(&runs, &in, &out)
 	var gone int
-	s.db.QueryRow(`SELECT count(*) FROM spent WHERE kind=? AND at>?`, spentTriage, t.Unix()).Scan(&gone)
+	s.db.QueryRow(`SELECT count(*) FROM spent WHERE kind=? AND at>=?`, spentTriage, t.Unix()).Scan(&gone)
 	runs += gone
 	s.db.QueryRow(`SELECT error, at FROM triage_runs WHERE id=(SELECT max(id) FROM triage_runs) AND error<>''`).Scan(&lastErr, &lastErrAt)
 	return
@@ -1792,7 +1848,7 @@ func (s *Store) Find(f Filter, limit, offset int) (out []Incident, total int, er
 	case "count":
 		order = `i.count DESC`
 	case "recent":
-		order = `23 DESC, i.last_seen DESC` // the column of Recent
+		order = `recent DESC, i.last_seen DESC`
 	case "first":
 		order = `i.first_seen DESC`
 	}

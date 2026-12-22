@@ -76,6 +76,11 @@ type Client struct {
 	queue []Event
 	wake  chan struct{}
 
+	// tried is closed when the first try at connecting has gone well or
+	// failed: until then the status says nothing about nerdr.
+	tried   chan struct{}
+	triedDo sync.Once
+
 	mu sync.Mutex
 	// out takes the requests of the connection there is, a line each, to
 	// its writer; gone is closed when that connection is. Both are nil
@@ -101,7 +106,7 @@ func (e *AnswerError) Error() string { return e.Text }
 
 // New makes a client for the nerdr running for folder. Run connects it.
 func New(bin, folder string) *Client {
-	return &Client{bin: bin, folder: folder, events: make(chan Event), wake: make(chan struct{}, 1), waiting: map[int]chan answer{}, status: "not connected yet"}
+	return &Client{bin: bin, folder: folder, events: make(chan Event), wake: make(chan struct{}, 1), tried: make(chan struct{}), waiting: map[int]chan answer{}, status: "not connected yet"}
 }
 
 // Events gives what nerdr tells us. It must be read.
@@ -113,6 +118,11 @@ func (c *Client) Status() (connected bool, why string) {
 	defer c.mu.Unlock()
 	return c.status == "", c.status
 }
+
+// Tried is closed once the first try at connecting has gone well or failed.
+func (c *Client) Tried() <-chan struct{} { return c.tried }
+
+func (c *Client) setTried() { c.triedDo.Do(func() { close(c.tried) }) }
 
 // maxQueue is how many events may wait for the reader.
 const maxQueue = 1024
@@ -176,6 +186,7 @@ func (c *Client) Run(ctx context.Context) {
 			delete(c.waiting, id)
 		}
 		c.mu.Unlock()
+		c.setTried()
 		select {
 		case <-ctx.Done():
 		case <-time.After(15 * time.Second):
@@ -256,6 +267,7 @@ func (c *Client) session(ctx context.Context) error {
 	c.mu.Lock()
 	c.out, c.gone, c.status = out, gone, ""
 	c.mu.Unlock()
+	c.setTried()
 
 	// Read in the background: subscribing below needs its answer read.
 	done := make(chan error, 1)

@@ -45,10 +45,12 @@ const (
 	KeyTriageEnabled = "triage_enabled"     // "1" or "0"
 	KeyTriageAgent   = "triage_agent"       // claude or codex: the command that judges
 	KeyTriageModel   = "triage_model"       // "" is the agent's own
+	KeyTriageGuide   = "triage_guide"       // what the agent is told on how to judge the logs, besides what it always is
 	KeyTriageDaily   = "triage_daily_cap"
 	KeyCooldownHours = "cooldown_hours"      // after a merge, how long the error may still occur before it is a regression
 	KeyAutoMinLevel  = store.KeyAutoMinLevel // the lowest level auto mode takes
 	KeyAutoMinCount  = store.KeyAutoMinCount // and how often an error must have been seen
+	KeyAutoGuessed   = store.KeyAutoGuessed  // "1": auto mode also sends to a repo that only triage named
 	KeyRetainDays    = "retain_days"         // errors done with are deleted this long after they were last seen; 0: never
 	KeyNotifyURL     = "notify_url"          // where notices are posted; "": nowhere
 	KeyNerdrFolder   = "nerdr_folder"        // the folder nerdr runs for, when the program was started with none
@@ -134,6 +136,14 @@ func (e *Engine) receiver(get func(key string) string) string {
 	return ExpandHome(strings.TrimSpace(get(KeyNerdrFolder)))
 }
 
+// UsesNerdr says whether nerdr itself is set up as what takes the tasks,
+// and not nothing, nor a folder of task files. Only then is there anyone
+// to say which repos there are, and only then is a repo found by them:
+// by the service's name, or by the triage agent choosing among them.
+func (e *Engine) UsesNerdr() bool {
+	return e.NerdrSet() && !strings.HasPrefix(e.folderNow(), nerdr.FilesPrefix)
+}
+
 // ReceiverName says what takes the tasks, for a page: "nerdr", or "task
 // folder".
 func (e *Engine) ReceiverName() string {
@@ -193,15 +203,17 @@ type Engine struct {
 
 	groupMu sync.Mutex
 
-	reposMu sync.Mutex
-	reposOf string    // the folder of nerdr's the repos are of
-	repos   []string  // the repos nerdr knows, as last asked
-	reposAt time.Time // when
+	reposMu   sync.Mutex
+	reposOf   string    // the folder of nerdr's the repos are of
+	repos     []string  // the repos nerdr knows, as last asked
+	reposSaid bool      // nerdr has said which it has, if only that there are none
+	reposAt   time.Time // when
 
 	mu           sync.Mutex
 	polling      map[int64]bool
 	triageAfter  time.Time                 // triage rests until then, after errors in a row
 	triageNow    *TriageWork               // the error the agent is judging now
+	unlogged     []func() error            // runs of triage that could not be written down yet
 	keyIn        map[int64]map[string]bool // source → stream → it is in the middle of logging a private key
 	triageFails  int                       // failures in a row, over the rounds
 	lastNotice   string
@@ -306,7 +318,7 @@ func (e *Engine) tidy() {
 				}
 				sources[inc.SourceID] = src
 			}
-			if repos, _ := e.ReposFor(inc, src); len(repos) == 0 {
+			if len(e.autoRepos(inc, src)) == 0 {
 				if err := e.Store.NoticeWaitingError(inc.ID); err != nil {
 					e.Log.Error("queue notice", "err", err)
 				}
@@ -557,9 +569,7 @@ func (e *Engine) groupFrom(src store.Source, entries []logs.Entry, keyIn map[str
 		if !en.Time.Before(latest[fp]) {
 			latest[fp] = en.Time
 			g.Sample, g.Context = en.Line, lead
-			if len(g.Sample) > maxSample {
-				g.Sample = g.Sample[:maxSample] + "\n… (cut)"
-			}
+			g.Sample = shorten(g.Sample)
 		}
 		g.First, g.Last = min(g.First, ts), max(g.Last, ts)
 	}
@@ -568,6 +578,17 @@ func (e *Engine) groupFrom(src store.Source, entries []logs.Entry, keyIn map[str
 		out = append(out, *groups[fp])
 	}
 	return out
+}
+
+// shorten cuts a sample that is too long in its middle: what went wrong is
+// said where it starts, or, under what other errors wrapped it in, where
+// it ends (the last "Caused by" of Java, the last line of Python).
+func shorten(s string) string {
+	if len(s) <= maxSample {
+		return s
+	}
+	const end = maxSample * 2 / 5
+	return strings.ToValidUTF8(s[:maxSample-end], "") + "\n… (cut)\n" + strings.ToValidUTF8(s[len(s)-end:], "")
 }
 
 var (
@@ -945,14 +966,14 @@ func (e *Engine) Try(ctx context.Context, src store.Source) (Preview, error) {
 	p.Read, p.Cut = len(entries), cut
 	// Whether nerdr answered is what counts: that it knows no repo at
 	// all is an answer, and then it knows none of these either.
-	known, err := e.repoNames(ctx)
-	asked := err == nil && e.NerdrSet()
+	// One answer is gone by for all of the groups.
+	known, said := e.reposNow(ctx)
 	for _, o := range e.groupFrom(src, entries, map[string]bool{}) {
 		p.Passed += int(o.Count)
-		repos, from := e.ReposFor(store.Incident{Service: o.Service, Repo: o.Repo}, src)
+		repos, from := reposAmong(store.Incident{Service: o.Service, Repo: o.Repo}, src, func() []string { return known })
 		g := PreviewGroup{Service: o.Service, Level: o.Level, Template: o.Template, Count: o.Count, Repos: strings.Join(repos, ", "), From: from}
 		for _, r := range repos {
-			if asked && !slices.Contains(known, r) {
+			if said && !slices.Contains(known, r) {
 				g.Unknown = append(g.Unknown, r)
 			}
 		}
@@ -1132,7 +1153,7 @@ func (e *Engine) triagePending(ctx context.Context) {
 	if !on {
 		// With no triage every new error goes to a person.
 		for _, inc := range incs {
-			e.Store.Triaged(inc.ID, inc.Gen, store.StateProposed, "untriaged", "", "Untriaged: "+why+".", 0)
+			e.Store.Triaged(inc.ID, inc.Gen, store.StateProposed, "untriaged", "", "Untriaged: "+why+".", "", "", 0)
 		}
 		return
 	}
@@ -1142,8 +1163,6 @@ func (e *Engine) triagePending(ctx context.Context) {
 	if resting {
 		return
 	}
-	y, m, d := time.Now().Date()
-	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 	// Those the agent has not failed on go first, so that the ones it
 	// fails on every time never stand in the way of the rest: the queue
 	// is read on, page by page, until a round's worth of them is found.
@@ -1186,10 +1205,13 @@ func (e *Engine) triagePending(ctx context.Context) {
 		if err != nil || inc.State != store.StateNew {
 			continue
 		}
-		if runs, _, _, _, _ := e.Store.TriageStats(midnight); runs >= e.Store.SettingInt(KeyTriageDaily, 200) {
+		if e.triageSpent() {
 			return // the day's budget is spent: they wait, visible as not yet judged
 		}
 		err = e.triageOne(ctx, inc)
+		if errors.Is(err, errNotRun) {
+			continue // neither judged nor failed on
+		}
 		if err == nil {
 			e.Store.ClearTriageWait(inc.ID)
 			e.mu.Lock()
@@ -1235,6 +1257,28 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 	in := triage.Input{Source: inc.SourceName, Service: inc.Service, Level: inc.Level, Template: inc.Template, Sample: sample, Context: before, Count: inc.Count,
 		Seen:  "first " + fmtTime(inc.FirstSeen) + ", last " + fmtTime(inc.LastSeen),
 		Rules: nearestRules(rules, inc.Template)}
+	// The user's word on how to judge: that for all sources, then that
+	// for this one. And where nothing says which repo it is to be fixed
+	// in, the agent chooses among those nerdr has.
+	src, srcErr := e.Store.Source(inc.SourceID)
+	reposOf := "" // the folder of the nerdr in.Repos are of
+	choose := func() {
+		in.Repos, reposOf = nil, e.folderNow()
+		if srcErr != nil {
+			return
+		}
+		e.AwaitReceiver(ctx) // just started, or changed, nerdr is not reached yet
+		blank := inc
+		blank.TriageRepo = "" // what triage said before is no answer
+		known, said := e.reposNow(ctx)
+		if repos, _ := reposAmong(blank, src, func() []string { return known }); len(repos) == 0 && said && e.folderNow() == reposOf {
+			in.Repos = known
+		}
+	}
+	choose()
+	if srcErr == nil {
+		in.Guide = strings.TrimSpace(e.Store.Setting(KeyTriageGuide, "") + "\n\n" + src.TriageGuide)
+	}
 	agent := e.Store.Setting(KeyTriageAgent, triage.DefaultAgent)
 	model := e.Store.Setting(KeyTriageModel, "")
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -1248,17 +1292,113 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 		e.triageNow = nil
 		e.mu.Unlock()
 	}()
-	res, err := e.Triager.Triage(ctx, agent, model, in)
+	// Each run is written down as it ends: the day's limit counts them.
+	run := func() (triage.Result, error) {
+		res, err := e.Triager.Triage(ctx, agent, model, in)
+		if err != nil {
+			why := err.Error()
+			e.logTriage(func() error { return e.Store.LogTriage(inc.ID, used, res.In, res.Out, "", "", why) })
+			return res, err
+		}
+		e.logTriage(func() error {
+			return e.Store.LogTriage(inc.ID, used, res.In, res.Out, res.Verdict, res.Reason, "")
+		})
+		return res, nil
+	}
+	// Nerdr may have been waited for: what let the agent be run on this
+	// error is asked again, right before anything of it is sent.
+	if !e.mayTriage(inc) {
+		return errNotRun
+	}
+	res, err := run()
 	if err != nil {
-		e.Store.LogTriage(inc.ID, used, res.In, res.Out, "", "", err.Error())
 		return err
 	}
-	e.Store.LogTriage(inc.ID, used, res.In, res.Out, res.Verdict, res.Reason, "")
+	// An answer not of the form asked for is asked for once more, if the
+	// agent may still be run. Else, or when that fails, the first stands:
+	// the agent did answer, if badly, and a person is to look at it.
+	// It is asked with the repos of what takes the tasks now: that may have
+	// been changed while the first run was on.
+	if res.Invalid && e.folderNow() != reposOf {
+		choose()
+	}
+	if res.Invalid && e.mayTriage(inc) {
+		in.Again = true
+		if again, err := run(); err == nil {
+			res = again
+		} else {
+			e.Log.Warn("triage: second try after an invalid answer", "incident", inc.ID, "err", err)
+		}
+	}
 	state := store.StateProposed
 	if res.RuleID == 0 && (res.Verdict == triage.Operational || res.Verdict == triage.NotAnError) {
 		state = store.StateOther
 	}
-	return e.Store.Triaged(inc.ID, inc.Gen, state, res.Verdict, res.Title, res.Reason, res.RuleID)
+	return e.Store.Triaged(inc.ID, inc.Gen, state, res.Verdict, res.Title, res.Reason, res.Repo, res.Branch, res.RuleID)
+}
+
+// errNotRun is triageOne's when the agent may no longer be run on the error.
+var errNotRun = errors.New("the agent may no longer be run on this error")
+
+// mayTriage says whether the agent may be run now on inc, as it was read:
+// triage is on, the day's limit is not reached, and inc still waits for
+// the judgement that was begun. What cannot be read is a no.
+func (e *Engine) mayTriage(inc store.Incident) bool {
+	if on, _, err := e.triageOn(); err != nil || !on || e.triageSpent() {
+		return false
+	}
+	now, err := e.Store.Incident(inc.ID)
+	return err == nil && now.State == store.StateNew && now.Gen == inc.Gen
+}
+
+// triageSpent says whether the day's limit of runs is reached, or may be:
+// with the runs or the limit not to be read, or a run not to be written
+// down, no more are made until they can.
+func (e *Engine) triageSpent() bool {
+	if err := e.logUnlogged(); err != nil {
+		e.Log.Warn("triage: a run could not be written down; no more until it can", "err", err)
+		return true
+	}
+	y, m, d := time.Now().Date()
+	runs, err := e.Store.CountTriageRuns(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
+	if err != nil {
+		e.Log.Warn("triage: today's runs could not be counted; no more until they can", "err", err)
+		return true
+	}
+	text, err := e.Store.SettingStrict(KeyTriageDaily, "200")
+	if err != nil {
+		e.Log.Warn("triage: the daily limit could not be read; no runs until it can", "err", err)
+		return true
+	}
+	limit, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil {
+		e.Log.Warn("triage: the daily limit is no number; no runs until it is", "err", err)
+		return true
+	}
+	return runs >= limit
+}
+
+// logTriage writes a run down, or keeps it to be written later.
+func (e *Engine) logTriage(write func() error) {
+	e.mu.Lock()
+	e.unlogged = append(e.unlogged, write)
+	e.mu.Unlock()
+	if err := e.logUnlogged(); err != nil {
+		e.Log.Error("triage: the run could not be written down", "err", err)
+	}
+}
+
+// logUnlogged writes down the runs that are not yet, in their order.
+func (e *Engine) logUnlogged() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for len(e.unlogged) > 0 {
+		if err := e.unlogged[0](); err != nil {
+			return err
+		}
+		e.unlogged = e.unlogged[1:]
+	}
+	return nil
 }
 
 // nearestRules picks the rules whose message shares most words with
@@ -1355,6 +1495,18 @@ func glob(pat, text string) bool {
 	return strings.HasSuffix(text, parts[len(parts)-1])
 }
 
+// MapRepos gives the repositories a repo map names; none for one that
+// cannot be read.
+func MapRepos(text string) (repos []string) {
+	_, lists, _ := repoMap(text)
+	return slices.Concat(lists...)
+}
+
+// RepoError is an approval refused for the repositories it was to be for.
+type RepoError struct{ Text string }
+
+func (e *RepoError) Error() string { return e.Text }
+
 // CheckRepoMap says what is wrong with a repo map, if anything.
 func CheckRepoMap(text string) error {
 	_, _, err := repoMap(text)
@@ -1382,17 +1534,44 @@ func ReposFor(inc store.Incident, src store.Source) (repos []string, from string
 	return nil, ""
 }
 
-// ReposFor is ReposFor with one more place to find a repo, when nothing
-// the source says names any: the service's own name, where nerdr knows a
-// repo by just that name. A service is often named as its repo is, and
-// its name is a label of the log stream or the source's own, never text
-// of a log line.
+// fromTriage is where ReposFor has a repo from when triage named it.
+const fromTriage = "triage agent"
+
+// autoRepos is ReposFor as auto mode goes by it: a repo that only triage
+// named counts when the settings say so: triage read it out of log text,
+// which others may write. And none count when nerdr says it lacks one of
+// them: it would refuse the task.
+func (e *Engine) autoRepos(inc store.Incident, src store.Source) []string {
+	repos, from := e.ReposFor(inc, src)
+	if from == fromTriage && e.Store.Setting(KeyAutoGuessed, "0") != "1" {
+		return nil
+	}
+	if known, said := e.lastRepos(); said && missingRepo(repos, known) != "" {
+		return nil
+	}
+	return repos
+}
+
+// ReposFor is ReposFor with two more places to find a repo, when nothing
+// the source says names any. First the service's own name, where nerdr
+// knows a repo by just that name: a service is often named as its repo
+// is, and its name is a label of the log stream or the source's own,
+// never text of a log line. Last what triage chose, while nerdr has a
+// repo of that name.
 func (e *Engine) ReposFor(inc store.Incident, src store.Source) (repos []string, from string) {
-	if repos, from = ReposFor(inc, src); len(repos) > 0 || !reRepo.MatchString(inc.Service) {
+	return reposAmong(inc, src, e.knownRepos)
+}
+
+// reposAmong is ReposFor by the repos known gives as those nerdr has.
+func reposAmong(inc store.Incident, src store.Source, known func() []string) (repos []string, from string) {
+	if repos, from = ReposFor(inc, src); len(repos) > 0 {
 		return repos, from
 	}
-	if slices.Contains(e.knownRepos(), inc.Service) {
+	if reRepo.MatchString(inc.Service) && slices.Contains(known(), inc.Service) {
 		return []string{inc.Service}, "service name (matched in nerdr)"
+	}
+	if reRepo.MatchString(inc.TriageRepo) && slices.Contains(known(), inc.TriageRepo) {
+		return []string{inc.TriageRepo}, fromTriage
 	}
 	return nil, ""
 }
@@ -1400,26 +1579,57 @@ func (e *Engine) ReposFor(inc store.Incident, src store.Source) (repos []string,
 // knownRepos gives the repos nerdr knows, asked for at most once a
 // minute: it is read for every error that names no repo.
 func (e *Engine) knownRepos() []string {
+	repos, _ := e.lastRepos()
+	return repos
+}
+
+// lastRepos is knownRepos, and says whether nerdr has said which it has:
+// none is an answer too.
+func (e *Engine) lastRepos() (repos []string, said bool) {
 	e.reposMu.Lock()
 	defer e.reposMu.Unlock()
-	// They are those of the nerdr reached now: another folder's are not
-	// kept, not for the minute and not when the new one cannot be asked.
-	folder := ""
-	if f, ok := e.Nerdr.(interface{ Folder() string }); ok {
-		folder = f.Folder()
-	}
-	if folder != e.reposOf {
-		e.repos, e.reposOf, e.reposAt = nil, folder, time.Time{}
-	}
+	e.reposOfFolder()
 	if time.Since(e.reposAt) > time.Minute {
-		// An answer with none is an answer: there are none. Only when
-		// nerdr could not be asked does what it said last stand.
+		// Only when nerdr could not be asked does what it said last stand.
 		if repos, err := e.repoNames(context.Background()); err == nil {
-			e.repos = repos
+			e.repos, e.reposSaid = repos, e.UsesNerdr()
 		}
 		e.reposAt = time.Now()
 	}
-	return e.repos
+	return e.repos, e.reposSaid
+}
+
+// reposOfFolder forgets the repos kept when they are of another nerdr
+// than the one reached now, whether or not the new one can be asked.
+// reposMu is held.
+func (e *Engine) reposOfFolder() {
+	if folder := e.folderNow(); folder != e.reposOf {
+		e.repos, e.reposSaid, e.reposOf, e.reposAt = nil, false, folder, time.Time{}
+	}
+}
+
+// reposNow is Repos, with what nerdr said last where it does not answer:
+// one list to go by for all that is worked out from it together.
+func (e *Engine) reposNow(ctx context.Context) (known []string, said bool) {
+	if known, said = e.Repos(ctx); said {
+		return known, true
+	}
+	// Not asked once more: an answer to that would be one to go by, and
+	// not what stands in for none.
+	e.reposMu.Lock()
+	defer e.reposMu.Unlock()
+	e.reposOfFolder()
+	return e.repos, false
+}
+
+// missingRepo gives the first of repos that is not among known, or "".
+func missingRepo(repos, known []string) string {
+	for _, r := range repos {
+		if !slices.Contains(known, r) {
+			return r
+		}
+	}
+	return ""
 }
 
 func fmtTime(ts int64) string { return time.Unix(ts, 0).Format("2006-01-02 15:04") }
@@ -1431,12 +1641,17 @@ func fmtTime(ts int64) string { return time.Unix(ts, 0).Format("2006-01-02 15:04
 // The service name is such text when it is not a plain name: then the
 // template gets a pointer to the block, where the name always stands.
 func (e *Engine) BuildTask(inc store.Incident, src store.Source) string {
+	repos, _ := e.ReposFor(inc, src)
+	return e.buildTask(inc, src, repos)
+}
+
+// buildTask is BuildTask for the repos the task is to go to.
+func (e *Engine) buildTask(inc store.Incident, src store.Source, repos []string) string {
 	tmpl := src.TaskTemplate
 	if strings.TrimSpace(tmpl) == "" {
 		tmpl = e.Store.Setting(KeyTaskTemplate, DefaultTaskTemplate)
 	}
 	oneWord := func(s string) string { return strings.Join(strings.Fields(s), " ") }
-	repos, _ := e.ReposFor(inc, src)
 	service := inc.Service
 	if !rePlainName.MatchString(service) {
 		service = "see the log data below"
@@ -1521,19 +1736,32 @@ func (e *Engine) Approve(incidentID int64, actor, task, repos string) error {
 var ErrFolderChanged = errors.New("the task receiver changed since this page loaded; reload and verify the target repos")
 
 // ApproveFor is Approve by one who saw the repos of the nerdr of folder:
-// when another is reached now, nothing is approved.
-func (e *Engine) ApproveFor(incidentID int64, actor, task, repos, folder string) error {
-	return e.approveIn(incidentID, actor, task, repos, nil, &folder)
+// when another is reached now, nothing is approved. branch is what they
+// would call the branch, or "" for BranchFor's.
+func (e *Engine) ApproveFor(incidentID int64, actor, task, repos, branch, folder string) error {
+	return e.approveIn(incidentID, actor, task, repos, branch, nil, &folder)
+}
+
+// BranchFor is what the branch of a fix of inc is called when nobody says
+// otherwise, its number not with it: as triage would, or after its title,
+// or after what was logged.
+func BranchFor(inc store.Incident) string {
+	for _, text := range []string{inc.TriageBranch, inc.Title, inc.Template} {
+		if s := store.Slug(text); s != "" {
+			return s
+		}
+	}
+	return "fix-error"
 }
 
 func (e *Engine) approve(incidentID int64, actor, task, asked string, auto *store.Auto) error {
-	return e.approveIn(incidentID, actor, task, asked, auto, nil)
+	return e.approveIn(incidentID, actor, task, asked, "", auto, nil)
 }
 
 // approveIn approves with the folder of nerdr's held still: the repos
 // are found, the task built and the approval stored for one and the same
 // nerdr, and saw, when given, is the folder the approver saw.
-func (e *Engine) approveIn(incidentID int64, actor, task, asked string, auto *store.Auto, saw *string) error {
+func (e *Engine) approveIn(incidentID int64, actor, task, asked, branch string, auto *store.Auto, saw *string) error {
 	e.nerdrMu.Lock()
 	defer e.nerdrMu.Unlock()
 	folder := e.folderNow()
@@ -1553,24 +1781,43 @@ func (e *Engine) approveIn(incidentID int64, actor, task, asked string, auto *st
 	}
 	repos, err := SplitRepos(asked)
 	if err != nil {
-		return err
+		return &RepoError{err.Error()}
+	}
+	// Which repos nerdr has is asked now, not a minute ago, and that one
+	// answer is gone by for all of it: which repo comes first, whether it
+	// is there, and what the task says.
+	known, said := e.reposNow(context.Background())
+	guessed := false
+	if len(repos) == 0 {
+		var from string
+		repos, from = reposAmong(inc, src, func() []string { return known })
+		if guessed = auto != nil && from == fromTriage; guessed && e.Store.Setting(KeyAutoGuessed, "0") != "1" {
+			repos = nil
+		}
+	}
+	// All of them are to be there, whoever named them: nerdr would only
+	// refuse the task later.
+	if said {
+		if gone := missingRepo(repos, known); gone != "" {
+			return &RepoError{fmt.Sprintf("nerdr has no repo named %q; choose one it has", gone)}
+		}
 	}
 	if len(repos) == 0 {
-		repos, _ = e.ReposFor(inc, src)
-	}
-	if len(repos) == 0 {
-		return fmt.Errorf("no repo configured for this error; enter one here or set a repo label, repo map, or default repo on source %q", src.Name)
+		return &RepoError{fmt.Sprintf("no repo configured for this error; enter one here or set a repo label, repo map, or default repo on source %q", src.Name)}
 	}
 	if auto != nil {
 		with := *auto
-		with.SourceVersion = src.Version
+		with.SourceVersion, with.Gen = src.Version, inc.Gen
 		auto = &with
 	}
 	if strings.TrimSpace(task) == "" {
-		task = e.BuildTask(inc, src)
+		task = e.buildTask(inc, src, repos)
 	}
-	_, err = e.Store.Approve(incidentID, store.Dispatch{
-		Repo: strings.Join(repos, ","), Task: task, Actor: actor, Folder: folder,
+	if store.Slug(branch) == "" {
+		branch = BranchFor(inc)
+	}
+	_, err = e.Store.Approve(incidentID, store.Dispatch{Branch: branch,
+		Repo: strings.Join(repos, ","), Task: task, Actor: actor, Folder: folder, Guessed: guessed,
 		Agent:  e.Store.Setting(KeyNerdrAgent, ""),
 		Model:  e.Store.Setting(KeyNerdrModel, ""),
 		Review: e.Store.Setting(KeyNerdrReview, "0") == "1",
@@ -1636,7 +1883,7 @@ func (e *Engine) unmarkNoRepo() {
 			}
 			sources[inc.SourceID] = src
 		}
-		if repos, _ := e.ReposFor(inc, src); len(repos) == 0 {
+		if len(e.autoRepos(inc, src)) == 0 {
 			if err := e.Store.ClearAutoWould(inc.ID); err != nil {
 				e.Log.Error("auto mode: unmark", "err", err)
 			}
@@ -1655,7 +1902,7 @@ func (e *Engine) autoSendPage(mode string, incs []store.Incident, limits *store.
 		src, err := e.Store.Source(inc.SourceID)
 		if err != nil {
 			continue
-		} else if repos, _ := e.ReposFor(inc, src); len(repos) == 0 {
+		} else if len(e.autoRepos(inc, src)) == 0 {
 			continue // a person is told of it: see tidy
 		}
 		if mode == "shadow" {
@@ -1815,7 +2062,7 @@ func unreadable(tabs []nerdr.Tab, branch string) bool {
 // applyTabs brings the dispatches up to date with tabs: a dispatch whose
 // branch a tab has, in the dispatch's repository, is open, with the tab's
 // pull request and CI; merged, it is done. The repository counts too: the
-// branch names are ours, numbered by incident, and say nothing of where.
+// branch names have the number of the incident, and say nothing of where.
 // It says whether any dispatch found its tab.
 func (e *Engine) applyTabs(tabs []nerdr.Tab, ds []store.Dispatch) (found bool) {
 	for _, d := range ds {
@@ -1939,10 +2186,14 @@ type Seen struct {
 	Repos   []string
 	From    string
 	Known   []string // the repos the receiver knows, when it says
+	Said    bool     // it says, if only that there are none
 	Folder  string   // the receiver, as tasks are bound to it
 	To      string   // its name: "nerdr" or "task folder"
 	CanSend bool     // there is one
 	Task    string   // the task as it would be sent
+	// TaskFor is the task with RepoMark wherever its template has the
+	// repos, for a page to write it for others; "" when it has them nowhere.
+	TaskFor, RepoMark string
 }
 
 // ReposSeen gives what a page shows of where an error would be sent,
@@ -1951,12 +2202,24 @@ type Seen struct {
 func (e *Engine) ReposSeen(ctx context.Context, inc store.Incident, src store.Source) Seen {
 	e.nerdrMu.Lock()
 	defer e.nerdrMu.Unlock()
-	s := Seen{Folder: e.folderNow(), To: "nerdr", CanSend: e.NerdrSet(), Task: e.BuildTask(inc, src)}
+	s := Seen{Folder: e.folderNow(), To: "nerdr", CanSend: e.NerdrSet()}
 	if strings.HasPrefix(s.Folder, nerdr.FilesPrefix) {
 		s.To = "task folder"
 	}
-	s.Repos, s.From = e.ReposFor(inc, src)
-	s.Known = e.Repos(ctx)
+	known, said := e.reposNow(ctx)
+	if s.Said = said; said {
+		s.Known = known
+	}
+	s.Repos, s.From = reposAmong(inc, src, func() []string { return known })
+	// The mark is random: nothing in the logs is taken for it.
+	nonce := make([]byte, 8)
+	rand.Read(nonce)
+	mark := "REPOS-" + hex.EncodeToString(nonce)
+	task := e.buildTask(inc, src, []string{mark})
+	if strings.Contains(task, mark) {
+		s.TaskFor, s.RepoMark = task, mark
+	}
+	s.Task = strings.ReplaceAll(task, mark, strings.Join(s.Repos, ", "))
 	return s
 }
 
@@ -2008,6 +2271,17 @@ func (e *Engine) SaveSettings(values map[string]string) error {
 	}
 	e.ApplyNerdrFolder()
 	return nil
+}
+
+// AwaitReceiver waits, for a short while at most, until it is known
+// whether what takes the tasks can be reached. A page shown right after
+// the folder was changed would else say that it cannot.
+func (e *Engine) AwaitReceiver(ctx context.Context) {
+	if s, ok := e.Nerdr.(interface{ AwaitTried(context.Context) }); ok {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		s.AwaitTried(ctx)
+	}
 }
 
 // applyAgent takes the state of an agent of the tab tabID, from an event
@@ -2097,16 +2371,27 @@ func (e *Engine) reconcile(ctx context.Context) {
 	}
 }
 
-// Repos asks nerdr which repositories a tab can be made in.
-func (e *Engine) Repos(ctx context.Context) []string {
-	repos, _ := e.repoNames(ctx)
-	return repos
+// Repos asks nerdr, now, which repositories a tab can be made in. said is
+// whether it answered: with none and said, there are none. It is not when
+// nerdr is not reached, or something else takes the tasks.
+func (e *Engine) Repos(ctx context.Context) (repos []string, said bool) {
+	folder := e.folderNow()
+	repos, err := e.repoNames(ctx)
+	if err != nil || !e.UsesNerdr() {
+		return nil, false
+	}
+	e.reposMu.Lock()
+	defer e.reposMu.Unlock()
+	if e.reposOfFolder(); e.reposOf == folder { // what was said last is this
+		e.repos, e.reposSaid, e.reposAt = repos, true, time.Now()
+	}
+	return repos, true
 }
 
 // repoNames is Repos with the error: none known is not the same as nerdr
-// not answering. With nerdr not set up there are none.
+// not answering. With nerdr not in use there are none.
 func (e *Engine) repoNames(ctx context.Context) ([]string, error) {
-	if !e.NerdrSet() {
+	if !e.UsesNerdr() {
 		return nil, nil
 	}
 	var repos []nerdr.Repo
@@ -2377,6 +2662,10 @@ func (e *Engine) AutoWhy(inc store.Incident, src store.Source) (mode string, why
 	}
 	if repos, _ := e.ReposFor(inc, src); len(repos) == 0 {
 		say("no target repo configured")
+	} else if known, said := e.lastRepos(); said && missingRepo(repos, known) != "" {
+		say("nerdr has no repo named %s", missingRepo(repos, known))
+	} else if len(e.autoRepos(inc, src)) == 0 {
+		say("target repo %s was chosen by the triage agent (map the service to a repo on the source, or let auto mode use such repos in Settings)", repos[0])
 	}
 	// The two limits, counted as auto mode counts them when it approves:
 	// every error approved and not yet done, and every approval of the

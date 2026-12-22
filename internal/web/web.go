@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"logmaster/internal/engine"
 	"logmaster/internal/logs"
@@ -93,9 +94,10 @@ var funcs = template.FuncMap{
 		}
 		return out
 	},
-	"notice": engine.NoticeLabel,
-	"pretty": pretty,
-	"has":    func(list, item string) bool { return slices.Contains(strings.Split(list, ","), item) },
+	"notice":  engine.NoticeLabel,
+	"pretty":  pretty,
+	"logview": logView, "reshaped": reshaped,
+	"has": func(list, item string) bool { return slices.Contains(strings.Split(list, ","), item) },
 }
 
 // spark draws how often an error was seen, an hour a bar, the oldest first.
@@ -214,8 +216,44 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name, nav string
 	}
 }
 
-// back sends the browser to path with a message, or with err why not.
+// fieldError is what is wrong with one field of a form, by its name.
+type fieldError struct {
+	field string
+	err   error
+}
+
+func (e *fieldError) Error() string { return e.err.Error() }
+func (e *fieldError) Unwrap() error { return e.err }
+
+// at says that err is of the form's field; no error stays none.
+func at(field string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &fieldError{field, err}
+}
+
+// fieldOf gives the field err is of, or "".
+func fieldOf(err error) string {
+	var f *fieldError
+	if errors.As(err, &f) {
+		return f.field
+	}
+	return ""
+}
+
+// back sends the browser to path with a message, or with err why not. A
+// form sent by the page's script is told in JSON instead: where to go, or
+// what is wrong and with which field, so that the page stays as it was
+// filled in and says it there.
 func back(w http.ResponseWriter, r *http.Request, path, msg string, err error) {
+	script := r.Header.Get("X-Logmaster-Form") != ""
+	if script && err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error(), "field": fieldOf(err)})
+		return
+	}
 	q := url.Values{}
 	if err != nil {
 		q.Set("err", err.Error())
@@ -227,6 +265,11 @@ func back(w http.ResponseWriter, r *http.Request, path, msg string, err error) {
 			sep = "&"
 		}
 		path += sep + q.Encode()
+	}
+	if script {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"to": path})
+		return
 	}
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
@@ -337,12 +380,7 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.PostForm.Get("action") {
 	case "reject":
-		reason := strings.TrimSpace(r.PostForm.Get("reason"))
-		if reason == "" {
-			err = errors.New("enter a reason not to fix these errors")
-			break
-		}
-		done, err = s.Store.RejectMany(ids, reason, false, 0)
+		done, err = s.Store.RejectMany(ids, r.PostForm.Get("reason"), false, 0)
 		what = "rejected and added to the do-not-fix list"
 	case "dismiss", "resolve", "retriage":
 		do := map[string]func(int64) error{"dismiss": s.Store.Dismiss, "resolve": s.Store.Resolve,
@@ -365,7 +403,8 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	default:
-		err = errors.New("choose an action to apply")
+		back(w, r, here, "", at("action", errors.New("choose an action to apply")))
+		return
 	}
 	msg, err := bulkAnswer(r.PostForm.Get("action"), what, done, failed, len(ids), err)
 	back(w, r, here, msg, err)
@@ -411,7 +450,9 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 		// says the task goes to is what the form is bound to.
 		seen := s.Engine.ReposSeen(r.Context(), inc, src)
 		d["Task"], d["To"], d["CanSend"] = seen.Task, seen.To, seen.CanSend
-		d["Repos"], d["ReposFrom"], d["Known"], d["Folder"] = strings.Join(seen.Repos, ", "), seen.From, seen.Known, seen.Folder
+		d["Branch"] = engine.BranchFor(inc)
+		d["TaskFor"], d["RepoMark"] = seen.TaskFor, seen.RepoMark
+		d["Repos"], d["ReposFrom"], d["Known"], d["ReposSaid"], d["Folder"] = strings.Join(seen.Repos, ", "), seen.From, seen.Known, seen.Said, seen.Folder
 		d["AutoMode"], d["AutoWhy"] = s.Engine.AutoWhy(inc, src)
 		d["Agent"] = s.Store.Setting(engine.KeyNerdrAgent, "")
 		d["Review"] = s.Store.Setting(engine.KeyNerdrReview, "0") == "1"
@@ -454,10 +495,29 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.PathValue("action") {
 	case "approve":
+		// The page asks which repos: with the field emptied, or nothing
+		// but commas in it, none is chosen, and not the one it had before.
+		if asked, there := r.PostForm["repos"]; there {
+			if repos, serr := engine.SplitRepos(strings.Join(asked, ",")); serr == nil && len(repos) == 0 {
+				err = at("repos", errors.New("choose at least one repo to fix this in"))
+				break
+			}
+		}
+		// What it is called is made fit for a branch name; what nothing
+		// is left of is not quietly called something else.
+		branch := strings.TrimSpace(r.FormValue("branch"))
+		if branch != "" && store.Slug(branch) == "" {
+			err = at("branch", errors.New("use letters, digits and hyphens in the branch name"))
+			break
+		}
 		if _, bound := r.Form["folder"]; bound { // the page says which nerdr its repos were of
-			err = s.Engine.ApproveFor(n, "user", r.FormValue("task"), r.FormValue("repos"), r.FormValue("folder"))
+			err = s.Engine.ApproveFor(n, "user", r.FormValue("task"), r.FormValue("repos"), branch, r.FormValue("folder"))
 		} else {
 			err = s.Engine.Approve(n, "user", r.FormValue("task"), r.FormValue("repos"))
+		}
+		var wrong *engine.RepoError
+		if errors.As(err, &wrong) {
+			err = at("repos", err)
 		}
 		if msg = "Approved and queued for nerdr."; s.Engine.ReceiverName() != "nerdr" {
 			msg = "Approved and queued for the task folder."
@@ -466,16 +526,12 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 		err = s.Engine.TakeBack(n)
 		msg = "Send cancelled. The error is back in Needs review."
 	case "reject":
-		reason := strings.TrimSpace(r.FormValue("reason"))
-		if reason == "" {
-			err = errors.New("enter a reason not to fix this error")
-			break
-		}
 		var expires int64
 		if expires, err = expiry(r.FormValue("days"), true); err != nil {
+			err = at("days", err)
 			break
 		}
-		err = s.Store.Reject(n, reason, r.FormValue("scope") == "all", expires)
+		err = s.Store.Reject(n, r.FormValue("reason"), r.FormValue("scope") == "all", expires)
 		msg = "Rejected and added to the do-not-fix list."
 	case "merge":
 		ruleID, _ := strconv.ParseInt(r.FormValue("rule"), 10, 64)
@@ -540,7 +596,9 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	srcID, _ := strconv.ParseInt(q.Get("source"), 10, 64)
 	d := map[string]any{"Spans": spans, "Sources": sources, "Source": srcID, "From": from.Format(timeInput), "To": to.Format(timeInput),
 		"Contains": q.Get("text"), "Level": q.Get("level"), "Raw": q.Get("logql")}
-	if srcID != 0 {
+	if srcID != 0 && !from.Before(to) {
+		d["Error"] = "the end of the time range must be later than its start"
+	} else if srcID != 0 {
 		const limit = 500
 		src, err := s.Store.Source(srcID)
 		var entries []logs.Entry
@@ -662,11 +720,6 @@ func (s *Server) rulesImport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ruleEdit(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.FormValue("reason"))
-	if reason == "" {
-		back(w, r, "/rules", "", errors.New("enter a reason for this rule"))
-		return
-	}
 	var expires int64
 	keep := false
 	switch r.FormValue("expiry") {
@@ -674,13 +727,13 @@ func (s *Server) ruleEdit(w http.ResponseWriter, r *http.Request) {
 	case "days":
 		var err error
 		if expires, err = expiry(r.FormValue("days"), false); err != nil {
-			back(w, r, "/rules", "", err)
+			back(w, r, "/rules", "", at("days", err))
 			return
 		}
 	default: // as it is, read where it is changed
 		keep = true
 	}
-	back(w, r, "/rules", "Rule updated.", s.Store.UpdateRule(id(r), reason, expires, keep))
+	back(w, r, "/rules", "Rule updated.", s.Store.UpdateRule(id(r), r.FormValue("reason"), expires, keep))
 }
 
 func (s *Server) ruleDelete(w http.ResponseWriter, r *http.Request) {
@@ -733,7 +786,8 @@ func (s *Server) sourceEdit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.render(w, r, "source", "sources", map[string]any{"S": src, "Repos": s.Engine.Repos(r.Context()), "To": s.Engine.ReceiverName(), "CanSend": s.Engine.NerdrSet(),
+	repos, said := s.Engine.Repos(r.Context())
+	s.render(w, r, "source", "sources", map[string]any{"S": src, "Repos": repos, "ReposSaid": said, "To": s.Engine.ReceiverName(), "UsesNerdr": s.Engine.UsesNerdr(), "CanSend": s.Engine.NerdrSet(),
 		"DefaultTemplate": s.Store.Setting(engine.KeyTaskTemplate, engine.DefaultTaskTemplate)})
 }
 
@@ -744,15 +798,46 @@ func formSource(r *http.Request) (store.Source, error) {
 		ServiceLabel: f("service_label"), Repo: f("repo"), RepoLabel: f("repo_label"),
 		RepoMap: strings.TrimSpace(strings.ReplaceAll(r.FormValue("repo_map"), "\r\n", "\n")), MinLevel: f("min_level"), Enabled: f("enabled") == "1", Auto: f("auto") == "1",
 		TaskTemplate: strings.TrimSpace(strings.ReplaceAll(r.FormValue("task_template"), "\r\n", "\n")),
+		TriageGuide:  strings.TrimSpace(strings.ReplaceAll(r.FormValue("triage_guide"), "\r\n", "\n")),
 		Ignore:       strings.TrimSpace(strings.ReplaceAll(r.FormValue("ignore"), "\r\n", "\n"))}
 	src.ID, _ = strconv.ParseInt(f("id"), 10, 64)
 	// With none said, as often as a new source is: an emptied field is
 	// not a wish for the most often there is.
+	var badPoll, badBehind error
 	if src.PollSeconds = defaultPollSeconds; f("poll_seconds") != "" {
-		src.PollSeconds, _ = strconv.Atoi(f("poll_seconds"))
+		n, err := strconv.Atoi(f("poll_seconds"))
+		if err != nil || n < 5 {
+			badPoll = at("poll_seconds", errors.New("poll interval must be a whole number of seconds, 5 or more"))
+		} else {
+			src.PollSeconds = n
+		}
 	}
-	src.MaxBehindHours, _ = strconv.Atoi(f("max_behind_hours"))
-	return src, checkSource(&src)
+	if f("max_behind_hours") != "" {
+		n, err := strconv.Atoi(f("max_behind_hours"))
+		if err != nil {
+			badBehind = at("max_behind_hours", errors.New("max lookback must be a whole number of hours"))
+		}
+		src.MaxBehindHours = n
+	}
+	err := checkSource(&src)
+	if err == nil {
+		err = badPoll
+	}
+	if err == nil {
+		err = badBehind
+	}
+	return src, err
+}
+
+// maxGuide is how long what is said on how to judge may be: it goes with
+// every error triaged.
+const maxGuide = 8000
+
+func checkGuide(text string) error {
+	if n := utf8.RuneCountInString(text); n > maxGuide {
+		return fmt.Errorf("triage instructions cannot exceed %d characters (now %d); they are sent with every error", maxGuide, n)
+	}
+	return nil
 }
 
 // checkSource says what is wrong with a source, from a form or a file,
@@ -762,34 +847,81 @@ func checkSource(src *store.Source) error {
 	var err error
 	switch {
 	case src.Name == "":
-		err = errors.New("enter a name for the source")
+		err = at("name", errors.New("enter a name for the source"))
 	case src.MinLevel != "warn" && src.MinLevel != "error" && src.MinLevel != "fatal":
-		err = errors.New("invalid log level")
+		err = at("min_level", errors.New("invalid log level"))
 	case src.MaxBehindHours < 0 || src.MaxBehindHours > 24*365:
-		err = errors.New("max lookback must be between 0 and 8760 hours (0 disables the limit)")
+		err = at("max_behind_hours", errors.New("max lookback must be between 0 and 8760 hours (0 disables the limit)"))
 	default:
 		_, err = source.New(source.Config{Kind: src.Kind, URL: src.URL, Query: src.Query, TokenEnv: src.TokenEnv, User: src.User})
+		err = at(sourceField(src), err)
 		// A password in the address would be stored here, shown in the
 		// lists and written to a setup file.
 		if u, perr := url.Parse(src.URL); err == nil && src.Kind == "loki" && perr == nil && u.User != nil {
-			err = errors.New("do not include a username or password in the URL; set the token environment variable and username fields below")
+			err = at("url", errors.New("do not include a username or password in the URL; set the token environment variable and username fields below"))
 		} else if err == nil && src.Kind == "loki" && perr == nil && !source.Bare(src.URL) {
 			// Nor what stands after a ? or a #: a token may, and Loki
 			// is not sent it anyway.
-			err = errors.New("the Loki URL cannot contain ? or #; enter only the base URL, and put tokens in an environment variable")
+			err = at("url", errors.New("the Loki URL cannot contain ? or #; enter only the base URL, and put tokens in an environment variable"))
 		}
 	}
 	if err == nil {
 		var repos []string
 		if repos, err = engine.SplitRepos(src.Repo); err == nil {
 			src.Repo = strings.Join(repos, ", ")
-			err = engine.CheckRepoMap(src.RepoMap)
+			err = at("repo_map", engine.CheckRepoMap(src.RepoMap))
+		} else {
+			err = at("repo", err)
 		}
 	}
 	if err == nil {
-		err = engine.CheckIgnore(src.Ignore)
+		err = at("triage_guide", checkGuide(src.TriageGuide))
+	}
+	if err == nil {
+		err = at("ignore", engine.CheckIgnore(src.Ignore))
 	}
 	return err
+}
+
+// sourceField is the field of a form that keeps source.New from taking
+// src: they are looked at in the order it does.
+func sourceField(src *store.Source) string {
+	u, err := url.Parse(src.URL)
+	switch {
+	case src.Kind == "file":
+		return "url"
+	case src.Kind != "loki":
+		return "kind"
+	case err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https"):
+		return "url"
+	case strings.TrimSpace(src.Query) == "":
+		return "query"
+	case strings.Contains(src.User, ":"):
+		return "auth_user"
+	}
+	return "token_env"
+}
+
+// reposThere says which repo a source names that nerdr does not have,
+// when nerdr says which it has. One the source named already is let be:
+// nerdr may have lost it since, and the source is to be changed all the same.
+func (s *Server) reposThere(r *http.Request, src store.Source) error {
+	known, said := s.Engine.Repos(r.Context())
+	if !said {
+		return nil
+	}
+	old, _ := s.Store.Source(src.ID)
+	before, _ := engine.SplitRepos(old.Repo)
+	before = append(before, engine.MapRepos(old.RepoMap)...)
+	named, _ := engine.SplitRepos(src.Repo)
+	for field, repos := range map[string][]string{"repo": named, "repo_map": engine.MapRepos(src.RepoMap)} {
+		for _, repo := range repos {
+			if !slices.Contains(known, repo) && !slices.Contains(before, repo) {
+				return at(field, fmt.Errorf("nerdr has no repo named %q; choose one it has", repo))
+			}
+		}
+	}
+	return nil
 }
 
 // sourceTest reads the last hour of the source in the form, saved or
@@ -799,7 +931,8 @@ func (s *Server) sourceTest(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = s.allowed(src) // the test reads too
 	}
-	d := map[string]any{"S": src, "Repos": s.Engine.Repos(r.Context()), "Tried": true, "To": s.Engine.ReceiverName(), "CanSend": s.Engine.NerdrSet(),
+	repos, said := s.Engine.Repos(r.Context())
+	d := map[string]any{"S": src, "Repos": repos, "ReposSaid": said, "Tried": true, "To": s.Engine.ReceiverName(), "UsesNerdr": s.Engine.UsesNerdr(), "CanSend": s.Engine.NerdrSet(),
 		"DefaultTemplate": s.Store.Setting(engine.KeyTaskTemplate, engine.DefaultTaskTemplate)}
 	if err == nil {
 		// The version of the stored source goes with it, should it be saved from this page.
@@ -812,7 +945,7 @@ func (s *Server) sourceTest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		d["TryError"] = err.Error()
+		d["TryError"], d["TryField"] = err.Error(), fieldOf(err)
 	}
 	s.render(w, r, "source", "sources", d)
 }
@@ -827,8 +960,11 @@ func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
 		err = s.allowed(src)
 	}
 	if err == nil {
+		err = s.reposThere(r, src)
+	}
+	if err == nil {
 		if _, err = s.Store.SaveSource(src); err != nil && strings.Contains(err.Error(), "UNIQUE") {
-			err = fmt.Errorf("a source named %q already exists", src.Name)
+			err = at("name", fmt.Errorf("a source named %q already exists", src.Name))
 		}
 	}
 	if err != nil {
@@ -845,11 +981,11 @@ func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
 // ---- settings ----
 
 var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview, engine.KeyAutoMode,
-	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageDaily, engine.KeyCooldownHours,
-	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
+	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyCooldownHours,
+	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyAutoGuessed, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
 
 var settingDefaults = map[string]string{
-	engine.KeyReceiver: "nerdr", engine.KeyTaskLookup: "0",
+	engine.KeyReceiver: "nerdr", engine.KeyTaskLookup: "0", engine.KeyAutoGuessed: "0",
 	engine.KeyTaskTemplate: engine.DefaultTaskTemplate, engine.KeyNerdrReview: "0", engine.KeyAutoMode: store.DefaultAutoMode, engine.KeyAutoMaxOpen: "3",
 	engine.KeyAutoPerHour: "3", engine.KeyTriageEnabled: "1", engine.KeyTriageAgent: triage.DefaultAgent, engine.KeyTriageDaily: "200",
 	engine.KeyCooldownHours: "24", engine.KeyAutoMinLevel: store.DefaultAutoMinLevel, engine.KeyAutoMinCount: "1", engine.KeyRetainDays: "0",
@@ -882,9 +1018,15 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Engine.SaveSettings(values); err != nil {
+		if errors.Is(err, engine.ErrTaskDir) {
+			err = at("task_dir", err)
+		} else if errors.Is(err, engine.ErrNerdrBusy) {
+			err = at("receiver", err)
+		}
 		back(w, r, "/settings", "", err)
 		return
 	}
+	s.Engine.AwaitReceiver(r.Context())
 	back(w, r, "/settings", "Settings saved.", nil)
 }
 
@@ -897,7 +1039,7 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 	for _, k := range settingKeys {
 		v := strings.TrimSpace(strings.ReplaceAll(form.Get(k), "\r\n", "\n"))
 		switch k {
-		case engine.KeyNerdrReview, engine.KeyTriageEnabled: // checkboxes: absent is off
+		case engine.KeyNerdrReview, engine.KeyTriageEnabled, engine.KeyAutoGuessed: // checkboxes: absent is off
 			if v != "1" {
 				v = "0"
 			}
@@ -911,10 +1053,10 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 			}
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 {
-				return nil, fmt.Errorf("%q is not a valid non-negative number", v)
+				return nil, at(k, fmt.Errorf("%q is not a valid non-negative number", v))
 			}
 			if k == engine.KeyRetainDays && n > store.MaxRetainDays {
-				return nil, fmt.Errorf("retention cannot exceed %d days (use 0 to keep indefinitely)", store.MaxRetainDays)
+				return nil, at(k, fmt.Errorf("retention cannot exceed %d days (use 0 to keep indefinitely)", store.MaxRetainDays))
 			}
 		case engine.KeyReceiver:
 			if s.Engine.FixedNerdrFolder != "" {
@@ -934,9 +1076,9 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 			} else if form.Get(engine.KeyReceiver) != "files" {
 				// not what is chosen: kept as it is
 			} else if dir := engine.ExpandHome(v); v != "" && !filepath.IsAbs(dir) {
-				return nil, errors.New("enter the full path to the task folder")
+				return nil, at(k, errors.New("enter the full path to the task folder"))
 			} else if v == "" {
-				return nil, errors.New("enter the path to the task folder")
+				return nil, at(k, errors.New("enter the path to the task folder"))
 			}
 		case engine.KeyNerdrFolder:
 			// It is tried now: a folder that is none would only show
@@ -949,7 +1091,7 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 			} else if to := form.Get(engine.KeyReceiver); v != "" && to != "files" && to != "none" {
 				dir := engine.ExpandHome(v)
 				if info, err := os.Stat(dir); !filepath.IsAbs(dir) || err != nil || !info.IsDir() {
-					return nil, errors.New("nerdr folder does not exist on this host; enter the full path nerdr was started in")
+					return nil, at(k, errors.New("nerdr folder does not exist on this host; enter the full path nerdr was started in"))
 				}
 			}
 		case engine.KeyAutoMinLevel:
@@ -973,15 +1115,19 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 			// and the message goes into the address of the next page.
 			if u, err := url.Parse(v); v != "" && (err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https")) {
 				what := map[string]string{engine.KeyNotifyURL: "webhook URL", engine.KeyPublicURL: "public URL"}[k]
-				return nil, errors.New(what + " must be a valid http(s) URL")
+				return nil, at(k, errors.New(what+" must be a valid http(s) URL"))
 			}
 		case engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageDaily, engine.KeyCooldownHours:
 			if n, err := strconv.Atoi(v); err != nil || n < 0 {
-				return nil, fmt.Errorf("%q is not a valid non-negative number", v)
+				return nil, at(k, fmt.Errorf("%q is not a valid non-negative number", v))
 			}
 		case engine.KeyTriageAgent:
 			if !slices.Contains(triage.Agents, v) {
 				v = triage.DefaultAgent
+			}
+		case engine.KeyTriageGuide:
+			if err := checkGuide(v); err != nil {
+				return nil, at(k, err)
 			}
 		case engine.KeyTaskTemplate:
 			if v == "" {

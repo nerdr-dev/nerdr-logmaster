@@ -191,3 +191,67 @@ func TestBackupIsPrivate(t *testing.T) {
 		t.Fatal("a copy was written over one that was there")
 	}
 }
+
+// A database as version 2 left it, with an error in it and no column for
+// the repo triage chooses, is copied as it was and then takes one.
+func TestUpgradeFromVersion2(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, _ := st.SaveSource(Source{Name: "prod", Kind: "file", URL: "/x", MinLevel: "error", PollSeconds: 30})
+	for _, q := range []string{
+		`INSERT INTO incidents(source_id,fingerprint,service,template,state,count,first_seen,last_seen) VALUES(1,'f','api','alpha broke','new',3,1,2)`,
+		`ALTER TABLE incidents DROP COLUMN triage_repo`,
+		`ALTER TABLE sources DROP COLUMN triage_guide`,
+		`ALTER TABLE incidents DROP COLUMN triage_branch`,
+		`ALTER TABLE dispatches DROP COLUMN guessed`,
+		`INSERT INTO dispatches(incident_id,attempt,branch,repo,task,actor,state,created_at) VALUES(1,1,'b','api','t','auto','merged',1)`,
+		`PRAGMA user_version=2`,
+	} {
+		if _, err := st.db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	st.Close()
+
+	if st, err = Open(path); err != nil || st.BackedUp == "" {
+		t.Fatalf("upgrade: %v", err)
+	}
+	old, err := sql.Open("sqlite", "file:"+st.BackedUp+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var version, columns, errs int
+	old.QueryRow(`PRAGMA user_version`).Scan(&version)
+	old.QueryRow(`SELECT (SELECT count(*) FROM pragma_table_info('incidents') WHERE name IN ('triage_repo','triage_branch')) +
+		(SELECT count(*) FROM pragma_table_info('sources') WHERE name='triage_guide') +
+		(SELECT count(*) FROM pragma_table_info('dispatches') WHERE name='guessed')`).Scan(&columns)
+	old.QueryRow(`SELECT count(*) FROM incidents`).Scan(&errs)
+	if version != 2 || columns != 0 || errs != 1 {
+		t.Fatalf("the copy is of version %d, with %d of the new columns and %d errors", version, columns, errs)
+	}
+	incs, err := st.Incidents([]string{StateNew}, 10, 0)
+	if err != nil || len(incs) != 1 || incs[0].SourceID != src || incs[0].Count != 3 || incs[0].TriageRepo != "" {
+		t.Fatalf("after the upgrade: %+v, %v", incs, err)
+	}
+	if x, err := st.Source(src); err != nil || x.Name != "prod" || x.TriageGuide != "" {
+		t.Fatalf("the source after the upgrade: %+v, %v", x, err)
+	}
+	if ds, err := st.Dispatches(incs[0].ID); err != nil || len(ds) != 1 || ds[0].Guessed {
+		t.Fatalf("the dispatches after the upgrade: %+v, %v", ds, err)
+	}
+	if err := st.Triaged(incs[0].ID, incs[0].Gen, StateProposed, "code_bug", "t", "r", "shop", "fix-it", 0); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if st, err = Open(path); err != nil || st.BackedUp != "" {
+		t.Fatalf("opened again: %v", err)
+	}
+	defer st.Close()
+	if inc, err := st.Incident(incs[0].ID); err != nil || inc.TriageRepo != "shop" || inc.TriageBranch != "fix-it" {
+		t.Fatalf("opened again, the repo is %q, %v", inc.TriageRepo, err)
+	}
+}

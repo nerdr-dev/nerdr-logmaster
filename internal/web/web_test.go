@@ -164,9 +164,6 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, "/?view=errors&q=x&msg=2+errors+dismissed") {
 		t.Fatalf("after putting two away: %s", loc)
 	}
-	if w := do("POST", "/incidents/bulk", url.Values{"action": {"reject"}, "id": {strconv.FormatInt(incs[2].ID, 10)}}); !strings.Contains(w.Header().Get("Location"), "err=") {
-		t.Fatal("rejected with no reason")
-	}
 	if c := st.StateCounts(); c[store.StateDismissed] != 2 || c[store.StateProposed] != 1 {
 		t.Fatalf("counts %v", c)
 	}
@@ -189,6 +186,19 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 	}
 	if now, _ := st.Rule(was.ID); now.ExpiresAt != was.ExpiresAt || now.Reason != "noise" {
 		t.Fatalf("a refused change changed the rule: %+v", now)
+	}
+	// A rule needs no reason: made, by one or by many, or changed, it says that none was given.
+	do("POST", "/rules/"+strconv.FormatInt(was.ID, 10)+"/edit", url.Values{"reason": {" "}, "expiry": {"keep"}})
+	for _, inc := range incs[:2] { // put away above
+		do("POST", "/incident/"+strconv.FormatInt(inc.ID, 10)+"/reopen", nil)
+	}
+	do("POST", "/incident/"+strconv.FormatInt(incs[0].ID, 10)+"/reject", nil)
+	do("POST", "/incidents/bulk", url.Values{"action": {"reject"}, "id": {strconv.FormatInt(incs[1].ID, 10)}})
+	for _, id := range []int64{incs[0].ID, incs[1].ID, incs[2].ID} {
+		inc, _ := st.Incident(id)
+		if rule, err := st.Rule(inc.RuleID); err != nil || rule.Reason != store.NoReason {
+			t.Errorf("error %d, with no reason given: %+v, %v", id, rule, err)
+		}
 	}
 
 	// The form as it stands is tried: not yet saved, with a line to pass over.
