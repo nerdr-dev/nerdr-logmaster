@@ -24,9 +24,12 @@ const (
 	StateSuppressed = "suppressed" // a do-not-fix rule covers it
 	StateApproved   = "approved"   // approved, not yet with nerdr
 	StateSent       = "sent"       // a nerdr tab works on it
-	StateMerged     = "merged"     // the fix's pull request is merged
+	StateWatching   = "watching"   // the fix's pull request is merged; it is not known yet that the error is gone
+	StateMerged     = "merged"     // fixed: merged and not seen since, or a person or the settings say so
 	StateFailed     = "failed"     // nerdr could not take it
 	StateClosed     = "closed"     // the tab was closed with nothing merged
+	StateManual     = "manual"     // no clear bug in the code: a person is to look at it, and do something by hand or call it a bug
+	StateHandled    = "handled"    // a person did, and said what; it comes back to StateManual when seen again
 	StateDismissed  = "dismissed"  // a person put it away with no rule; it comes back when seen again
 )
 
@@ -142,6 +145,7 @@ type Dispatch struct {
 	CreatedAt   int64
 	RequestedAt int64
 	Folder      string // the folder of the nerdr it was approved for; "" from before that was kept
+	Seen        string // the repositories its tab was seen to have the branch in, comma separated
 	Guessed     bool   // only triage named its repository, and no person has looked at it
 }
 
@@ -195,12 +199,16 @@ CREATE TABLE IF NOT EXISTS triage_runs(
   id INTEGER PRIMARY KEY, incident_id INTEGER NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL DEFAULT '',
   input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
   verdict TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS gaps(source_id INTEGER NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS incident_hours(
   incident_id INTEGER NOT NULL, hour INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(incident_id, hour)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS triage_wait(
   incident_id INTEGER PRIMARY KEY, tries INTEGER NOT NULL, retry_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS archive_pending(
   folder TEXT NOT NULL, branch TEXT NOT NULL, PRIMARY KEY(folder, branch)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS resolutions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id INTEGER NOT NULL, at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS resolutions_incident ON resolutions(incident_id, id);
 CREATE TABLE IF NOT EXISTS outbox(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, incident_id INTEGER NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
@@ -275,6 +283,8 @@ func Open(path string) (*Store, error) {
 		`incidents ADD COLUMN triage_branch TEXT NOT NULL DEFAULT ''`,
 		`rule_fingerprints ADD COLUMN template TEXT NOT NULL DEFAULT ''`,
 		`samples ADD COLUMN message TEXT NOT NULL DEFAULT ''`,
+		`sources ADD COLUMN read_to INTEGER NOT NULL DEFAULT 0`,
+		`dispatches ADD COLUMN seen TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(`ALTER TABLE ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
@@ -288,6 +298,16 @@ func Open(path string) (*Store, error) {
 	// known which one a person confirmed.
 	if have < 4 {
 		if _, err := db.Exec(backfillVariants); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	// Before version 5 what was unsure was told of as an error that needs
+	// review. One who chose to hear of those hears of them still. It adds
+	// nothing twice, should the program stop before the version is written.
+	if have < 5 {
+		if _, err := db.Exec(`UPDATE settings SET value=value||',` + NoticeManual + `,` + NoticeManualBack + `' WHERE key='notify_events' AND ','||value||',' LIKE '%,` + NoticeWaiting + `,%'
+			AND ','||value||',' NOT LIKE '%,` + NoticeManual + `,%'`); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
@@ -487,9 +507,10 @@ func saveSource(tx *sql.Tx, x Source) (int64, error) {
 	}
 	_, err := tx.Exec(`UPDATE sources SET version=version+1,
 		cursor=CASE WHEN kind=? AND url=? THEN cursor ELSE '' END,
+		read_to=CASE WHEN kind=? AND url=? THEN read_to ELSE 0 END,
 		last_poll_at=CASE WHEN last_error<>'' THEN 0 ELSE last_poll_at END,
 		name=?,kind=?,url=?,query=?,token_env=?,tenant=?,service_label=?,repo=?,min_level=?,poll_seconds=?,enabled=?,auto=?,task_template=?,repo_label=?,repo_map=?,ignore=?,auth_user=?,max_behind_hours=?,triage_guide=?,last_error=''
-		WHERE id=?`, x.Kind, x.URL, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
+		WHERE id=?`, x.Kind, x.URL, x.Kind, x.URL, x.Name, x.Kind, x.URL, x.Query, x.TokenEnv, x.Tenant, x.ServiceLabel, x.Repo, x.MinLevel,
 		x.PollSeconds, x.Enabled, x.Auto, x.TaskTemplate, x.RepoLabel, x.RepoMap, x.Ignore, x.User, x.MaxBehindHours, x.TriageGuide, x.ID)
 	return x.ID, err
 }
@@ -532,8 +553,10 @@ func (s *Store) DeleteSource(id int64) error {
 			`DELETE FROM samples` + own,
 			`DELETE FROM incident_hours` + own,
 			`DELETE FROM outbox` + own,
+			`DELETE FROM resolutions` + own,
 			`DELETE FROM dispatches` + own,
 			`DELETE FROM triage_runs` + own,
+			`DELETE FROM gaps WHERE source_id=?`,
 			`DELETE FROM incidents WHERE source_id=?`,
 			`DELETE FROM sources WHERE id=?`,
 		} {
@@ -584,6 +607,17 @@ var ErrStale = errors.New("source was modified or deleted concurrently")
 // from where it read before must not be counted for where it reads now,
 // and a cursor for the old place means something else in the new.
 func (s *Store) RecordPoll(src Source, occs []Occurrence, cursor *string, cooldown time.Duration) error {
+	return s.RecordRead(src, occs, cursor, cooldown, Read{})
+}
+
+// Read is how far a poll read, for knowing later what was not seen.
+type Read struct {
+	To    int64 // all logged before this was read, but for the gaps; 0 when it is not known
+	GapTo int64 // when it did not go on from where the last one ended: what was logged from then until this was not read
+}
+
+// RecordRead is RecordPoll with how far was read, kept with the lines.
+func (s *Store) RecordRead(src Source, occs []Occurrence, cursor *string, cooldown time.Duration, read Read) error {
 	return s.tx(func(tx *sql.Tx) error {
 		var version int64
 		var at, name string
@@ -595,6 +629,11 @@ func (s *Store) RecordPoll(src Source, occs []Occurrence, cursor *string, cooldo
 		// are counted already.
 		if cursor != nil && at != src.Cursor {
 			return ErrStale
+		}
+		if read.GapTo > 0 {
+			if err := gap(tx, src.ID, read.GapTo); err != nil {
+				return err
+			}
 		}
 		for _, o := range occs {
 			if err := record(tx, src.ID, o, cooldown); err != nil {
@@ -609,7 +648,8 @@ func (s *Store) RecordPoll(src Source, occs []Occurrence, cursor *string, cooldo
 				return err
 			}
 		}
-		_, err := tx.Exec(`UPDATE sources SET cursor=?, last_poll_at=?, last_error='', down=0 WHERE id=?`, *cursor, now(), src.ID)
+		_, err := tx.Exec(`UPDATE sources SET cursor=?, last_poll_at=?, last_error='', down=0,
+			read_to=max(read_to,?) WHERE id=?`, *cursor, now(), read.To, src.ID)
 		return err
 	})
 }
@@ -715,7 +755,7 @@ func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) er
 			if _, err := tx.Exec(`UPDATE incidents SET count=count+?, last_seen=max(last_seen,?), first_seen=min(first_seen,?) WHERE id=?`, o.Count, o.Last, o.First, id); err != nil {
 				return err
 			}
-			if state == StateMerged && o.Last > mergedAt+int64(cooldown.Seconds()) {
+			if (state == StateMerged || state == StateWatching) && o.Last > mergedAt+int64(cooldown.Seconds()) {
 				// Back, as a regression: to the error list, unless a rule
 				// made while it was merged covers it now. It stays a
 				// regression there, should the rule go.
@@ -737,6 +777,29 @@ func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) er
 			if logs.Worse(o.Level, level) {
 				if _, err := tx.Exec(`UPDATE incidents SET level=? WHERE id=?`, o.Level, id); err != nil {
 					return err
+				}
+			}
+			// One handled by hand comes back as it was judged, with what
+			// was done about it before: there is nothing to judge anew. The
+			// time is looked at as for one put away, below.
+			if state == StateHandled {
+				var handledAt int64
+				if err := tx.QueryRow(`SELECT coalesce(max(at),0) FROM resolutions WHERE incident_id=?`, id).Scan(&handledAt); err != nil {
+					return err
+				}
+				if o.Last >= handledAt {
+					back, ruleID := StateManual, matchRule(tx, sourceID, o.Fingerprint)
+					if ruleID != 0 {
+						back = StateSuppressed
+					}
+					if _, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=?, notified=1, gen=gen+1 WHERE id=?`, back, ruleID, id); err != nil {
+						return err
+					}
+					if back == StateManual {
+						if err := notice(tx, NoticeManualBack, id, ""); err != nil {
+							return err
+						}
+					}
 				}
 			}
 			// One put away comes back when it is seen again, and is
@@ -865,7 +928,7 @@ func (s *Store) MarkAutoWould(id, sourceVersion int64) error {
 // ---- rules ----
 
 // decidable are the states a person can reject an incident from.
-var decidable = []string{StateNew, StateProposed, StateOther, StateFailed, StateClosed}
+var decidable = []string{StateNew, StateProposed, StateManual, StateOther, StateFailed, StateClosed}
 
 // Reject makes a do-not-fix rule from an incident and suppresses it, and
 // every other waiting incident with the same fingerprint the rule covers.
@@ -1254,7 +1317,7 @@ func releaseRules(tx *sql.Tx, where string, args ...any) error {
 
 // ---- dispatches ----
 
-const dispatchCols = `id,incident_id,attempt,branch,repo,agent,model,task,review,actor,state,tab_id,pr_url,pr_state,ci,agent_state,review_sent,error,created_at,requested_at,prs,folder,guessed`
+const dispatchCols = `id,incident_id,attempt,branch,repo,agent,model,task,review,actor,state,tab_id,pr_url,pr_state,ci,agent_state,review_sent,error,created_at,requested_at,prs,folder,guessed,seen`
 
 // ErrBusy is a setting not changed for what is under way.
 var ErrBusy = errors.New("busy")
@@ -1362,7 +1425,7 @@ func (s *Store) ClearAutoWould(id int64) error {
 func scanDispatch(r scanner) (Dispatch, error) {
 	var x Dispatch
 	err := r.Scan(&x.ID, &x.IncidentID, &x.Attempt, &x.Branch, &x.Repo, &x.Agent, &x.Model, &x.Task, &x.Review, &x.Actor, &x.State,
-		&x.TabID, &x.PRURL, &x.PRState, &x.CI, &x.AgentState, &x.ReviewSent, &x.Error, &x.CreatedAt, &x.RequestedAt, &x.PRs, &x.Folder, &x.Guessed)
+		&x.TabID, &x.PRURL, &x.PRState, &x.CI, &x.AgentState, &x.ReviewSent, &x.Error, &x.CreatedAt, &x.RequestedAt, &x.PRs, &x.Folder, &x.Guessed, &x.Seen)
 	return x, err
 }
 
@@ -1633,7 +1696,7 @@ func (s *Store) Dispatches(incidentID int64, states ...string) ([]Dispatch, erro
 
 // DispatchUpdate is a change to a dispatch; nil fields are left alone.
 type DispatchUpdate struct {
-	State, TabID, PRURL, PRState, CI, PRs, AgentState, Error *string
+	State, TabID, PRURL, PRState, CI, PRs, Seen, AgentState, Error *string
 	// OnlyIf, when not empty, is the state the dispatch must still be in
 	// for the change to be made.
 	OnlyIf string
@@ -1795,6 +1858,7 @@ func (s *Store) UpdateDispatch(id int64, u DispatchUpdate) error {
 		add("pr_state", u.PRState)
 		add("ci", u.CI)
 		add("prs", u.PRs)
+		add("seen", u.Seen)
 		add("agent_state", u.AgentState)
 		add("error", u.Error)
 		if len(set) == 0 {
@@ -1815,16 +1879,25 @@ func (s *Store) UpdateDispatch(id int64, u DispatchUpdate) error {
 		if incState == "" {
 			return nil
 		}
-		merged := int64(0)
+		merged, closed := int64(0), StateSent
 		if incState == StateMerged {
 			merged = now()
+			if incState, err = mergedState(tx); err != nil {
+				return err
+			}
+			// Merged after its tab was closed: the error waits for a person
+			// as one with no fix, if this was the last try at it.
+			if u.OnlyIf == DispatchClosed {
+				closed = StateClosed
+			}
 		}
 		r, err = tx.Exec(`UPDATE incidents SET state=?, merged_at=CASE WHEN ?<>0 THEN ? ELSE merged_at END, regression=CASE WHEN ?<>0 THEN 0 ELSE regression END
-			WHERE id=(SELECT incident_id FROM dispatches WHERE id=?) AND state IN (?,?)`, incState, merged, merged, merged, id, StateApproved, StateSent)
+			WHERE id=(SELECT incident_id FROM dispatches d WHERE id=? AND NOT EXISTS (SELECT 1 FROM dispatches n WHERE n.incident_id=d.incident_id AND n.id>d.id)) AND state IN (?,?,?)`,
+			incState, merged, merged, merged, id, StateApproved, StateSent, closed)
 		if err != nil {
 			return err
 		}
-		kind := map[string]string{StateMerged: NoticeMerged, StateFailed: NoticeFailed, StateClosed: NoticeFailed}[incState]
+		kind := map[string]string{StateWatching: NoticeMerged, StateMerged: NoticeMerged, StateFailed: NoticeFailed, StateClosed: NoticeFailed}[incState]
 		if n, _ := r.RowsAffected(); n == 0 || kind == "" {
 			return nil
 		}
@@ -2043,6 +2116,8 @@ func (s *Store) LatestDispatches(ids []int64) map[int64]Dispatch {
 // The kinds of notice: what a person is told of when a webhook is set.
 const (
 	NoticeWaiting    = "waiting"     // an error waits for a person
+	NoticeManual     = "manual"      // an error waits for a person to do something by hand
+	NoticeManualBack = "manual_back" // an error handled by hand came back
 	NoticeRegression = "regression"  // an error came back after its fix
 	NoticeFailed     = "failed"      // a fix was not sent, or its tab closed with nothing merged
 	NoticeMerged     = "merged"      // a fix was merged
@@ -2081,7 +2156,13 @@ func (s *Store) NoticeWaitingErrors(autoOn bool) error {
 		if _, err := tx.Exec(`INSERT INTO outbox(kind,incident_id,source,at) SELECT ?, i.id, '', ? FROM incidents i WHERE `+where, NoticeWaiting, now()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE incidents AS i SET notified=1 WHERE ` + where)
+		if _, err := tx.Exec(`UPDATE incidents AS i SET notified=1 WHERE ` + where); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO outbox(kind,incident_id,source,at) SELECT ?, id, '', ? FROM incidents WHERE state=? AND notified=0`, NoticeManual, now(), StateManual); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE incidents SET notified=1 WHERE state=? AND notified=0`, StateManual)
 		return err
 	})
 }
@@ -2196,9 +2277,11 @@ func (s *Store) prune(days func(*sql.Tx) int) (gone int64, err error) {
 		// Not those that were fixed, nor those that ever were, whatever
 		// state they are in now: that an error was fixed is what makes
 		// it a regression when it comes again, which auto mode never
-		// takes, and deleting it would let it pass as a new error.
+		// takes, and deleting it would let it pass as a new error. Nor
+		// those once handled by hand: what was done is kept for next time.
 		const old = ` IN (SELECT id FROM incidents WHERE state IN ('` + StateOther + `','` + StateSuppressed + `','` + StateDismissed + `')
-			AND last_seen<?1 AND dismissed_at<?1 AND merged_at=0 AND regression=0)`
+			AND last_seen<?1 AND dismissed_at<?1 AND merged_at=0 AND regression=0
+			AND NOT EXISTS (SELECT 1 FROM resolutions r WHERE r.incident_id=incidents.id))`
 		// What they spent of the hour's sends stays spent, as when a
 		// source is deleted: an error may be old and its fix new.
 		for kind, q := range map[string]string{

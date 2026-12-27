@@ -139,14 +139,14 @@ func TestNotices(t *testing.T) {
 	e.Tick(ctx)
 	fail = true
 	e.Deliver(ctx)
-	if n, _ := e.Store.Notices(10); len(n) != 1 || n[0].Kind != store.NoticeWaiting {
+	if n, _ := e.Store.Notices(10); len(n) != 1 || n[0].Kind != store.NoticeManual {
 		t.Fatalf("want the one notice kept when the webhook fails, got %+v", n)
 	}
 	fail = false
 	e.Deliver(ctx)
 	e.Tick(ctx)
 	e.Deliver(ctx)
-	if len(got) != 1 || got[0]["event"] != store.NoticeWaiting || got[0]["source"] != "prod" {
+	if len(got) != 1 || got[0]["event"] != store.NoticeManual || got[0]["source"] != "prod" {
 		t.Fatalf("notices: %v", got)
 	}
 	if text := got[0]["text"].(string); strings.Contains(text, "SECRET") || strings.Contains(text, "beta") || !strings.Contains(text, "http://lm.test/incident/") {
@@ -510,7 +510,7 @@ func TestPutAwayWithARuleInSightIsTriagedAgain(t *testing.T) {
 		tr.fn = func(triage.Input) triage.Result { return triage.Result{Verdict: triage.Unknown} }
 		e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke")})
 		e.Tick(ctx)
-		first := one(t, e, store.StateProposed)
+		first := one(t, e, store.StateManual)
 		if err := e.Store.Reject(first.ID, "noise", false, 0); err != nil {
 			t.Fatal(err)
 		}

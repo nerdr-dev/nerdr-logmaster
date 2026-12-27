@@ -23,7 +23,7 @@
       <dt>Last 48 hours</dt><dd>{{spark .D.Hours}}</dd>
       <dt>First seen</dt><dd>{{ts .D.I.FirstSeen}}</dd>
       <dt>Last seen</dt><dd>{{ts .D.I.LastSeen}} ({{ago .D.I.LastSeen}})</dd>
-      {{if .D.I.MergedAt}}<dt>Fixed</dt><dd>{{ts .D.I.MergedAt}}</dd>{{end}}
+      {{if .D.I.MergedAt}}<dt>{{if eq .D.I.State "watching"}}Merged{{else}}Fixed{{end}}</dt><dd>{{ts .D.I.MergedAt}}</dd>{{end}}
       {{if eq .D.I.State "dismissed"}}<dt>Dismissed</dt><dd>{{ts .D.I.DismissedAt}}</dd>{{end}}
       <dt>Pattern</dt><dd><code title="What errors are grouped by: … stands for what varies">{{tidy .D.I.Template}}</code></dd>
     </dl>
@@ -36,6 +36,15 @@
     {{end}}
     {{if .D.Rule}}<h2>Matched rule</h2><p>{{.D.Rule.Title}}<br><span class="hint">{{.D.Rule.Reason}}</span></p>{{end}}
   </div>
+
+  {{if .D.Resolutions}}
+  <div class="panel">
+    <h2>Handled manually before</h2>
+    <dl class="facts">
+      {{range .D.Resolutions}}<dt>{{ts .At}}</dt><dd class="note">{{if .Note}}{{.Note}}{{else}}<span class="hint">No description</span>{{end}}</dd>{{end}}
+    </dl>
+  </div>
+  {{end}}
 
   {{if .D.Dispatches}}
   <div class="panel">
@@ -76,6 +85,34 @@
   </div>
   {{end}}
 
+  {{if eq .D.I.State "watching"}}
+  <div class="panel">
+    <h2>Fix merged, watching</h2>
+    <p>Marked as fixed after {{ts .D.QuietAt}} at the earliest, if the error is not seen again by then.</p>
+    <p class="hint">Occurrences before the rollout cooldown has passed extend the wait. Occurrences after it reopen the error as a regression. The logs must have been read past that time for the fix to be confirmed.</p>
+    <form method="post" action="/incident/{{.D.I.ID}}/confirm" class="actions"><input type="hidden" name="merged" value="{{.D.I.MergedAt}}"><button>Mark as fixed now</button></form>
+  </div>
+  {{end}}
+
+  {{if .D.Follows}}
+  <div class="panel">
+    <h2>Pull request still open</h2>
+    <p class="hint">The tab was closed before the pull request was merged. Logmaster keeps checking it on GitHub with <code>gh</code>, for up to 30 days after the task was created. If it is merged, this error moves on by itself.</p>
+  </div>
+  {{end}}
+
+  {{if eq .D.I.State "manual"}}
+  <div class="panel">
+    <h2>Done: handled manually</h2>
+    <form method="post" action="/incident/{{.D.I.ID}}/handled" data-form>
+      <label for="note">What fixed it?</label>
+      <textarea id="note" name="note" rows="4" maxlength="8000" style="min-height:0" placeholder="e.g. Renewed the certificate for the billing service"></textarea>
+      <p class="hint">Shown if this error returns, so the next person knows what to do. Do not include passwords or keys.</p>
+      <div class="actions"><button class="primary">Done</button> <button name="then" value="next" title="Mark as handled and open the next error">Done &amp; next</button></div>
+    </form>
+  </div>
+  {{end}}
+
   {{if .D.Decidable}}
   <div class="panel">
     <h2>Reject (do not fix)</h2>
@@ -95,9 +132,9 @@
 
   <div class="panel">
     <h2>Resolve without a rule</h2>
-    <p class="hint">Use for errors you fixed manually or one-off issues. Neither option creates a do-not-fix rule.</p>
+    <p class="hint">{{if eq .D.I.State "manual"}}Use for one-off issues. This does not create a do-not-fix rule.{{else}}Use for errors you fixed manually or one-off issues. Neither option creates a do-not-fix rule.{{end}}</p>
     <div class="actions">
-      <form method="post" action="/incident/{{.D.I.ID}}/resolve" class="inline"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>
+      {{if ne .D.I.State "manual"}}<form method="post" action="/incident/{{.D.I.ID}}/resolve" class="inline"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>{{end}}
       <form method="post" action="/incident/{{.D.I.ID}}/dismiss" class="inline"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next error">Dismiss &amp; next</button></form>
     </div>
   </div>
@@ -129,9 +166,17 @@
   <div class="panel">
     <h2>Other actions</h2>
     <div class="actions">
-      {{if eq .D.I.State "other"}}<form method="post" action="/incident/{{.D.I.ID}}/promote" class="inline"><button>Move to Needs review</button></form>{{end}}
-      {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage" class="inline"><button>Retriage</button></form>{{end}}
+      {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/manual" class="inline"><button>Move to Needs manual action</button></form>{{end}}
+      {{if or (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/promote" class="inline"><button>Move to Needs review</button></form>{{end}}
+      {{if or (eq .D.I.State "proposed") (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage" class="inline"><button>Retriage</button></form>{{end}}
     </div>
+  </div>
+  {{end}}
+  {{if eq .D.I.State "handled"}}
+  <div class="panel">
+    <h2>Handled manually</h2>
+    <p class="hint">This error returns to Needs manual action if it is seen again.</p>
+    <div class="actions"><form method="post" action="/incident/{{.D.I.ID}}/manual" class="inline"><button>Reopen</button></form></div>
   </div>
   {{end}}
   {{if eq .D.I.State "dismissed"}}

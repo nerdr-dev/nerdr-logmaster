@@ -819,3 +819,35 @@ func ghPull(ctx context.Context, repo, branch string) (StatusPull, bool, error) 
 	}
 	return StatusPull{Repo: repo, URL: prs[0].URL, State: strings.ToLower(prs[0].State)}, true, nil
 }
+
+var rePull = regexp.MustCompile(`^https://[A-Za-z0-9.-]+/[\w.-]+/[\w.-]+/pull/[0-9]+$`)
+
+// IsPull says whether url is the address of a pull request, as GitHub has them.
+func IsPull(url string) bool { return rePull.MatchString(url) }
+
+// PullState asks the gh command for the state of the pull request at url:
+// open, merged or closed.
+func PullState(ctx context.Context, url string) (string, error) {
+	if !IsPull(url) {
+		return "", errors.New("not the address of a pull request on GitHub")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "gh", "pr", "view", url, "--json", "state").Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return "", errors.New(strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", err
+	}
+	var pr struct{ State string }
+	if err := json.Unmarshal(out, &pr); err != nil {
+		return "", err
+	}
+	switch state := strings.ToLower(pr.State); state {
+	case "open", "merged", "closed":
+		return state, nil
+	}
+	return "", errors.New("gh gave no known state")
+}

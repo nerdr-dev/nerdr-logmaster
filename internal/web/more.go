@@ -129,11 +129,16 @@ func (s *Server) sourceRead(w http.ResponseWriter, r *http.Request) {
 
 // nextAfter gives the page of the error after n in the error list, for
 // one who goes through the list an error at a time; the list when n was
-// the last. It is asked before n is decided on, while n is in the list.
+// the last. It is asked before n is decided on, while n is in the list:
+// that of what needs manual action, for one that is there.
 func (s *Server) nextAfter(n int64) string {
-	incs, _, err := s.Store.Find(store.Filter{States: views[0].States}, 500, 0)
+	states, list := views[0].States, "/"
+	if inc, err := s.Store.Incident(n); err == nil && inc.State == store.StateManual {
+		states, list = []string{store.StateManual}, "/?view=manual"
+	}
+	incs, _, err := s.Store.Find(store.Filter{States: states}, 500, 0)
 	if err != nil {
-		return "/"
+		return list
 	}
 	at := -1
 	for i, inc := range incs {
@@ -146,7 +151,7 @@ func (s *Server) nextAfter(n int64) string {
 			return "/incident/" + strconv.FormatInt(next.ID, 10)
 		}
 	}
-	return "/"
+	return list
 }
 
 // pretty gives a log line that is one JSON object set out over lines,
@@ -209,7 +214,7 @@ type SetupSource struct {
 // file taken in turns nothing on that sends work by itself.
 var portable = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview,
 	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyHighlight,
-	engine.KeyCooldownHours, engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyRetainDays, engine.KeyNotifyFormat, engine.KeyNotifyEvents}
+	engine.KeyFixedWhen, engine.KeyCooldownHours, engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyRetainDays, engine.KeyNotifyFormat, engine.KeyNotifyEvents}
 
 func (s *Server) setupExport(w http.ResponseWriter, r *http.Request) {
 	file := SetupFile{Setup: 1, Made: time.Now().UTC().Format(time.RFC3339), Settings: map[string]string{}}

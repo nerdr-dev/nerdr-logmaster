@@ -69,8 +69,16 @@ func TestNowInAFile(t *testing.T) {
 	}
 	// An empty file is read from its start.
 	os.WriteFile(p, nil, 0o600)
-	if at, err := Now(cfg); err != nil || at != "0" {
+	at, err = Now(cfg)
+	if err != nil || !strings.HasPrefix(at, "0:") {
 		t.Fatalf("now in an empty file: %q, %v", at, err)
+	}
+	// And known again as the same one: nothing was lost of it.
+	if _, next, err := src.Poll(context.Background(), at); err != nil || next != at {
+		t.Fatalf("an empty file, untouched: %q after %q, %v", next, at, err)
+	}
+	if _, gap := src.(Gap).Gap(); gap {
+		t.Fatal("an empty file, untouched, is called another")
 	}
 }
 

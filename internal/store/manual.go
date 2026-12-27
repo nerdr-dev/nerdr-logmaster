@@ -1,0 +1,90 @@
+package store
+
+import (
+	"database/sql"
+	"strings"
+
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
+)
+
+// Resolution is what a person did, by hand, about an error.
+type Resolution struct {
+	ID         int64
+	IncidentID int64
+	At         int64
+	Note       string // in their own words, secrets removed; "" when they said nothing
+}
+
+// Handle marks an incident that waits for something to be done by hand as
+// done, and keeps what was done: it is shown when the error comes back.
+func (s *Store) Handle(id int64, note string) error {
+	note = strings.TrimSpace(logs.Redact(note))
+	return s.tx(func(tx *sql.Tx) error {
+		r, err := tx.Exec(`UPDATE incidents SET state=?, auto_would=0, suggested_rule_id=0, gen=gen+1 WHERE id=? AND state=?`, StateHandled, id, StateManual)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return ErrState
+		}
+		_, err = tx.Exec(`INSERT INTO resolutions(incident_id,at,note) VALUES(?,?,?)`, id, now(), note)
+		return err
+	})
+}
+
+// ToManual moves an incident to those that wait for something to be done
+// by hand, for a person who says so: no notice tells them of it. It is
+// held: the rule triage suggested, which kept auto mode from it, is
+// forgotten here, and moved on to those that need review it is still for
+// a person to say what becomes of it, until it is judged anew.
+func (s *Store) ToManual(id int64) error {
+	r, err := s.db.Exec(`UPDATE incidents SET state=?, auto_would=0, suggested_rule_id=0, notified=1, held=1, gen=gen+1 WHERE id=? AND state IN (?,?,?)`,
+		StateManual, id, StateProposed, StateOther, StateHandled)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return ErrState
+	}
+	return nil
+}
+
+// Resolutions gives what was done by hand about an incident, the latest first.
+func (s *Store) Resolutions(incidentID int64) ([]Resolution, error) {
+	return s.resolutions(`incident_id=? ORDER BY id DESC`, incidentID)
+}
+
+// LatestResolutions gives the last thing done by hand about each of ids
+// that anything was done about.
+func (s *Store) LatestResolutions(ids []int64) (map[int64]Resolution, error) {
+	out := map[int64]Resolution{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	all, err := s.resolutions(`id IN (SELECT max(id) FROM resolutions WHERE incident_id IN (?`+strings.Repeat(",?", len(ids)-1)+`) GROUP BY incident_id)`, args...)
+	for _, r := range all {
+		out[r.IncidentID] = r
+	}
+	return out, err
+}
+
+func (s *Store) resolutions(where string, args ...any) ([]Resolution, error) {
+	rows, err := s.db.Query(`SELECT id,incident_id,at,note FROM resolutions WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Resolution
+	for rows.Next() {
+		var r Resolution
+		if err := rows.Scan(&r.ID, &r.IncidentID, &r.At, &r.Note); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

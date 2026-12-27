@@ -38,9 +38,16 @@ type loki struct {
 	client *http.Client
 	now    func() time.Time
 	more   bool
+	readTo time.Time
+	start  time.Time
+	gap    bool
 }
 
 func (l *loki) More() bool { return l.more }
+
+func (l *loki) Gap() (time.Time, bool) { return l.start, l.gap }
+
+func (l *loki) ReadTo() time.Time { return l.readTo }
 
 func newLoki(cfg Config) (*loki, error) {
 	u, err := url.Parse(strings.TrimRight(cfg.URL, "/"))
@@ -65,12 +72,15 @@ func newLoki(cfg Config) (*loki, error) {
 }
 
 func (l *loki) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, error) {
+	l.readTo, l.gap = time.Time{}, true
 	to := l.now().Add(-lokiDelay)
 	from := to.Add(-lokiLookback)
 	if ns, err := strconv.ParseInt(cursor, 10, 64); err == nil {
-		from = time.Unix(0, ns)
+		from, l.gap = time.Unix(0, ns), false
 	}
+	l.start = from
 	if !from.Before(to) {
+		l.readTo = to
 		return nil, cursor, nil
 	}
 	entries, full, err := l.rangeQuery(ctx, l.cfg.Query, from, to, lokiPage*lokiMaxPages)
@@ -84,6 +94,7 @@ func (l *loki) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 		// read every line with that line's timestamp.
 		next = entries[len(entries)-1].Time.Add(time.Nanosecond)
 	}
+	l.readTo = next
 	return entries, strconv.FormatInt(next.UnixNano(), 10), nil
 }
 

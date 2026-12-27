@@ -53,7 +53,7 @@ func (e *Engine) Health() Health {
 		}
 	}
 	counts := e.Store.StateCounts()
-	h.Waiting, h.Untried = counts["proposed"], counts["new"]
+	h.Waiting, h.Untried = counts["proposed"]+counts["manual"], counts["new"]
 	h.OK = len(h.Wrong) == 0
 	return h
 }
@@ -142,6 +142,10 @@ func (e *Engine) Doctor(ctx context.Context, nerdrBin string, sandbox []string) 
 				}
 			}
 			cancel()
+			// Not needed for anything else, and so no fault.
+			if _, err := exec.LookPath("gh"); err != nil {
+				add("gh CLI", true, "not found; a pull request merged after its tab is closed will not be noticed")
+			}
 			if ok {
 				add("nerdr connection ("+folder+")", true, "connected")
 			} else {
