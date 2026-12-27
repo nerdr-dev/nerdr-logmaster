@@ -36,6 +36,14 @@ sent must be approved again.
 - **Auto mode is off for new sources** until you enable it on the source's page.
 - **Auto mode no longer sends warnings.** Set **Minimum level** to Warning under
   **Settings** to include them again.
+- **Errors that are not clearly code bugs have their own list.** New errors the agent
+  is unsure about, and operational errors that someone has to act on, go to **Needs
+  manual action**. Errors triaged before the upgrade stay where they are; use
+  **Move to Needs manual action** or **Retriage** on those you want there. If you
+  receive notifications for errors that need review, you also receive them for these.
+- **A merged fix is watched before the error counts as fixed.** Set **When a fix is
+  merged** to **Mark as fixed right away** under **Settings** to keep the old behavior.
+  Errors already marked as fixed stay fixed.
 - **Triage processes the most severe errors first,** then the most frequent.
 
 ## From loggmaster

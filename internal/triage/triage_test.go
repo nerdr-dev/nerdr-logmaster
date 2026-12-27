@@ -396,3 +396,16 @@ func TestAgentsWithToolsNeedLeave(t *testing.T) {
 		t.Error("an agent with no tools needs leave")
 	}
 }
+
+// Only an operational error the agent says needs nobody passes by itself.
+func TestNeedsAction(t *testing.T) {
+	for needs, want := range map[string]bool{``: false, `"needs_action":true,`: false, `"needs_action":null,`: false, `"needs_action":false,`: true} {
+		r := judgement(`{"verdict":"operational",`+needs+`"matching_rule_id":0,"title":"t","branch":"b","reason":"r"}`, nil, nil)
+		if r.Invalid || r.Verdict != Operational || r.Passes != want {
+			t.Errorf("%s: %+v", needs, r)
+		}
+	}
+	if r := judgement(`{"verdict":"unknown","needs_action":false,"matching_rule_id":0,"title":"t","reason":"r"}`, nil, nil); r.Passes {
+		t.Error("an unsure one passes by itself")
+	}
+}

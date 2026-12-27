@@ -141,6 +141,17 @@ type Source interface {
 // what there was to read: there is more, and it is worth reading at once.
 type More interface{ More() bool }
 
+// ReadTo is a source that can say how far its last poll read: all that
+// was logged before the time it gives. Zero when that is not known.
+type ReadTo interface{ ReadTo() time.Time }
+
+// Gap is a source that can say where its last poll started, and whether
+// that was somewhere else than at the cursor it was given: what was
+// logged between the two is not read, and may be lost.
+type Gap interface {
+	Gap() (start time.Time, gap bool)
+}
+
 // Bare says whether a Loki address is only where Loki is: with no ? and
 // no #, written out or empty, after which a token may stand.
 func Bare(address string) bool { return !strings.ContainsAny(address, "?#") }
@@ -210,8 +221,12 @@ func Now(cfg Config) (string, error) {
 		}
 		defer fh.Close()
 		st, err := fh.Stat()
-		if err != nil || st.Size() == 0 {
-			return "0", err
+		if err != nil {
+			return "", err
+		}
+		if st.Size() == 0 {
+			m, err := markStart(fh, st)
+			return "0:" + m, err
 		}
 		m, err := mark(fh, st, st.Size())
 		if err != nil {

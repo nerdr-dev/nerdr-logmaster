@@ -12,7 +12,7 @@
 <header><div class="mast">
   <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#48dbc0" d="M2 5h28l-5 6H2zm0 9h21l-5 6H2zm0 9h14l-5 6H2z"/></svg>logmaster</a>
   <nav aria-label="Main">
-    <a href="/" {{if eq .Nav "errors"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg><span>Errors</span>{{with index .Counts "proposed"}}<b class="count" title="Errors needing review">{{.}}</b>{{end}}</a>
+    <a href="/" {{if eq .Nav "errors"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg><span>Errors</span>{{with index .Counts "proposed"}}<b class="count" title="Errors needing review">{{.}}</b>{{end}}{{with index .Counts "manual"}}<b class="count" title="Errors needing manual action">{{.}}</b>{{end}}</a>
     <a href="/triage" {{if eq .Nav "triage"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Triage</span>{{with index .Counts "new"}}<b class="count" title="Errors waiting for triage">{{.}}</b>{{end}}</a>
     <a href="/logs" {{if eq .Nav "logs"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h14"/></svg><span>Logs</span></a>
     <a href="/rules" {{if eq .Nav "rules"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg><span>Do not fix</span></a>

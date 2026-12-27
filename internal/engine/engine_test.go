@@ -77,7 +77,8 @@ func (f *fakeNerdr) Call(_ context.Context, op string, p map[string]any, out any
 
 func setup(t *testing.T) (*Engine, *fakeTriager, *fakeNerdr, store.Source) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	setupDB = filepath.Join(t.TempDir(), "t.db")
+	st, err := store.Open(setupDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +95,14 @@ func setup(t *testing.T) (*Engine, *fakeTriager, *fakeNerdr, store.Source) {
 	if setupAutoMode != "" {
 		st.SetSetting(KeyAutoMode, setupAutoMode)
 	}
+	// What is merged is fixed at once here; the watching has its own tests.
+	st.SetSetting(KeyFixedWhen, store.FixedAtMerge)
 	nd := &fakeNerdr{}
 	return &Engine{Store: st, Triager: tr, Nerdr: nd, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, tr, nd, src
 }
+
+// setupDB is the database the last setup made.
+var setupDB string
 
 // setupAutoMode is the auto mode setup stores; "" stores none.
 var setupAutoMode = "off"
@@ -662,8 +668,8 @@ func TestAutoModeFindsTheOneBehindMany(t *testing.T) {
 	for i := 0; i < 60; i++ { // triage takes five a round
 		e.Tick(context.Background())
 	}
-	if n := e.Store.StateCounts()[store.StateProposed]; n != len(lines) {
-		t.Fatalf("%d of %d triaged", n, len(lines))
+	if c := e.Store.StateCounts(); c[store.StateProposed]+c[store.StateManual] != len(lines) {
+		t.Fatalf("%v of %d triaged", c, len(lines))
 	}
 	e.Store.SetSetting(KeyAutoMode, "on")
 	e.Tick(context.Background())
@@ -1209,7 +1215,7 @@ func TestRuleDeletedDuringTriage(t *testing.T) {
 
 func mustIncidents(t *testing.T, e *Engine) []store.Incident {
 	t.Helper()
-	incs, err := e.Store.Incidents([]string{store.StateNew, store.StateProposed, store.StateOther, store.StateSuppressed}, 10, 0)
+	incs, err := e.Store.Incidents([]string{store.StateNew, store.StateProposed, store.StateManual, store.StateOther, store.StateSuppressed}, 10, 0)
 	if err != nil || len(incs) == 0 {
 		t.Fatalf("no incidents: %v", err)
 	}
@@ -1457,7 +1463,7 @@ func TestRuleGoneSendsSuggestedBackToTriage(t *testing.T) {
 	tr.fn = func(triage.Input) triage.Result { return triage.Result{Verdict: triage.Unknown, Title: "t"} }
 	e.Ingest(src, []logs.Entry{entry("api", "ERROR upstream billing timed out")})
 	e.Tick(ctx)
-	if err := e.Store.Reject(one(t, e, store.StateProposed).ID, "the supplier's fault", false, 0); err != nil {
+	if err := e.Store.Reject(one(t, e, store.StateManual).ID, "the supplier's fault", false, 0); err != nil {
 		t.Fatal(err)
 	}
 	var rule int64
@@ -1529,7 +1535,7 @@ func TestSuggestedRuleRunsOut(t *testing.T) {
 		e.Tick(ctx)
 		e.Tick(ctx)
 		for _, inc := range mustIncidents(t, e) {
-			if inc.SuggestedRuleID != 0 || inc.State != store.StateProposed || inc.Title != "Judged without the rule" {
+			if inc.SuggestedRuleID != 0 || inc.State != store.StateManual || inc.Title != "Judged without the rule" {
 				t.Errorf("%s: error %d is %s, %q, rule %d", name, inc.ID, inc.State, inc.Title, inc.SuggestedRuleID)
 			}
 		}

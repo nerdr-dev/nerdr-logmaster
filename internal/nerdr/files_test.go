@@ -962,3 +962,15 @@ func TestTasksOfOneNumberAreTwo(t *testing.T) {
 		t.Fatalf("with the newer put away: %v", got)
 	}
 }
+
+func TestIsPull(t *testing.T) {
+	for url, want := range map[string]bool{
+		"https://github.com/acme/api.x/pull/7": true, "https://git.acme.com/a/b/pull/12": true,
+		"": false, "--web": false, "http://pr/7": false, "https://github.com/acme/api/pull/7/files": false,
+		"https://github.com/acme/api/issues/7": false, "https://github.com/acme/api/pull/7\n--web": false,
+	} {
+		if IsPull(url) != want {
+			t.Errorf("%q: %v", url, !want)
+		}
+	}
+}

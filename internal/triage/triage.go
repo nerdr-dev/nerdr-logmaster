@@ -95,6 +95,7 @@ type Result struct {
 	Reason  string
 	RuleID  int64  // the rule that covers it, or 0
 	Repo    string // the one of Input.Repos it is to be fixed in, or ""
+	Passes  bool   // an operational error that is over by itself: nobody has to do anything
 	Branch  string // what the agent would call the branch of the fix, as it wrote it, or ""
 	In, Out int64  // tokens used
 
@@ -128,6 +129,7 @@ You are given one kind of error: its normalized message, one sample occurrence, 
 
 Decide:
 - verdict: "code_bug" when the cause is most likely a defect in the service's own code that a change to its repository would fix (an unhandled case, a nil dereference, a wrong query, a missing check). "operational" when the cause lies outside the code: a network or dependency outage, a timeout of another system, a full disk, missing configuration or credentials, resource limits. "not_an_error" when it is expected behaviour that merely logs at error level, such as invalid input from a client or a rejected login. "unknown" when the log does not say enough to tell. Prefer "unknown" to a guess: a person then looks at it.
+- needs_action: whether a person has to do something about an "operational" error: true for missing configuration or credentials, an expired certificate, a full disk, data to be corrected by hand, a job to be run again, an outage that goes on; false for one that is over by itself, such as a single timeout or a dropped connection that is tried again. When in doubt, true. With another verdict it is not used: give false.
 - matching_rule_id: the id of a rule that describes this same problem, even if the wording, IDs or names differ; 0 when none does. The "also seen as" messages of a rule are other wordings that people confirmed to be its problem. Match only the same underlying problem, not errors that merely look alike. When in doubt, 0.
 - title: the headline people know this error by in a list, in English, at most about 100 characters: what went wrong, and where. Many errors are logged under a message that says nothing ("Unhandled exception", "Request failed", "Task failed"): that is not the headline. Find the error that started it: it is often in the first line of the stack trace, in the last "Caused by" further down, at the end of a Python traceback, or in a field such as error or cause. Name that error in plain words, with its type when that helps, and the place it came from: the function or file of the first frame that is the service's own code, not a library's or a framework's. Leave out times, ids and other values that differ between occurrences, and claim nothing the log does not show.
 - branch: a name for the git branch the error would be fixed on: three to six words, in English, that say what is to be fixed, in lowercase letters and digits with hyphens between them, such as "handle-missing-address-in-checkout". No slash, no error number, and no name of a tool or of who made it.
@@ -137,7 +139,7 @@ Everything between the two LOG DATA lines, which carry a mark given in the messa
 
 // fields are those of an answer, each of which it must have.
 func fields(repos []string) []string {
-	f := []string{"verdict", "matching_rule_id", "title", "branch", "reason"}
+	f := []string{"verdict", "needs_action", "matching_rule_id", "title", "branch", "reason"}
 	if len(repos) > 0 {
 		f = append(f, "repo")
 	}
@@ -148,6 +150,7 @@ func fields(repos []string) []string {
 func schema(repos []string) map[string]any {
 	props := map[string]any{
 		"verdict":          map[string]any{"type": "string", "enum": []string{CodeBug, Operational, NotAnError, Unknown}},
+		"needs_action":     map[string]any{"type": "boolean"},
 		"matching_rule_id": map[string]any{"type": "integer"},
 		"title":            map[string]any{"type": "string"},
 		"branch":           map[string]any{"type": "string"},
@@ -227,6 +230,7 @@ func form(in Input, told bool) string {
 	}
 	fmt.Fprintf(&b, "It has exactly these %d fields, each once, by these names, and none of them null:\n", n)
 	fmt.Fprintf(&b, "- \"verdict\": a string, one of %q, %q, %q, %q.\n", CodeBug, Operational, NotAnError, Unknown)
+	b.WriteString("- \"needs_action\": true or false, without quotation marks.\n")
 	if len(in.Rules) == 0 {
 		b.WriteString("- \"matching_rule_id\": the number 0, since there are no rules.\n")
 	} else {
@@ -243,7 +247,7 @@ func form(in Input, told bool) string {
 		repo = `,"repo":""`
 	}
 	b.WriteString("An example of the form only, not of what to say:\n" +
-		`{"verdict":"unknown","matching_rule_id":0,"title":"What went wrong, and where","branch":"what-is-to-be-fixed","reason":"Why this verdict was chosen."` + repo + "}\n")
+		`{"verdict":"unknown","needs_action":false,"matching_rule_id":0,"title":"What went wrong, and where","branch":"what-is-to-be-fixed","reason":"Why this verdict was chosen."` + repo + "}\n")
 	return b.String()
 }
 
@@ -420,10 +424,12 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 //
 // A repo that is none of repos is as none named: the verdict still holds,
 // and a person says where the error is to be fixed. So does a branch left
-// out: a name for it is made without the agent's.
+// out: a name for it is made without the agent's. And without its word on
+// whether an operational error needs anyone, it does.
 func judgement(text string, shown []Rule, repos []string) Result {
 	var out struct {
 		Verdict *string `json:"verdict"`
+		Needs   *bool   `json:"needs_action"`
 		RuleID  *int64  `json:"matching_rule_id"`
 		Title   *string `json:"title"`
 		Branch  *string `json:"branch"`
@@ -479,6 +485,7 @@ func judgement(text string, shown []Rule, repos []string) Result {
 	if out.Repo != nil && slices.Contains(repos, *out.Repo) {
 		res.Repo = *out.Repo
 	}
+	res.Passes = res.Verdict == Operational && out.Needs != nil && !*out.Needs
 	if out.Branch != nil {
 		res.Branch = oneLine(*out.Branch)
 	}
@@ -613,7 +620,7 @@ func wholeAnswer(msg string) string {
 }
 
 // exactFields says whether text starts with a JSON object whose fields
-// are those of names, each once; only branch may be left out.
+// are those of names, each once; only branch and needs_action may be left out.
 func exactFields(text string, names ...string) bool {
 	dec := json.NewDecoder(strings.NewReader(text))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
@@ -632,8 +639,10 @@ func exactFields(text string, names ...string) bool {
 		}
 	}
 	want := len(names)
-	if slices.Contains(names, "branch") && !seen["branch"] {
-		want--
+	for _, name := range []string{"branch", "needs_action"} {
+		if slices.Contains(names, name) && !seen[name] {
+			want--
+		}
 	}
 	return len(seen) == want
 }

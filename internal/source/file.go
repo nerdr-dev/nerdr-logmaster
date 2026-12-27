@@ -25,11 +25,18 @@ const fileFirstRead = 1 << 20
 var fileMaxRead int64 = 32 << 20
 
 type file struct {
-	cfg  Config
-	more bool
+	cfg    Config
+	more   bool
+	readTo time.Time
+	start  time.Time
+	gap    bool
 }
 
 func (f *file) More() bool { return f.more }
+
+func (f *file) Gap() (time.Time, bool) { return f.start, f.gap }
+
+func (f *file) ReadTo() time.Time { return f.readTo }
 
 // fileEdge is how much of a file's start, and of what stands just before
 // the offset, tells it from a file that takes its place at a rotation.
@@ -52,11 +59,64 @@ func mark(fh *os.File, st os.FileInfo, off int64) (string, error) {
 	return hex.EncodeToString(sum[:8]) + "/" + fileID(st), nil
 }
 
+// markStart is the mark of an offset at a file's start, where no line has
+// been read to know the file by: its identity, and of an empty file when
+// it was last written, or cut. One with a line begun and not ended has the
+// first bytes of that, up to fileEdge, and how many they are.
+func markStart(fh *os.File, st os.FileInfo) (string, error) {
+	id, err := mark(fh, st, 0)
+	if err != nil {
+		return "", err
+	}
+	if st.Size() == 0 {
+		return id + "@" + strconv.FormatInt(st.ModTime().UnixNano(), 10), nil
+	}
+	n := min(st.Size(), fileEdge)
+	begun, err := begins(fh, n)
+	return id + "#" + strconv.FormatInt(n, 10) + "#" + begun, err
+}
+
+// begins is a hash of a file's first n bytes.
+func begins(fh *os.File, n int64) (string, error) {
+	buf := make([]byte, n)
+	if _, err := fh.ReadAt(buf, 0); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(buf)
+	return hex.EncodeToString(sum[:8]), nil
+}
+
+// sameStart says whether the file is the one markStart gave was for, with
+// nothing done to it but written on.
+func sameStart(fh *os.File, st os.FileInfo, was string) bool {
+	id, err := mark(fh, st, 0)
+	if err != nil {
+		return false
+	}
+	if _, empty := strings.CutPrefix(was, id+"@"); empty {
+		if st.Size() > 0 {
+			return true
+		}
+		now, err := markStart(fh, st)
+		return err == nil && now == was
+	}
+	rest, ok := strings.CutPrefix(was, id+"#")
+	size, begun, _ := strings.Cut(rest, "#")
+	n, err := strconv.ParseInt(size, 10, 64)
+	if !ok || err != nil || n <= 0 || n > fileEdge || n > st.Size() {
+		return false
+	}
+	now, err := begins(fh, n)
+	return err == nil && now == begun
+}
+
 // Poll reads from the byte offset in cursor, "offset:mark". A file that
 // is shorter than the offset, or whose mark for it is another, is another
 // file, put in the old one's place by a rotation, and is read from its
 // start.
 func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, error) {
+	f.readTo, f.gap = time.Time{}, false
+	began := time.Now()
 	fh, err := f.cfg.open()
 	if err != nil {
 		return nil, cursor, err
@@ -66,21 +126,32 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 	if err != nil {
 		return nil, cursor, err
 	}
+	// What is lost of a file that is gone was written before now.
+	f.start = time.Now()
 	at, was, marked := strings.Cut(cursor, ":")
 	off, err := strconv.ParseInt(at, 10, 64)
 	skip := false
 	switch {
 	case err != nil || off < 0:
 		off = max(0, st.Size()-fileFirstRead)
-		skip = off > 0
+		skip, f.gap = off > 0, true
 	case off > st.Size():
-		off = 0
-	case marked && off > 0:
+		off, f.gap = 0, true // another file, or cut: how the old one ended is not read
+	case !marked:
+		f.gap = true // which file it is an offset in is not known
+	case off == 0:
+		// Nothing was read of the file, and it may be gone with all that
+		// was written to it since.
+		f.gap = !sameStart(fh, st, was)
+	default:
 		if m, err := mark(fh, st, off); err != nil || m != was {
-			off = 0
+			off, f.gap = 0, true
 		}
 	}
 	from := off
+	// Taken before the lines are read: a file cut and written anew while
+	// they are is then seen to be another by the next poll.
+	start, startErr := markStart(fh, st)
 	// Any offset may stand inside a line: one kept from a poll that began
 	// inside a line not yet ended does. read sees which by the byte before.
 	skip = off > 0
@@ -114,9 +185,17 @@ func (f *file) Poll(ctx context.Context, cursor string) ([]logs.Entry, string, e
 			same = err == nil && old == was
 		}
 		if !same {
+			f.start, f.gap = time.Now(), true
 			return entries, "0", nil
 		}
 		next += ":" + m
+	} else if startErr == nil {
+		next += ":" + start
+	}
+	// Read whole, to where it ended as it was opened: with a line there
+	// not yet ended, what that says is still to be read.
+	if off >= st.Size() {
+		f.readTo = began
 	}
 	return entries, next, nil
 }

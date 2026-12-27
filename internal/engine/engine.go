@@ -47,6 +47,7 @@ const (
 	KeyTriageModel   = "triage_model"       // "" is the agent's own
 	KeyTriageGuide   = "triage_guide"       // what the agent is told on how to judge the logs, besides what it always is
 	KeyTriageDaily   = "triage_daily_cap"
+	KeyFixedWhen     = store.KeyFixedWhen    // when an error is called fixed
 	KeyCooldownHours = "cooldown_hours"      // after a merge, how long the error may still occur before it is a regression
 	KeyAutoMinLevel  = store.KeyAutoMinLevel // the lowest level auto mode takes
 	KeyAutoMinCount  = store.KeyAutoMinCount // and how often an error must have been seen
@@ -65,7 +66,7 @@ const (
 
 // DefaultNotifyEvents are the notices sent when the settings name none:
 // all that ask something of a person.
-const DefaultNotifyEvents = store.NoticeWaiting + "," + store.NoticeRegression + "," + store.NoticeFailed + "," + store.NoticeSourceDown + "," + store.NoticeSourceUp
+const DefaultNotifyEvents = store.NoticeWaiting + "," + store.NoticeManual + "," + store.NoticeManualBack + "," + store.NoticeRegression + "," + store.NoticeFailed + "," + store.NoticeSourceDown + "," + store.NoticeSourceUp
 
 const DefaultTaskTemplate = `An error was found in the logs of {{source}} (service: {{service}}).
 
@@ -202,6 +203,10 @@ type Engine struct {
 	// Open, when set, makes the source to read src from, in place of
 	// source.New: for tests.
 	Open func(src store.Source) (source.Source, error)
+	// PullState asks for the state of a pull request; nil for the gh command.
+	PullState func(ctx context.Context, url string) (string, error)
+
+	followed map[int64]time.Time // when follow last asked for a dispatch's; its own alone
 
 	// nerdrMu makes one thing at a time of what reads nerdr's state and
 	// writes it to the dispatches: the round and the events run side by
@@ -259,6 +264,19 @@ func (e *Engine) Run(ctx context.Context) {
 			}
 		}
 	}()
+	// GitHub may be slow to answer too.
+	go func() {
+		t := time.NewTicker(tickEvery)
+		defer t.Stop()
+		for {
+			e.follow(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	t := time.NewTicker(tickEvery)
 	defer t.Stop()
 	for {
@@ -300,6 +318,7 @@ func (e *Engine) round(ctx context.Context) {
 // tidy queues the notices of errors that newly wait for a person, and
 // once an hour removes what is no longer of use.
 func (e *Engine) tidy() {
+	e.confirmFixed()
 	// With no nerdr set up auto mode sends nothing, whatever the
 	// settings say: all that waits, waits for a person.
 	autoOn := e.NerdrSet() && e.Store.Setting(KeyAutoMode, store.DefaultAutoMode) == "on"
@@ -420,6 +439,17 @@ func (e *Engine) Poll(ctx context.Context, src store.Source) error {
 		entries, next, err = s.Poll(ctx, from)
 	}
 	more := false
+	var read store.Read
+	if g, ok := s.(source.Gap); ok && err == nil {
+		if start, gap := g.Gap(); gap || from != src.Cursor {
+			read.GapTo = start.Unix()
+		}
+	}
+	if r, ok := s.(source.ReadTo); ok && err == nil {
+		if to := r.ReadTo(); !to.IsZero() {
+			read.To = to.Unix()
+		}
+	}
 	if m, ok := s.(source.More); ok && err == nil {
 		more = m.More()
 	}
@@ -434,7 +464,7 @@ func (e *Engine) Poll(ctx context.Context, src store.Source) error {
 	}
 	e.mu.Unlock()
 	if err == nil {
-		err = e.Store.RecordPoll(src, e.group(src, entries), &next, e.cooldown())
+		err = e.Store.RecordRead(src, e.group(src, entries), &next, e.cooldown(), read)
 	}
 	if errors.Is(err, store.ErrStale) {
 		return nil // the next poll reads it as it is now
@@ -1368,9 +1398,16 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 			e.Log.Warn("triage: second try after an invalid answer", "incident", inc.ID, "err", err)
 		}
 	}
+	// One like a rejected error waits for a person to confirm that. Else
+	// what is no clear bug in the code is for a person to look into, unless
+	// there is nothing for them to do.
 	state := store.StateProposed
-	if res.RuleID == 0 && (res.Verdict == triage.Operational || res.Verdict == triage.NotAnError) {
+	switch {
+	case res.RuleID != 0:
+	case res.Verdict == triage.NotAnError, res.Verdict == triage.Operational && res.Passes:
 		state = store.StateOther
+	case res.Verdict == triage.Operational, res.Verdict == triage.Unknown:
+		state = store.StateManual
 	}
 	return e.Store.Triaged(inc.ID, inc.Gen, state, res.Verdict, res.Title, res.Reason, res.Repo, res.Branch, res.RuleID)
 }
@@ -2201,9 +2238,18 @@ func (e *Engine) applyTabs(tabs []nerdr.Tab, ds []store.Dispatch) (found bool) {
 		if d.PRs != list {
 			u.PRs = &list
 		}
+		var in []string
+		for _, repo := range repos {
+			if seen[repo] {
+				in = append(in, repo)
+			}
+		}
+		if s := strings.Join(in, ","); d.Seen != s {
+			u.Seen = &s
+		}
 		if state == store.DispatchDone && len(dropped) > 0 && d.Error == "" {
 			sort.Strings(dropped)
-			u.Error = str("Pull request in " + strings.Join(dropped, ", ") + " was closed without merging; the fix may be incomplete.")
+			u.Error = str(droppedText(dropped))
 		}
 		if err := e.Store.UpdateDispatch(d.ID, u); err != nil {
 			e.Log.Error("update dispatch", "err", err)
@@ -2475,6 +2521,8 @@ func (e *Engine) repoNames(ctx context.Context) ([]string, error) {
 // in a notice: it goes to another service.
 var noticeText = map[string]string{
 	store.NoticeWaiting:    "Error needs review",
+	store.NoticeManual:     "Error needs manual action",
+	store.NoticeManualBack: "Error handled manually has returned",
 	store.NoticeRegression: "Error returned after fix (regression)",
 	store.NoticeFailed:     "Fix failed or closed without merging",
 	store.NoticeMerged:     "Fix merged",
@@ -2484,7 +2532,7 @@ var noticeText = map[string]string{
 }
 
 // NoticeKinds are the kinds of notice, in the order the settings list them.
-var NoticeKinds = []string{store.NoticeWaiting, store.NoticeRegression, store.NoticeFailed, store.NoticeMerged, store.NoticeSourceDown, store.NoticeSourceUp}
+var NoticeKinds = []string{store.NoticeWaiting, store.NoticeManual, store.NoticeManualBack, store.NoticeRegression, store.NoticeFailed, store.NoticeMerged, store.NoticeSourceDown, store.NoticeSourceUp}
 
 // NoticeLabel gives what a kind of notice says.
 func NoticeLabel(kind string) string { return noticeText[kind] }
@@ -2711,7 +2759,7 @@ func (e *Engine) AutoWhy(inc store.Incident, src store.Source) (mode string, why
 		say("regression after a previous fix (requires manual review)")
 	}
 	if e.Store.Held(inc.ID) {
-		say("previously cancelled from sending")
+		say("sending was cancelled, or the error was moved by hand")
 	}
 	switch level := e.Store.Setting(KeyAutoMinLevel, store.DefaultAutoMinLevel); {
 	case level == "fatal" && inc.Level != "fatal":

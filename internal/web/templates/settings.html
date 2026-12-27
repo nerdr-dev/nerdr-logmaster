@@ -90,9 +90,15 @@
     <textarea id="triage_guide" name="triage_guide" rows="6" maxlength="8000" placeholder="Timeouts against the billing service are operational.&#10;Failed validation of an order is always a code bug.&#10;Ignore errors from load tests: they are not errors.">{{index .D.V "triage_guide"}}</textarea>
     <p class="hint">How the agent is to judge your logs, in your own words. Added to its standard instructions, and followed where the two differ on the verdict. Sources can add their own. Applies to errors triaged from now on; use Retriage for earlier ones.</p>
     <p class="hint">Today: {{.D.Runs}} triage runs, {{.D.In}} input tokens, {{.D.Out}} output tokens.</p>
+    <label for="fixed_when">When a fix is merged</label>
+    <select id="fixed_when" name="fixed_when">
+      <option value="quiet" {{if ne (index .D.V "fixed_when") "merge"}}selected{{end}}>Watch first, mark as fixed when the error stays away</option>
+      <option value="merge" {{if eq (index .D.V "fixed_when") "merge"}}selected{{end}}>Mark as fixed right away</option>
+    </select>
+    <p class="hint">Either way, an error seen after the rollout cooldown reopens as a regression. Choosing to mark right away also applies to errors being watched now.</p>
     <label for="cooldown_hours">Rollout cooldown (hours)</label>
     <input type="number" id="cooldown_hours" name="cooldown_hours" min="0" required data-required="Enter a number, 0 or more." value="{{index .D.V "cooldown_hours"}}" style="max-width:160px">
-    <p class="hint">Expected time to deploy a merged fix. If the error recurs after this window, it reopens as a regression.</p>
+    <p class="hint">Expected time to deploy a merged fix. If the error recurs after this window, it reopens as a regression. When watching, this is also how long the error must stay away.</p>
   </div>
   <div class="panel">
     <h2>Highlighting</h2>

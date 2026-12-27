@@ -30,7 +30,8 @@ An agent (`claude`, `copilot`, `codex`, or `opencode`) triages each new kind of
 error once. The verdict is one of:
 
 - **Code bug:** A change in the code would fix it.
-- **Operational:** The cause is outside the code, such as a network outage.
+- **Operational:** The cause is outside the code, such as a network outage. The agent
+  also says whether someone has to do something about it.
 - **Not an error:** Expected behavior that is logged as an error.
 - **Unsure:** The log does not contain enough information.
 
@@ -44,6 +45,31 @@ If triage does not run, new errors stay under **Waiting for triage**, where you 
 still approve or reject them.
 
 [Security](security.md#triage-agents) explains how each agent is run.
+
+Where an error goes depends on the verdict:
+
+- Code bugs go to **Needs review**, and so does any error that resembles one you
+  rejected.
+- Operational errors that someone has to act on, and errors the agent is unsure
+  about, go to **Needs manual action**.
+- Operational errors that pass by themselves, such as a single timeout, and errors
+  that are not errors go to **Not a code bug**.
+
+## Manual action
+
+**Needs manual action** lists the errors a person has to look at. Fix the cause by
+hand, describe what you did, and choose **Done**. The error moves to **Handled
+manually**. If it turns out to be a bug in the code, approve it as usual.
+
+If the same error is seen again, it returns to **Needs manual action** with your
+earlier descriptions, without a new triage run. You can send a notification both when
+an error first needs manual action and when it returns.
+
+Passwords, keys, and email addresses are removed from descriptions as they are from
+log lines, but the filter does not catch everything. Descriptions are not included in
+notifications or sent to an agent.
+
+You can move an error between **Needs review** and **Needs manual action** on its page.
 
 ## The error list
 
@@ -73,6 +99,27 @@ Under **Do not fix**, you can export the list as a JSON file and import it into
 another logmaster instance. Rules match where service names are the same. A
 source-specific rule applies to the source with the same name, or to all sources if
 no matching source exists.
+
+## When an error is fixed
+
+When a fix is merged, the error moves to **Merged, watching**. It moves to **Fixed**
+when it has not been seen for the **Rollout cooldown** (24 hours by default), counted
+from the merge or from the last occurrence, whichever is later. The logs must
+also have been read past that time. If part of them was skipped, as when you jump to
+now or a file is rotated between two reads, the wait is extended by the time that was
+not read. An error seen later than the cooldown
+after the merge returns to **Needs review** as a regression.
+
+To skip the watching, set **When a fix is merged** to **Mark as fixed right away**
+under **Settings**. Regressions work the same way.
+
+If you close the nerdr tab before the pull request is merged, the error returns to
+**Needs review** as closed without a fix. Logmaster keeps checking the pull request
+every 10 minutes, for up to 30 days after the task was created, and the error moves on
+if it is merged. This requires the `gh` CLI, signed in as the user logmaster runs as.
+For task folders, it also requires **Look up pull requests on GitHub**. If a task covers
+multiple repos and it is not known what happened in one of them, the pull requests are
+not followed and the error stays in **Needs review**.
 
 ## Choosing repos
 
@@ -107,6 +154,7 @@ Auto mode never sends:
 - errors that return after a fix
 - errors the agent is unsure about
 - errors that resemble something you rejected
+- errors you moved to **Needs manual action**, until they are triaged again
 - errors whose repo was chosen only by the triage agent, unless you allow it
 
 An error's page explains what is preventing auto mode from sending it.
@@ -122,6 +170,8 @@ Logmaster can send notifications to a webhook (Slack, Discord, ntfy, or your own
 when:
 
 - an error needs review
+- an error needs manual action
+- an error you handled manually returns
 - an error returns after a fix
 - a fix fails or is closed without merging
 - a fix is merged
@@ -141,7 +191,8 @@ can be formatted for readability.
 Logmaster can delete errors a set number of days after they were last seen. This
 applies to errors that are not code bugs, match a rule, or were dismissed. Deletion
 is off until you set the number of days. Fixed errors are kept so that any error
-that returns is recognized as a regression.
+that returns is recognized as a regression. Errors you handled manually are kept with
+their descriptions.
 
 ## Moving the setup
 

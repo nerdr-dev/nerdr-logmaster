@@ -45,8 +45,8 @@ type Server struct {
 var stateLabels = map[string]string{
 	store.StateNew: "Waiting for triage", store.StateProposed: "Needs review", store.StateOther: "Not a code bug",
 	store.StateSuppressed: "Do not fix", store.StateApproved: "Pending send", store.StateSent: "In progress",
-	store.StateMerged: "Fixed", store.StateFailed: "Send failed", store.StateClosed: "Closed without fix",
-	store.StateDismissed:  "Dismissed",
+	store.StateMerged: "Fixed", store.StateWatching: "Merged, watching", store.StateFailed: "Send failed", store.StateClosed: "Closed without fix",
+	store.StateDismissed: "Dismissed", store.StateManual: "Needs manual action", store.StateHandled: "Handled manually",
 	store.DispatchPending: "Queued", store.DispatchRequested: "Requested", store.DispatchOpen: "Open",
 	store.DispatchDone: "Merged",
 }
@@ -301,9 +301,12 @@ var views = []struct {
 	States     []string
 }{
 	{"errors", "Needs review", []string{store.StateProposed, store.StateFailed, store.StateClosed}},
+	{"manual", "Needs manual action", []string{store.StateManual}},
 	{"waiting", "Waiting for triage", []string{store.StateNew}},
 	{"nerdr", "In progress", []string{store.StateApproved, store.StateSent}},
+	{"watching", "Merged, watching", []string{store.StateWatching}},
 	{"fixed", "Fixed", []string{store.StateMerged}},
+	{"handled", "Handled manually", []string{store.StateHandled}},
 	{"dismissed", "Dismissed", []string{store.StateDismissed}},
 	{"other", "Not a code bug", []string{store.StateOther}},
 	{"suppressed", "Do not fix", []string{store.StateSuppressed}},
@@ -365,15 +368,25 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		"Page": page, "Pages": pages, "Prev": page - 1, "Next": page + 1, "Total": total,
 		"F": f, "Filter": template.URL(filter), "Filtered": len(keep) > 0, "Here": "view=" + view.Key + filter + "&page=" + strconv.Itoa(page),
 		// What a person can decide on can be decided on many at a time.
-		"Bulk": view.Key == "errors" || view.Key == "waiting" || view.Key == "other"}
+		"Bulk": view.Key == "errors" || view.Key == "manual" || view.Key == "waiting" || view.Key == "other"}
 	// Where a fix is or was under way, its pull request is shown in the list.
 	var ids []int64
-	if view.Key == "nerdr" || view.Key == "errors" || view.Key == "fixed" {
+	if view.Key == "nerdr" || view.Key == "errors" || view.Key == "watching" || view.Key == "fixed" {
 		for _, inc := range incs {
 			ids = append(ids, inc.ID)
 		}
 	}
 	d["Dispatch"] = s.Store.LatestDispatches(ids)
+	ids = nil
+	if view.Key == "manual" || view.Key == "handled" { // what was done about it last
+		for _, inc := range incs {
+			ids = append(ids, inc.ID)
+		}
+	}
+	if d["Done"], err = s.Store.LatestResolutions(ids); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
 	kept := s.samplesOf(incs)
 	said := messages(incs, kept)
 	d["Says"] = said
@@ -401,16 +414,25 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 	case "reject":
 		done, err = s.Store.RejectMany(ids, r.PostForm.Get("reason"), false, 0)
 		what = "rejected and added to the do-not-fix list"
-	case "dismiss", "resolve", "retriage":
+	case "dismiss", "resolve", "retriage", "handled":
+		note := ""
+		if r.PostForm.Get("action") == "handled" {
+			var nerr error
+			if note, nerr = noteOf(r.PostForm.Get("note")); nerr != nil {
+				back(w, r, here, "", at("note", nerr))
+				return
+			}
+		}
 		do := map[string]func(int64) error{"dismiss": s.Store.Dismiss, "resolve": s.Store.Resolve,
+			"handled": func(id int64) error { return s.Store.Handle(id, note) },
 			"retriage": func(id int64) error {
-				err := s.Store.SetState(id, store.StateNew, store.StateProposed, store.StateOther)
+				err := s.Store.SetState(id, store.StateNew, store.StateProposed, store.StateManual, store.StateOther)
 				if err == nil {
 					s.Store.ClearTriageWait(id)
 				}
 				return err
 			}}[r.PostForm.Get("action")]
-		what = map[string]string{"dismiss": "dismissed", "resolve": "marked as fixed", "retriage": "queued for retriage"}[r.PostForm.Get("action")]
+		what = map[string]string{"dismiss": "dismissed", "resolve": "marked as fixed", "retriage": "queued for retriage", "handled": "marked as handled"}[r.PostForm.Get("action")]
 		for _, id := range ids {
 			switch e := do(id); {
 			case e == nil:
@@ -446,9 +468,20 @@ func bulkAnswer(action, what string, done, failed, all int, err error) (string, 
 	case done == all:
 		return fmt.Sprintf("%d errors %s.", done, what), nil
 	case action == "retriage":
-		return fmt.Sprintf("%d of %d errors %s. The rest were skipped (only errors needing review or marked not a code bug can be retriaged).", done, all, what), nil
+		return fmt.Sprintf("%d of %d errors %s. The rest were skipped (only errors needing review or manual action, or marked not a code bug can be retriaged).", done, all, what), nil
 	}
 	return fmt.Sprintf("%d of %d errors %s. The rest cannot perform this action in their current state.", done, all, what), nil
+}
+
+// maxNote is how long the note on what was done by hand may be.
+const maxNote = 8000
+
+// noteOf checks such a note.
+func noteOf(text string) (string, error) {
+	if text = strings.TrimSpace(text); utf8.RuneCountInString(text) > maxNote {
+		return "", fmt.Errorf("the description can be at most %d characters", maxNote)
+	}
+	return text, nil
 }
 
 func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
@@ -466,8 +499,14 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 	d["Says"] = said[inc.ID]
 	mark, hits := s.highlights([]store.Incident{inc}, map[int64][]store.Sample{inc.ID: samples}, said)
 	d["Highlight"], d["Hits"] = mark, hits[inc.ID]
+	if inc.State == store.StateWatching {
+		d["QuietAt"] = s.Engine.QuietAt(inc)
+	}
+	if n := len(dispatches); n > 0 && inc.State == store.StateClosed {
+		d["Follows"] = s.Engine.Follows(dispatches[n-1])
+	}
 	switch inc.State {
-	case store.StateNew, store.StateProposed, store.StateOther, store.StateFailed, store.StateClosed:
+	case store.StateNew, store.StateProposed, store.StateManual, store.StateOther, store.StateFailed, store.StateClosed:
 		d["Decidable"] = true
 		// All of one receiver, read with it held still: what the page
 		// says the task goes to is what the form is bound to.
@@ -479,6 +518,10 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 		d["AutoMode"], d["AutoWhy"] = s.Engine.AutoWhy(inc, src)
 		d["Agent"] = s.Store.Setting(engine.KeyNerdrAgent, "")
 		d["Review"] = s.Store.Setting(engine.KeyNerdrReview, "0") == "1"
+	}
+	if d["Resolutions"], err = s.Store.Resolutions(inc.ID); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
 	}
 	if inc.SuggestedRuleID != 0 {
 		if rule, err := s.Store.Rule(inc.SuggestedRuleID); err == nil && (rule.ExpiresAt == 0 || rule.ExpiresAt > time.Now().Unix()) {
@@ -561,18 +604,33 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 		err = s.Store.AddToRule(n, ruleID)
 		msg = "Added to the rule."
 	case "retriage":
-		if err = s.Store.SetState(n, store.StateNew, store.StateProposed, store.StateOther); err == nil {
+		if err = s.Store.SetState(n, store.StateNew, store.StateProposed, store.StateManual, store.StateOther); err == nil {
 			s.Store.ClearTriageWait(n) // asked for by a person: not behind an earlier failure
 		}
 		msg = "Queued for retriage."
 	case "promote":
-		err = s.Store.SetState(n, store.StateProposed, store.StateOther)
+		err = s.Store.SetState(n, store.StateProposed, store.StateOther, store.StateManual)
 		msg = "Moved to Needs review."
+	case "manual":
+		err = s.Store.ToManual(n)
+		msg = "Moved to Needs manual action."
+	case "handled":
+		var note string
+		if note, err = noteOf(r.FormValue("note")); err != nil {
+			err = at("note", err)
+			break
+		}
+		err = s.Store.Handle(n, note)
+		msg = "Marked as handled. If it is seen again, it returns to Needs manual action with your description."
 	case "reopen":
 		err = s.Store.Reopen(n)
 		msg = "Reopened and queued for triage."
 	case "resolve":
 		err = s.Store.Resolve(n)
+		msg = "Marked as fixed. It will reopen as a regression if seen again after the rollout cooldown."
+	case "confirm": // of the merge the page showed
+		merged, _ := strconv.ParseInt(r.FormValue("merged"), 10, 64)
+		err = s.Store.Confirm(n, merged)
 		msg = "Marked as fixed. It will reopen as a regression if seen again after the rollout cooldown."
 	case "dismiss":
 		err = s.Store.Dismiss(n)
@@ -586,7 +644,7 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && next != "" {
 		here = next
-		if next != "/" {
+		if strings.HasPrefix(next, "/incident/") {
 			msg += " Showing the next error."
 		} else {
 			msg += " That was the last error in the list."
@@ -1027,14 +1085,14 @@ func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
 // ---- settings ----
 
 var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview, engine.KeyAutoMode,
-	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyCooldownHours,
+	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyFixedWhen, engine.KeyCooldownHours,
 	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyAutoGuessed, engine.KeyHighlight, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
 
 var settingDefaults = map[string]string{
 	engine.KeyReceiver: "nerdr", engine.KeyTaskLookup: "0", engine.KeyAutoGuessed: "0",
 	engine.KeyTaskTemplate: engine.DefaultTaskTemplate, engine.KeyNerdrReview: "0", engine.KeyAutoMode: store.DefaultAutoMode, engine.KeyAutoMaxOpen: "3",
 	engine.KeyAutoPerHour: "3", engine.KeyTriageEnabled: "1", engine.KeyTriageAgent: triage.DefaultAgent, engine.KeyTriageDaily: "200",
-	engine.KeyCooldownHours: "24", engine.KeyAutoMinLevel: store.DefaultAutoMinLevel, engine.KeyAutoMinCount: "1", engine.KeyRetainDays: "0",
+	engine.KeyFixedWhen: store.FixedWhenQuiet, engine.KeyCooldownHours: "24", engine.KeyAutoMinLevel: store.DefaultAutoMinLevel, engine.KeyAutoMinCount: "1", engine.KeyRetainDays: "0",
 	engine.KeyNotifyFormat: "json", engine.KeyNotifyEvents: engine.DefaultNotifyEvents,
 }
 
@@ -1152,6 +1210,10 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 		case engine.KeyAutoMinLevel:
 			if v != "warn" && v != "fatal" {
 				v = store.DefaultAutoMinLevel
+			}
+		case engine.KeyFixedWhen:
+			if v != store.FixedAtMerge {
+				v = store.FixedWhenQuiet
 			}
 		case engine.KeyNotifyFormat:
 			if v != "text" {

@@ -11,7 +11,7 @@ import (
 // SchemaVersion is the version of the database's layout this program
 // reads and writes. It goes up with every change to the layout: a
 // database of an earlier one is copied before it is changed.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 // backupBefore copies the database at path, whole and as it stands, to a
 // file beside it before its layout is changed, and reads the copy to see
@@ -145,14 +145,16 @@ func (s *Store) TriageOrder(limit, offset int) ([]Incident, error) {
 // place in a Loki server is none in a file the source was pointed to
 // meanwhile, and a poll must not have its place moved back.
 func (s *Store) SetCursor(src Source, cursor string) error {
-	r, err := s.db.Exec(`UPDATE sources SET cursor=?, version=version+1 WHERE id=? AND version=? AND cursor=?`, cursor, src.ID, src.Version, src.Cursor)
-	if err != nil {
-		return err
-	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		return ErrStale
-	}
-	return nil
+	return s.tx(func(tx *sql.Tx) error {
+		r, err := tx.Exec(`UPDATE sources SET cursor=?, version=version+1 WHERE id=? AND version=? AND cursor=?`, cursor, src.ID, src.Version, src.Cursor)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return ErrStale
+		}
+		return gap(tx, src.ID, now())
+	})
 }
 
 // Held says whether a person took the error back from being sent: auto

@@ -317,3 +317,7 @@ form[aria-busy=true] button { opacity: .6; cursor: progress; }
 .map-row > input.note { color: var(--muted); font-style: italic; }
 .map-row > button { padding: 7px 10px; }
 @media (max-width: 600px) { .map-row { flex-wrap: wrap; } .map-row > input, .map-row > .picker { flex-basis: 100%; } .map-row > span { display: none; } }
+
+/* what was done by hand about an error */
+.facts .note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.queue .sub.done { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
