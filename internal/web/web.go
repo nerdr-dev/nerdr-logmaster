@@ -48,7 +48,7 @@ var stateLabels = map[string]string{
 	store.StateMerged: "Fixed", store.StateWatching: "Merged, watching", store.StateFailed: "Send failed", store.StateClosed: "Closed without fix",
 	store.StateDismissed: "Dismissed", store.StateManual: "Needs manual action", store.StateHandled: "Handled manually",
 	store.DispatchPending: "Queued", store.DispatchRequested: "Requested", store.DispatchOpen: "Open",
-	store.DispatchDone: "Merged",
+	store.DispatchDone: "Merged", store.DispatchNoFix: "No code change needed",
 }
 
 var verdictLabels = map[string]string{
@@ -369,9 +369,10 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		"F": f, "Filter": template.URL(filter), "Filtered": len(keep) > 0, "Here": "view=" + view.Key + filter + "&page=" + strconv.Itoa(page),
 		// What a person can decide on can be decided on many at a time.
 		"Bulk": view.Key == "errors" || view.Key == "manual" || view.Key == "waiting" || view.Key == "other"}
-	// Where a fix is or was under way, its pull request is shown in the list.
+	// Where a fix is or was under way, its pull request is shown in the
+	// list, or what its agent found when there was nothing to fix.
 	var ids []int64
-	if view.Key == "nerdr" || view.Key == "errors" || view.Key == "watching" || view.Key == "fixed" {
+	if view.Key == "nerdr" || view.Key == "errors" || view.Key == "watching" || view.Key == "fixed" || view.Key == "manual" || view.Key == "other" {
 		for _, inc := range incs {
 			ids = append(ids, inc.ID)
 		}

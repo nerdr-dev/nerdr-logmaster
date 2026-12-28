@@ -11,7 +11,7 @@ import (
 // SchemaVersion is the version of the database's layout this program
 // reads and writes. It goes up with every change to the layout: a
 // database of an earlier one is copied before it is changed.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 // backupBefore copies the database at path, whole and as it stands, to a
 // file beside it before its layout is changed, and reads the copy to see
@@ -181,10 +181,10 @@ func (s *Store) AutoRoom() (r Room, err error) {
 
 // ToArchive lists, by folder, the branches of the tasks that are over
 // and were sent to a folder named with prefix: merged, failed or
-// closed, and those whose errors were deleted since.
+// closed, or found to need no fix, and those whose errors were deleted since.
 func (s *Store) ToArchive(prefix string) (map[string][]string, error) {
-	rows, err := s.db.Query(`SELECT folder, branch FROM dispatches WHERE substr(folder,1,length(?1))=?1 AND state IN (?2,?3,?4)
-		UNION SELECT folder, branch FROM archive_pending WHERE substr(folder,1,length(?1))=?1`, prefix, DispatchDone, DispatchFailed, DispatchClosed)
+	rows, err := s.db.Query(`SELECT folder, branch FROM dispatches WHERE substr(folder,1,length(?1))=?1 AND state IN (?2,?3,?4,?5)
+		UNION SELECT folder, branch FROM archive_pending WHERE substr(folder,1,length(?1))=?1`, prefix, DispatchDone, DispatchFailed, DispatchClosed, DispatchNoFix)
 	if err != nil {
 		return nil, err
 	}

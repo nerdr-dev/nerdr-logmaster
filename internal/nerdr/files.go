@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -40,7 +41,9 @@ type TaskFile struct {
 // StatusFile is what a client says of a task it took.
 type StatusFile struct {
 	// State is "taken" or "open" while it is worked on, "failed" or
-	// "closed" when it was given up. Merged is said by the pull requests.
+	// "closed" when it was given up; "not_a_bug" or "manual_action" when
+	// nothing in the code is to be changed, with the cause in Note.
+	// Merged is said by the pull requests.
 	State string       `json:"state"`
 	Note  string       `json:"note,omitempty"`
 	PRs   []StatusPull `json:"prs,omitempty"`
@@ -567,7 +570,7 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 			tabs = append(tabs, Tab{ID: t.ID, Name: t.Branch, Status: Unreadable})
 			continue
 		}
-		tab := Tab{ID: taskID(t.Branch), Name: t.Branch, Status: t.status.State}
+		tab := Tab{ID: taskID(t.Branch), Name: t.Branch, Status: t.line()}
 		unsettled := t.unsaid // GitHub is to say of a repo, and has not yet; or its client's word is not read
 		// When GitHub last said a pull request of the task was merged.
 		// What it said of another repo before that, that it has none or
@@ -655,6 +658,14 @@ func (f *Files) tabs(context.Context) ([]Tab, error) {
 					tab.Branches[i].PRState = "merged (other repos pending)"
 				}
 			}
+		}
+		// That there is nothing to fix ends the task: it is not said
+		// before GitHub has been asked, since the client wrote it, of
+		// each repo it is asked for. There may be a pull request.
+		if t.foundStart() != "" && slices.ContainsFunc(t.Repos, func(repo string) bool {
+			return f.asks(repo) && (!answers[repo].known || answers[repo].answered.Before(t.saidAt))
+		}) {
+			tab.Status = ""
 		}
 		tabs = append(tabs, tab)
 	}
@@ -750,7 +761,7 @@ func (f *Files) Refresh(ctx context.Context) {
 			// (Not more often than lookRetry, should GitHub not answer.)
 			// For this repo alone: the others of the task keep theirs.
 			wait := every
-			if found && t.saidAt.After(was.answered) {
+			if (found || t.foundStart() != "") && t.saidAt.After(was.answered) {
 				wait = min(wait, lookRetry)
 			}
 			// So with one whose answer is older than a merge in another

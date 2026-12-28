@@ -20,7 +20,7 @@ import (
 const (
 	StateNew        = "new"        // waits for triage
 	StateProposed   = "proposed"   // in the error list, waits for a person
-	StateOther      = "other"      // triage says it is not a bug in the code
+	StateOther      = "other"      // triage, or the agent that was to fix it, says it is not a bug in the code
 	StateSuppressed = "suppressed" // a do-not-fix rule covers it
 	StateApproved   = "approved"   // approved, not yet with nerdr
 	StateSent       = "sent"       // a nerdr tab works on it
@@ -41,6 +41,7 @@ const (
 	DispatchDone      = "done"      // its pull request is merged
 	DispatchFailed    = "failed"
 	DispatchClosed    = "closed"
+	DispatchNoFix     = "no_fix" // its agent found that nothing in the code is to be changed
 )
 
 type Source struct {
@@ -147,6 +148,7 @@ type Dispatch struct {
 	Folder      string // the folder of the nerdr it was approved for; "" from before that was kept
 	Seen        string // the repositories its tab was seen to have the branch in, comma separated
 	Guessed     bool   // only triage named its repository, and no person has looked at it
+	Status      string // what its agent last said of where the work stands; with DispatchNoFix, why there is nothing to fix
 }
 
 type Store struct {
@@ -285,6 +287,7 @@ func Open(path string) (*Store, error) {
 		`samples ADD COLUMN message TEXT NOT NULL DEFAULT ''`,
 		`sources ADD COLUMN read_to INTEGER NOT NULL DEFAULT 0`,
 		`dispatches ADD COLUMN seen TEXT NOT NULL DEFAULT ''`,
+		`dispatches ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(`ALTER TABLE ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
@@ -1317,7 +1320,7 @@ func releaseRules(tx *sql.Tx, where string, args ...any) error {
 
 // ---- dispatches ----
 
-const dispatchCols = `id,incident_id,attempt,branch,repo,agent,model,task,review,actor,state,tab_id,pr_url,pr_state,ci,agent_state,review_sent,error,created_at,requested_at,prs,folder,guessed,seen`
+const dispatchCols = `id,incident_id,attempt,branch,repo,agent,model,task,review,actor,state,tab_id,pr_url,pr_state,ci,agent_state,review_sent,error,created_at,requested_at,prs,folder,guessed,seen,status`
 
 // ErrBusy is a setting not changed for what is under way.
 var ErrBusy = errors.New("busy")
@@ -1425,7 +1428,7 @@ func (s *Store) ClearAutoWould(id int64) error {
 func scanDispatch(r scanner) (Dispatch, error) {
 	var x Dispatch
 	err := r.Scan(&x.ID, &x.IncidentID, &x.Attempt, &x.Branch, &x.Repo, &x.Agent, &x.Model, &x.Task, &x.Review, &x.Actor, &x.State,
-		&x.TabID, &x.PRURL, &x.PRState, &x.CI, &x.AgentState, &x.ReviewSent, &x.Error, &x.CreatedAt, &x.RequestedAt, &x.PRs, &x.Folder, &x.Guessed, &x.Seen)
+		&x.TabID, &x.PRURL, &x.PRState, &x.CI, &x.AgentState, &x.ReviewSent, &x.Error, &x.CreatedAt, &x.RequestedAt, &x.PRs, &x.Folder, &x.Guessed, &x.Seen, &x.Status)
 	return x, err
 }
 
@@ -1694,9 +1697,15 @@ func (s *Store) Dispatches(incidentID int64, states ...string) ([]Dispatch, erro
 	return out, rows.Err()
 }
 
+// NoFix is what an error becomes when the agent that was to fix it found
+// nothing to change in the code: its state and its verdict.
+type NoFix struct{ State, Verdict string }
+
 // DispatchUpdate is a change to a dispatch; nil fields are left alone.
 type DispatchUpdate struct {
-	State, TabID, PRURL, PRState, CI, PRs, Seen, AgentState, Error *string
+	State, TabID, PRURL, PRState, CI, PRs, Seen, AgentState, Error, Status *string
+	// NoFix goes with State DispatchNoFix: what becomes of the error.
+	NoFix NoFix
 	// OnlyIf, when not empty, is the state the dispatch must still be in
 	// for the change to be made.
 	OnlyIf string
@@ -1861,6 +1870,7 @@ func (s *Store) UpdateDispatch(id int64, u DispatchUpdate) error {
 		add("seen", u.Seen)
 		add("agent_state", u.AgentState)
 		add("error", u.Error)
+		add("status", u.Status)
 		if len(set) == 0 {
 			return nil
 		}
@@ -1874,6 +1884,14 @@ func (s *Store) UpdateDispatch(id int64, u DispatchUpdate) error {
 		}
 		if n, _ := r.RowsAffected(); n == 0 || u.State == nil {
 			return nil
+		}
+		if *u.State == DispatchNoFix {
+			// As with a verdict of triage, whether it is to be told of
+			// goes by the state it is given.
+			_, err := tx.Exec(`UPDATE incidents SET state=?, verdict=?, auto_would=0, suggested_rule_id=0, notified=0, gen=gen+1
+				WHERE id=(SELECT incident_id FROM dispatches d WHERE id=? AND NOT EXISTS (SELECT 1 FROM dispatches n WHERE n.incident_id=d.incident_id AND n.id>d.id)) AND state IN (?,?)`,
+				u.NoFix.State, u.NoFix.Verdict, id, StateApproved, StateSent)
+			return err
 		}
 		incState := map[string]string{DispatchOpen: StateSent, DispatchDone: StateMerged, DispatchFailed: StateFailed, DispatchClosed: StateClosed}[*u.State]
 		if incState == "" {

@@ -44,6 +44,9 @@ sent must be approved again.
 - **A merged fix is watched before the error counts as fixed.** Set **When a fix is
   merged** to **Mark as fixed right away** under **Settings** to keep the old behavior.
   Errors already marked as fixed stay fixed.
+- **The agent in nerdr can report that no code change is needed.** The error then moves
+  to **Not a code bug** or **Needs manual action** with the cause. The instructions for
+  this are added to every task, also when you have your own task template.
 - **Triage processes the most severe errors first,** then the most frequent.
 
 ## From loggmaster

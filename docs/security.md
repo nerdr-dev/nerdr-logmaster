@@ -58,6 +58,11 @@ In the task for nerdr, everything from the logs is placed in a marked block that
 the agent is instructed to treat as data. This reduces the risk but does not
 eliminate it.
 
+The agent can report that an error [needs no code
+change](features.md#when-there-is-nothing-to-fix), which moves it out of the active
+list. Log text that misleads the agent could therefore hide an error. The error stays
+visible under **Not a code bug**, and no do-not-fix rule is created.
+
 Auto mode [holds back](features.md#auto-mode) errors where a mistake is most
 likely, and it is off for new sources until you enable it.
 
