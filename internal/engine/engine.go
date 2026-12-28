@@ -368,7 +368,7 @@ func (e *Engine) tidy() {
 	if gone, err := e.Store.PruneBy(KeyRetainDays); err != nil {
 		e.Log.Error("prune", "err", err)
 	} else if gone > 0 {
-		e.Log.Info("deleted old errors that were done with", "errors", gone)
+		e.Log.Info("deleted old closed issues", "errors", gone)
 	}
 }
 
@@ -1212,7 +1212,7 @@ func (e *Engine) triagePending(ctx context.Context) {
 	}
 	on, why, err := e.triageOn()
 	if err != nil {
-		e.Log.Warn("triage: the setting could not be read; new errors wait", "err", err)
+		e.Log.Warn("triage: the setting could not be read; new issues wait", "err", err)
 		return
 	}
 	if !on {
@@ -1413,7 +1413,7 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 }
 
 // errNotRun is triageOne's when the agent may no longer be run on the error.
-var errNotRun = errors.New("the agent may no longer be run on this error")
+var errNotRun = errors.New("the agent may no longer be run on this issue")
 
 // mayTriage says whether the agent may be run now on inc, as it was read:
 // triage is on, the day's limit is not reached, and inc still waits for
@@ -1924,7 +1924,7 @@ func (e *Engine) approveIn(incidentID int64, actor, task, asked, branch string, 
 		}
 	}
 	if len(repos) == 0 {
-		return &RepoError{fmt.Sprintf("no repo configured for this error; enter one here or set a repo label, repo map, or default repo on source %q", src.Name)}
+		return &RepoError{fmt.Sprintf("no repo configured for this issue; enter one here or set a repo label, repo map, or default repo on source %q", src.Name)}
 	}
 	if auto != nil {
 		with := *auto
@@ -2387,7 +2387,7 @@ func (e *Engine) TakeBack(incidentID int64) error {
 }
 
 // ErrNerdrBusy is the folder of nerdr's not changed, for what is with it.
-var ErrNerdrBusy = errors.New("cannot change the task receiver while tasks are queued or in progress; wait for active tasks to finish and cancel queued ones on their error pages")
+var ErrNerdrBusy = errors.New("cannot change the task receiver while tasks are queued or in progress; wait for active tasks to finish and cancel queued ones on their issue pages")
 
 // SaveSettings stores settings and connects to the nerdr of the folder
 // they give. The folder is not changed while anything is with nerdr or
@@ -2572,10 +2572,10 @@ func (e *Engine) repoNames(ctx context.Context) ([]string, error) {
 // noticeText is what each kind of notice says. Nothing from the logs is
 // in a notice: it goes to another service.
 var noticeText = map[string]string{
-	store.NoticeWaiting:    "Error needs review",
-	store.NoticeManual:     "Error needs manual action",
-	store.NoticeManualBack: "Error handled manually has returned",
-	store.NoticeRegression: "Error returned after fix (regression)",
+	store.NoticeWaiting:    "Issue needs review",
+	store.NoticeManual:     "Issue needs manual action",
+	store.NoticeManualBack: "Issue handled manually has returned",
+	store.NoticeRegression: "Issue returned after fix (regression)",
 	store.NoticeFailed:     "Fix failed or closed without merging",
 	store.NoticeMerged:     "Fix merged",
 	store.NoticeSourceDown: "Source read failed",
@@ -2651,7 +2651,7 @@ func NoticeBody(n store.Notice, base string) (title, text, link string) {
 	title = noticeText[n.Kind]
 	text = title
 	if n.IncidentID != 0 {
-		text += fmt.Sprintf(": error #%d", n.IncidentID)
+		text += fmt.Sprintf(": issue #%d", n.IncidentID)
 	}
 	if n.Source != "" {
 		text += " (source " + strings.Join(strings.Fields(n.Source), " ") + ")"
@@ -2811,7 +2811,7 @@ func (e *Engine) AutoWhy(inc store.Incident, src store.Source) (mode string, why
 		say("regression after a previous fix (requires manual review)")
 	}
 	if e.Store.Held(inc.ID) {
-		say("sending was cancelled, or the error was moved by hand")
+		say("sending was cancelled, or the issue was moved by hand")
 	}
 	switch level := e.Store.Setting(KeyAutoMinLevel, store.DefaultAutoMinLevel); {
 	case level == "fatal" && inc.Level != "fatal":

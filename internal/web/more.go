@@ -126,7 +126,7 @@ func (s *Server) sourceRead(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrOff) {
 		err = errors.New("source is disabled; enable it to read logs")
 	}
-	back(w, r, "/sources", "Poll triggered. New errors will appear shortly.", err)
+	back(w, r, "/sources", "Poll triggered. New issues will appear shortly.", err)
 }
 
 // listQuery is what says in an address which list an error was opened from.

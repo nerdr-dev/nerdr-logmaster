@@ -1,10 +1,10 @@
 {{define "title"}}Do not fix{{end}}
 {{define "content"}}
 <h1>Do not fix</h1>
-<p class="lead">Rejected errors. Matching fingerprints are hidden from Needs review. The triage agent checks these rules for new errors and suggests matches for you to confirm. Extending an expired rule reactivates it.</p>
+<p class="lead">Rejected issues. Matching fingerprints are hidden from Needs review. The triage agent checks these rules for new issues and suggests matches for you to confirm. Extending an expired rule reactivates it.</p>
 <div class="panel share">
   <h2>Import &amp; export</h2>
-  <p class="hint">Export your rules as JSON to reuse in another logmaster instance. Rules match by service name and error fingerprint. Source-specific rules attach to a matching source name, or apply to all sources if none matches. Duplicate rules are skipped. Because the triage agent reads these rules, only import files from sources you trust.</p>
+  <p class="hint">Export your rules as JSON to reuse in another logmaster instance. Rules match by service name and issue fingerprint. Source-specific rules attach to a matching source name, or apply to all sources if none matches. Duplicate rules are skipped. Because the triage agent reads these rules, only import files from sources you trust.</p>
   <div class="actions">
     <a class="edit" href="/rules/export" download>Export rules</a>
     <form method="post" action="/rules/import" enctype="multipart/form-data" class="import" data-form>
@@ -15,7 +15,7 @@
 </div>
 {{if .D.Rules}}
 <div class="scroll" tabindex="0"><table>
-<tr><th>Error</th><th>Reason</th><th>Applies to</th><th>Variants</th><th>Created</th><th></th></tr>
+<tr><th>Issue</th><th>Reason</th><th>Applies to</th><th>Variants</th><th>Created</th><th></th></tr>
 {{range .D.Rules}}
 <tr>
   <td>{{if ne .Title .Template}}<span class="headline">{{headline .Title ""}}</span><div class="sub">{{tidy .Template}}</div>{{else}}<span class="headline">{{headline "" (tidy .Title)}}</span>{{with pattern "" (tidy .Template) nil}}<div class="sub">{{.}}</div>{{end}}{{end}}</td>
@@ -34,11 +34,11 @@
     {{if .ExpiresAt}}<div class="sub">{{if lt .ExpiresAt $.D.Now}}<span class="chip bad">expired</span>{{else}}until {{ts .ExpiresAt}}{{end}}</div>{{end}}</td>
   <td class="num">{{.Prints}}</td>
   <td class="nowrap">{{ts .CreatedAt}}</td>
-  <td><form method="post" action="/rules/{{.ID}}/delete" class="inline" onsubmit="return confirm('Delete this rule? Matching errors will be retriaged.')"><button class="danger">Delete</button></form></td>
+  <td><form method="post" action="/rules/{{.ID}}/delete" class="inline" onsubmit="return confirm('Delete this rule? Matching issues will be retriaged.')"><button class="danger">Delete</button></form></td>
 </tr>
 {{end}}
 </table></div>
 {{else}}
-<div class="empty">No do-not-fix rules yet. Rejected errors appear here.</div>
+<div class="empty">No do-not-fix rules yet. Rejected issues appear here.</div>
 {{end}}
 {{end}}

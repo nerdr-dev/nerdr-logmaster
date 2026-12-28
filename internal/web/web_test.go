@@ -162,7 +162,7 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 	}
 	w := do("POST", "/incidents/bulk", url.Values{"here": {"view=errors&q=x"}, "action": {"dismiss"},
 		"id": {strconv.FormatInt(incs[0].ID, 10), strconv.FormatInt(incs[1].ID, 10)}})
-	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, "/?view=errors&q=x&msg=2+errors+dismissed") {
+	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, "/?view=errors&q=x&msg=2+issues+dismissed") {
 		t.Fatalf("after putting two away: %s", loc)
 	}
 	if c := st.StateCounts(); c[store.StateDismissed] != 2 || c[store.StateProposed] != 1 {
@@ -206,7 +206,7 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 	form := url.Values{"name": {"new"}, "kind": {"file"}, "url": {logFile}, "min_level": {"error"}, "repo": {"api"},
 		"service_label": {"shop"}, "ignore": {"health check"}, "enabled": {"1"}}
 	body = do("POST", "/sources/test", form).Body.String()
-	if !strings.Contains(body, "Read 3 lines") || !strings.Contains(body, "1 error groups") || !strings.Contains(body, "could not be saved") ||
+	if !strings.Contains(body, "Read 3 lines") || !strings.Contains(body, "forming 1 issue.") || !strings.Contains(body, "could not be saved") ||
 		!strings.Contains(body, `>health check</textarea>`) {
 		t.Fatalf("the test of a source shows:\n%s", body)
 	}
@@ -236,7 +236,7 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 	}
 
 	// When some could not be done, the answer says how many were, with the error.
-	if _, err := bulkAnswer("dismiss", "dismissed", 1, 1, 2, errors.New("disk full")); err == nil || !strings.Contains(err.Error(), "1 of 2 errors dismissed") || !strings.Contains(err.Error(), "disk full") {
+	if _, err := bulkAnswer("dismiss", "dismissed", 1, 1, 2, errors.New("disk full")); err == nil || !strings.Contains(err.Error(), "1 of 2 issues dismissed") || !strings.Contains(err.Error(), "disk full") {
 		t.Fatalf("one done and one failed answers %v", err)
 	}
 

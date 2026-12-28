@@ -527,7 +527,7 @@ func (s *Store) DeleteSource(id int64) error {
 		var busy int
 		tx.QueryRow(`SELECT count(*) FROM incidents WHERE source_id=? AND state IN (?,?)`, id, StateApproved, StateSent).Scan(&busy)
 		if busy > 0 {
-			return fmt.Errorf("%d errors from this source are currently in progress", busy)
+			return fmt.Errorf("%d issues from this source are currently in progress", busy)
 		}
 		if err := releaseRules(tx, `source_id=?`, id); err != nil {
 			return err
@@ -921,7 +921,7 @@ func (s *Store) SetState(id int64, to string, from ...string) error {
 
 // ErrState is given when an incident is not in a state the action is for:
 // someone else, or auto mode, got there first.
-var ErrState = errors.New("this error's state has changed, so this action is no longer valid")
+var ErrState = errors.New("this issue's state has changed, so this action is no longer valid")
 
 // MarkAutoWould is shadow mode's mark: auto mode would take the
 // incident, by its source as it was at sourceVersion. A source changed
@@ -1772,7 +1772,7 @@ func (s *Store) Request(id int64, maxOpen, perHour int) error {
 
 // ErrRecalled is given for a dispatch auto mode approved and may no
 // longer send: it is gone, and its error waits for a person again.
-var ErrRecalled = errors.New("error is no longer eligible for auto mode")
+var ErrRecalled = errors.New("issue is no longer eligible for auto mode")
 
 // RecallAuto takes back what auto mode approved and nerdr has not yet
 // been asked for, when auto mode is no longer on, the error's source no

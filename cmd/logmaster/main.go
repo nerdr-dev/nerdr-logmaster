@@ -128,7 +128,7 @@ func main() {
 	dbPath := flag.String("db", env("LOGMASTER_DB", ""), "database file path (default ~/.local/share/logmaster/logmaster.db)")
 	folder := flag.String("nerdr-folder", env("LOGMASTER_NERDR_FOLDER", ""), "nerdr workspace folder (defaults to the value in Settings)")
 	bin := flag.String("nerdr-bin", env("LOGMASTER_NERDR_BIN", "nerdr"), "path to the nerdr binary")
-	noTriage := flag.Bool("no-triage", false, "disable automatic triage; send all new errors straight to Needs review")
+	noTriage := flag.Bool("no-triage", false, "disable automatic triage; send all new issues straight to Needs review")
 	sandbox := flag.String("triage-sandbox", env("LOGMASTER_TRIAGE_SANDBOX", ""), "command prefix to sandbox the triage agent (e.g. \"my-sandbox --\")")
 	fileDirs := flag.String("allow-file-dir", env("LOGMASTER_ALLOW_FILE_DIR", ""), "comma-separated folders file sources may read from (default "+strings.Join(web.DefaultFileDirs, ",")+"); use * for any")
 	tokenEnvs := flag.String("allow-token-env", env("LOGMASTER_ALLOW_TOKEN_ENV", ""), "comma-separated environment variables allowed as source tokens: NAME or NAME=host (default: "+web.DefaultTokenPrefix+"*); use * for any")
@@ -224,11 +224,11 @@ func doctor(dbPath, folder, bin string, sandbox []string, noTriage bool, fileDir
 		fmt.Println(mark + c.What + ": " + c.Text)
 	}
 	if missing == 1 {
-		fmt.Println("\n1 issue found.")
+		fmt.Println("\n1 problem found.")
 		return 1
 	}
 	if missing > 1 {
-		fmt.Printf("\n%d issues found.\n", missing)
+		fmt.Printf("\n%d problems found.\n", missing)
 		return 1
 	}
 	fmt.Println("\nAll checks passed.")
@@ -275,7 +275,7 @@ func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string,
 	}()
 	eng.ApplyNerdrFolder()
 	if folder = eng.NerdrFolder(); folder == "" {
-		log.Warn("no task receiver is configured; approved errors cannot be sent until you configure one in Settings or pass -nerdr-folder")
+		log.Warn("no task receiver is configured; approved issues cannot be sent until you configure one in Settings or pass -nerdr-folder")
 	}
 	go eng.Run(ctx)
 

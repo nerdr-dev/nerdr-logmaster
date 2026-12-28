@@ -8,31 +8,33 @@ A source is a Loki server or a log file. Add and edit sources under **Sources**.
   password (basic authentication, as used by Grafana Cloud). The token is read from
   an environment variable and never stored.
 - **Testing:** **Test (last hour)** tests the current form settings. It shows the
-  kinds of errors it finds and the repos they would be fixed in, without storing or
+  kinds of issues it finds and the repos they would be fixed in, without storing or
   sending anything. Test a new source before you save it, since logmaster starts
   reading it immediately.
 - **Ignoring lines:** A source can list text strings and `/patterns/`; matching
   lines are dropped. Only the first line of an entry is checked, not the stack trace
   below it.
 - **Catching up:** You can limit how many hours back a Loki source reads, so old
-  errors are not triaged and sent as new after extended downtime. A source that is
+  issues are not triaged and sent as new after extended downtime. A source that is
   behind has a **Jump to now** button under **Sources**, which skips unread logs.
 
 ## Grouping
 
-The same error is listed once, even when IDs, numbers, times, and names in its text
-vary. In a JSON line, both the message and the `error` or `err` field count, so two
-different errors both logged as "request failed" are kept separate.
+The same error is listed once, as one issue, even when IDs, numbers, times, and
+names in its text vary. In a JSON line, both the message and the `error` or `err`
+field count, so two different errors both logged as "request failed" are kept
+separate.
 
 ## Triage
 
 An agent (`claude`, `copilot`, `codex`, or `opencode`) triages each new kind of
-error once. The verdict is one of:
+issue once. The verdict is one of:
 
 - **Code bug:** A change in the code would fix it.
 - **Operational:** The cause is outside the code, such as a network outage. The agent
   also says whether someone has to do something about it.
-- **Not an error:** Expected behavior that is logged as an error.
+- **Expected behavior:** Nothing is wrong, even though it was logged as a warning or
+  an error.
 - **Unsure:** The log does not contain enough information.
 
 Choose the agent and model under **Settings**. There, you can also describe in your
@@ -41,63 +43,63 @@ source.
 
 The **Triage** page shows what the agent is working on, what is waiting, failed runs
 and when they will be retried, and recent runs with their verdicts and token counts.
-If triage does not run, new errors stay under **Waiting for triage**, where you can
+If triage does not run, new issues stay under **Waiting for triage**, where you can
 still approve or reject them.
 
 [Security](security.md#triage-agents) explains how each agent is run.
 
-Where an error goes depends on the verdict:
+Where an issue goes depends on the verdict:
 
-- Code bugs go to **Needs review**, and so does any error that resembles one you
+- Code bugs go to **Needs review**, and so does any issue that resembles one you
   rejected.
-- Operational errors that someone has to act on, and errors the agent is unsure
+- Operational issues that someone has to act on, and issues the agent is unsure
   about, go to **Needs manual action**.
-- Operational errors that pass by themselves, such as a single timeout, and errors
-  that are not errors go to **Not a code bug**.
+- Operational issues that pass by themselves, such as a single timeout, and
+  expected behavior go to **Not a code bug**.
 
 ## Manual action
 
-**Needs manual action** lists the errors a person has to look at. Fix the cause by
-hand, describe what you did, and choose **Done**. The error moves to **Handled
+**Needs manual action** lists the issues a person has to look at. Fix the cause by
+hand, describe what you did, and choose **Done**. The issue moves to **Handled
 manually**. If it turns out to be a bug in the code, approve it as usual.
 
-If the same error is seen again, it returns to **Needs manual action** with your
+If the same issue is seen again, it returns to **Needs manual action** with your
 earlier descriptions, without a new triage run. You can send a notification both when
-an error first needs manual action and when it returns.
+an issue first needs manual action and when it returns.
 
 Passwords, keys, and email addresses are removed from descriptions as they are from
 log lines, but the filter does not catch everything. Descriptions are not included in
 notifications or sent to an agent.
 
-You can move an error between **Needs review** and **Needs manual action** on its page.
+You can move an issue between **Needs review** and **Needs manual action** on its page.
 
-## The error list
+## The issue list
 
-- **Approve** sends the error to be fixed.
+- **Approve** sends the issue to be fixed.
 - **Reject** adds it to the do-not-fix list.
-- **Mark as fixed** is for an error you fixed yourself.
+- **Mark as fixed** is for an issue you fixed yourself.
 - **Dismiss** is for a one-off.
 
-The last two do not create a rule, so the error returns if it occurs again.
+The last two do not create a rule, so the issue returns if it occurs again.
 
 You can search the list, filter it by source and verdict, sort it by occurrences in
-the last 24 hours, and act on multiple errors at once. Errors containing text you
+the last 24 hours, and act on multiple issues at once. Issues containing text you
 specify under **Settings** are highlighted.
 
-The bar at the top of an error's page has arrows to the previous and next error, and
+The bar at the top of an issue's page has arrows to the previous and next issue, and
 buttons for what you can do with it. A choice with more to fill in opens above the
 details. You can also use the left and right arrow keys. The arrows and the
-**& next** buttons follow the list you opened the error from, with its filter and
+**& next** buttons follow the list you opened the issue from, with its filter and
 sorting.
 
-Each error sample is stored with the lines its stream logged just before the error.
+Each log sample is stored with the lines its stream logged just before the error.
 These lines are used during triage and included in the fix task. Each sample also
 links to the surrounding logs.
 
 ## Do not fix
 
-When a new error resembles one you rejected, the agent flags it. If you confirm, the
-error is added to the existing rule so the agent recognizes its wording from then
+When a new issue resembles one you rejected, the agent flags it. If you confirm, the
+issue is added to the existing rule so the agent recognizes its wording from then
 on. If you reject it instead, it gets its own rule.
 
 Under **Do not fix**, you can export the list as a JSON file and import it into
@@ -105,41 +107,41 @@ another logmaster instance. Rules match where service names are the same. A
 source-specific rule applies to the source with the same name, or to all sources if
 no matching source exists.
 
-## When an error is fixed
+## When an issue is fixed
 
-When a fix is merged, the error moves to **Merged, watching**. It moves to **Fixed**
+When a fix is merged, the issue moves to **Merged, watching**. It moves to **Fixed**
 when it has not been seen for the **Rollout cooldown** (24 hours by default), counted
 from the merge or from the last occurrence, whichever is later. The logs must
 also have been read past that time. If part of them was skipped, as when you jump to
 now or a file is rotated between two reads, the wait is extended by the time that was
-not read. An error seen later than the cooldown
+not read. An issue seen later than the cooldown
 after the merge returns to **Needs review** as a regression.
 
 To skip the watching, set **When a fix is merged** to **Mark as fixed right away**
 under **Settings**. Regressions work the same way.
 
-If you close the nerdr tab before the pull request is merged, the error returns to
+If you close the nerdr tab before the pull request is merged, the issue returns to
 **Needs review** as closed without a fix. Logmaster keeps checking the pull request
-every 10 minutes, for up to 30 days after the task was created, and the error moves on
+every 10 minutes, for up to 30 days after the task was created, and the issue moves on
 if it is merged. This requires the `gh` CLI, signed in as the user logmaster runs as.
 For task folders, it also requires **Look up pull requests on GitHub**. If a task covers
 multiple repos and it is not known what happened in one of them, the pull requests are
-not followed and the error stays in **Needs review**.
+not followed and the issue stays in **Needs review**.
 
 ## When there is nothing to fix
 
-The agent in nerdr may find that an error does not need a code change. The task asks
+The agent in nerdr may find that an issue does not need a code change. The task asks
 it to report this, with the cause, in its nerdr status line:
 
-- `Not a bug: …` moves the error to **Not a code bug**.
+- `Not a bug: …` moves the issue to **Not a code bug**.
 - `Manual action: …` moves it to **Needs manual action**.
 
-The cause is shown in the list and on the error's page, and is included in the task if
-you approve the error again. This applies only while there is no open or merged pull
+The cause is shown in the list and on the issue's page, and is included in the task if
+you approve the issue again. This applies only while there is no open or merged pull
 request. The nerdr tab stays open, but logmaster no longer follows it: if you disagree
-with the finding, approve the error again.
+with the finding, approve the issue again.
 
-If the tab is closed without such a report, the error returns to **Needs review**, and
+If the tab is closed without such a report, the issue returns to **Needs review**, and
 its page shows the last status line from the tab.
 
 Passwords, keys, and email addresses are removed from the status line as they are from
@@ -147,7 +149,7 @@ log lines, but the filter does not catch everything.
 
 ## Choosing repos
 
-One source can cover multiple repos. Logmaster determines the repos for an error by
+One source can cover multiple repos. Logmaster determines the repos for an issue by
 checking these in order:
 
 1. A label on the log stream
@@ -158,7 +160,7 @@ checking these in order:
 
 The last two work only when nerdr receives tasks. When there are multiple repos,
 nerdr opens one tab with all of them. You can change the repos when you approve an
-error.
+issue.
 
 In the web client, you select from the repos available in nerdr. If nerdr cannot be
 reached, you type the names.
@@ -175,17 +177,17 @@ hour. **Shadow mode** only shows what auto mode would have sent.
 
 Auto mode never sends:
 
-- errors that return after a fix
-- errors the agent is unsure about
-- errors that resemble something you rejected
-- errors you moved to **Needs manual action**, until they are triaged again
-- errors whose repo was chosen only by the triage agent, unless you allow it
+- issues that return after a fix
+- issues the agent is unsure about
+- issues that resemble something you rejected
+- issues you moved to **Needs manual action**, until they are triaged again
+- issues whose repo was chosen only by the triage agent, unless you allow it
 
-An error's page explains what is preventing auto mode from sending it.
+An issue's page explains what is preventing auto mode from sending it.
 
 ## Where fixes go
 
-Under **Settings**, you choose what receives approved errors: nerdr, a folder of
+Under **Settings**, you choose what receives approved issues: nerdr, a folder of
 [task files](task-files.md) for another client, or nothing.
 
 ## Notifications
@@ -193,15 +195,15 @@ Under **Settings**, you choose what receives approved errors: nerdr, a folder of
 Logmaster can send notifications to a webhook (Slack, Discord, ntfy, or your own)
 when:
 
-- an error needs review
-- an error needs manual action
-- an error you handled manually returns
-- an error returns after a fix
+- an issue needs review
+- an issue needs manual action
+- an issue you handled manually returns
+- an issue returns after a fix
 - a fix fails or is closed without merging
 - a fix is merged
 - a source cannot be read, or can be read again
 
-You choose which events to send. A notification contains the event type, the error
+You choose which events to send. A notification contains the event type, the issue
 number, the source name, and a link, with nothing from the logs.
 
 ## Log search
@@ -210,12 +212,12 @@ Under **Logs**, you can filter by time, text, and level, or write LogQL directly
 Loki. Buttons let you select a recent time range in minutes or hours, and JSON lines
 can be formatted for readability.
 
-## Deleting old errors
+## Deleting old issues
 
-Logmaster can delete errors a set number of days after they were last seen. This
-applies to errors that are not code bugs, match a rule, or were dismissed. Deletion
-is off until you set the number of days. Fixed errors are kept so that any error
-that returns is recognized as a regression. Errors you handled manually are kept with
+Logmaster can delete issues a set number of days after they were last seen. This
+applies to issues that are not code bugs, match a rule, or were dismissed. Deletion
+is off until you set the number of days. Fixed issues are kept so that any issue
+that returns is recognized as a regression. Issues you handled manually are kept with
 their descriptions.
 
 ## Moving the setup

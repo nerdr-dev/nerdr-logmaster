@@ -5,12 +5,12 @@
 
 Logmaster finds errors in your logs, identifies which ones are bugs in your code,
 and gets them fixed. It reads logs from Loki or files, has an AI agent triage each
-new kind of error, and sends the bugs you approve to [nerdr](https://nerdr.app),
+new kind of issue, and sends the bugs you approve to [nerdr](https://nerdr.app),
 where a coding agent fixes them.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/errors-dark.png">
-  <img src="docs/images/errors-light.png" alt="The error list: each kind of error on one row, with its source, triage verdict, and number of occurrences">
+  <img src="docs/images/errors-light.png" alt="The issue list: each kind of issue on one row, with its source, triage verdict, and number of occurrences">
 </picture>
 
 *The screenshots show sample data.*
@@ -20,11 +20,11 @@ where a coding agent fixes them.
 1. **Read.** Logmaster polls your sources and groups log lines for the same error,
    even when IDs, numbers, and times differ.
 2. **Triage.** An agent (`claude`, `copilot`, `codex`, or `opencode`) classifies
-   each new kind of error as a code bug, operational, not an error, or unsure.
-3. **Decide.** You approve an error to have it fixed, or reject it so it is
+   each new kind of issue as a code bug, operational, expected behavior, or unsure.
+3. **Decide.** You approve an issue to have it fixed, or reject it so it is
    ignored. Auto mode can approve code bugs for you.
 4. **Fix.** nerdr opens a tab with the right repos and an agent that works on the
-   fix. Logmaster tracks the pull request and tells you if the error returns after
+   fix. Logmaster tracks the pull request and tells you if the issue returns after
    the merge.
 
 ## Quick start
@@ -66,28 +66,28 @@ install, running logmaster as a service, and all the flags.
 
 ## What you can do
 
-### Decide on an error
+### Decide on an issue
 
-Each error page shows what you need to decide: the agent's reasoning, how often
-the error occurs, and samples with the lines logged just before it. You can change
+Each issue page shows what you need to decide: the agent's reasoning, how often
+the issue occurs, and samples with the lines logged just before it. You can change
 the repos, branch name, and task before sending it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/error-dark.png">
-  <img src="docs/images/error-light.png" alt="An error page: details, the agent's reasoning, and log samples on the left, with forms to reject, resolve, or approve the error on the right">
+  <img src="docs/images/error-light.png" alt="An issue page: a bar with arrows and buttons to approve, reject, or resolve the issue, above its details, the agent's reasoning, and log samples">
 </picture>
 
-- **Approve** sends the error to nerdr.
-- **Reject** adds it to the do-not-fix list. When a new error looks like one you
+- **Approve** sends the issue to nerdr.
+- **Reject** adds it to the do-not-fix list. When a new issue looks like one you
   rejected, the agent flags it.
-- **Mark as fixed** and **Dismiss** clear the error without creating a rule. It
+- **Mark as fixed** and **Dismiss** clear the issue without creating a rule. It
   reappears if it is seen again.
 
 ### Let auto mode do it
 
 Auto mode sends code bugs to nerdr without asking. It does not act on a source
 until you enable auto mode on that source's page, and you set the limits: minimum
-log level, how many times an error must occur, and how many fixes can run at a
+log level, how many times an issue must occur, and how many fixes can run at a
 time. In shadow mode, it only shows what it would have sent.
 
 ### Search the logs

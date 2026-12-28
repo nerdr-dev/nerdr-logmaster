@@ -1,7 +1,7 @@
 {{define "title"}}Triage{{end}}
 {{define "content"}}
 <div class="heading"><h1>Triage</h1><span class="hint">Auto-refreshes every 5 seconds. Read-only.</span></div>
-<p class="lead">The triage agent classifies each new error (code bug, operational, or not an error) and checks do-not-fix rules. Shows current activity, queue, and recent results.</p>
+<p class="lead">The triage agent classifies each new issue (code bug, operational, or expected behavior) and checks do-not-fix rules. Shows current activity, queue, and recent results.</p>
 
 <div class="tiles">
   <a href="/settings#triage_agent"><span>Status</span><b>{{if .D.On}}on{{else}}off{{end}}</b></a>
@@ -10,9 +10,9 @@
   <a href="/settings#triage_daily_cap"><span>Runs today</span><b>{{.D.Runs}}<small> / {{.D.Daily}}</small></b></a>
   <a href="/settings#triage_daily_cap"><span>Tokens today</span><b>{{.D.Tokens}}</b></a>
 </div>
-{{if .D.Blocked}}<div class="flash err">Triage does not run: {{.D.Why}}. New errors wait here until you choose another agent in Settings, or restart logmaster with the agent allowed.</div>
-{{else if not .D.On}}<div class="flash err">Triage is off: {{.D.Why}}. New errors skip triage and go straight to Needs review.</div>
-{{else if .D.Spent}}<div class="flash err">Daily triage limit reached. Queued errors will be processed after midnight, or raise the limit in Settings.</div>{{end}}
+{{if .D.Blocked}}<div class="flash err">Triage does not run: {{.D.Why}}. New issues wait here until you choose another agent in Settings, or restart logmaster with the agent allowed.</div>
+{{else if not .D.On}}<div class="flash err">Triage is off: {{.D.Why}}. New issues skip triage and go straight to Needs review.</div>
+{{else if .D.Spent}}<div class="flash err">Daily triage limit reached. Queued issues will be processed after midnight, or raise the limit in Settings.</div>{{end}}
 
 <h2>Currently running</h2>
 {{with .D.Now}}
@@ -22,13 +22,13 @@
     <div class="sub">{{.Source}}{{if .Service}} · {{.Service}}{{end}} · {{.Count}} occurrences · {{.Agent}} · started {{ago .Since}}</div></div>
 </div>
 {{else}}
-<div class="empty">{{if .D.On}}Idle. The agent starts automatically when new errors arrive.{{else}}Idle (triage {{if .D.Blocked}}does not run{{else}}is off{{end}}).{{end}}</div>
+<div class="empty">{{if .D.On}}Idle. The agent starts automatically when new issues arrive.{{else}}Idle (triage {{if .D.Blocked}}does not run{{else}}is off{{end}}).{{end}}</div>
 {{end}}
 
 <h2>Queue</h2>
 {{if .D.Queue}}
 <div class="scroll" tabindex="0"><table>
-<tr><th>Error</th><th>Source</th><th>Occurrences</th><th>Last seen</th><th>Status</th></tr>
+<tr><th>Issue</th><th>Source</th><th>Occurrences</th><th>Last seen</th><th>Status</th></tr>
 {{range .D.Queue}}
 <tr class="row-{{.Inc.Level}}">
   <td><a href="/incident/{{.Inc.ID}}" class="headline">{{headline .Inc.Title (index $.D.Says .Inc.ID)}}</a></td>
@@ -41,17 +41,17 @@
 </table></div>
 <p class="hint">Processed by severity and frequency, with failed items retried later.{{if gt .D.Waiting (len .D.Queue)}} Showing {{len .D.Queue}} of {{.D.Waiting}}: <a href="/?view=waiting">view all</a>.{{end}}{{if .D.Failed}} {{.D.Failed}} waiting to retry after a failure.{{end}}</p>
 {{else}}
-<div class="empty">No errors queued.</div>
+<div class="empty">No issues queued.</div>
 {{end}}
 
 <h2>Recent runs</h2>
 {{if .D.Runs50}}
 <div class="scroll" tabindex="0"><table>
-<tr><th>Time</th><th>Error</th><th>Verdict</th><th>Agent</th><th>Input tokens</th><th>Output tokens</th></tr>
+<tr><th>Time</th><th>Issue</th><th>Verdict</th><th>Agent</th><th>Input tokens</th><th>Output tokens</th></tr>
 {{range .D.Runs50}}
 <tr{{if .Error}} class="row-error"{{end}}>
   <td class="nowrap">{{ts .At}}</td>
-  <td>{{if .Title}}<a href="/incident/{{.IncidentID}}" class="headline">{{headline "" (tidy .Title)}}</a>{{else}}<span class="hint">deleted error</span>{{end}}
+  <td>{{if .Title}}<a href="/incident/{{.IncidentID}}" class="headline">{{headline "" (tidy .Title)}}</a>{{else}}<span class="hint">deleted issue</span>{{end}}
     {{if .Error}}<div class="sub">{{.Error}}</div>{{else if .Reason}}<div class="sub">{{.Reason}}</div>{{end}}</td>
   <td>{{if .Error}}<span class="chip bad">failed</span>{{else if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
   <td class="nowrap">{{.Model}}</td>

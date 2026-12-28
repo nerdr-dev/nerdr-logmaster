@@ -12,8 +12,8 @@
 <header><div class="mast">
   <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#48dbc0" d="M2 5h28l-5 6H2zm0 9h21l-5 6H2zm0 9h14l-5 6H2z"/></svg>logmaster</a>
   <nav aria-label="Main">
-    <a href="/" {{if eq .Nav "errors"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg><span>Errors</span>{{with index .Counts "proposed"}}<b class="count" title="Errors needing review">{{.}}</b>{{end}}{{with index .Counts "manual"}}<b class="count" title="Errors needing manual action">{{.}}</b>{{end}}</a>
-    <a href="/triage" {{if eq .Nav "triage"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Triage</span>{{with index .Counts "new"}}<b class="count" title="Errors waiting for triage">{{.}}</b>{{end}}</a>
+    <a href="/" {{if eq .Nav "errors"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg><span>Issues</span>{{with index .Counts "proposed"}}<b class="count" title="Issues needing review">{{.}}</b>{{end}}{{with index .Counts "manual"}}<b class="count" title="Issues needing manual action">{{.}}</b>{{end}}</a>
+    <a href="/triage" {{if eq .Nav "triage"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Triage</span>{{with index .Counts "new"}}<b class="count" title="Issues waiting for triage">{{.}}</b>{{end}}</a>
     <a href="/logs" {{if eq .Nav "logs"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h14"/></svg><span>Logs</span></a>
     <a href="/rules" {{if eq .Nav "rules"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg><span>Do not fix</span></a>
     <a href="/sources" {{if eq .Nav "sources"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>Sources</span>{{if .Failing}}<b class="count bad" title="Enabled sources with read errors">{{.Failing}}</b>{{end}}</a>
@@ -33,7 +33,7 @@
 <main class="page-{{.Nav}}">
 {{if .Err}}<div class="flash err">{{.Err}}</div>{{end}}
 {{if .Msg}}<div class="flash">{{.Msg}}</div>{{end}}
-{{if and .NerdrSet (not .NerdrOK)}}<div class="flash err">Cannot reach {{.Receiver}}: {{.NerdrWhy}}. {{if eq .Receiver "nerdr"}}Logmaster keeps trying; reload the page to check again. {{end}}Approved errors will wait until it is available.</div>{{end}}
+{{if and .NerdrSet (not .NerdrOK)}}<div class="flash err">Cannot reach {{.Receiver}}: {{.NerdrWhy}}. {{if eq .Receiver "nerdr"}}Logmaster keeps trying; reload the page to check again. {{end}}Approved issues will wait until it is available.</div>{{end}}
 {{range .Problems}}<div class="flash err">Task folder issue: {{.}}. Other tasks continue to be tracked; this one will remain unchanged until resolved.</div>{{end}}
 {{template "content" .}}
 </main>

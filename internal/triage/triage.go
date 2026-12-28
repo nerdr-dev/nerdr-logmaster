@@ -445,7 +445,7 @@ func judgement(text string, shown []Rule, repos []string) Result {
 		if len(start) > 200 {
 			start = append(start[:200], '…')
 		}
-		return Result{Verdict: Unknown, Title: title, Invalid: true, Reason: "The agent's answer was not valid (" + why + "). Look at the error yourself. The agent answered: " + string(start)}
+		return Result{Verdict: Unknown, Title: title, Invalid: true, Reason: "The agent's answer was not valid (" + why + "). Look at the issue yourself. The agent answered: " + string(start)}
 	}
 	// Each of the fields once, by its exact name: decoding into a
 	// struct takes a field given twice, the last one winning, and names

@@ -20,34 +20,37 @@ Logmaster does not delete these copies, so remove them when you no longer need t
   or the machine's own hostname, pass it with `-allow-host` or set it as the public
   URL under **Settings**. IP addresses always work.
 - **`codex` and `opencode`:** These agents only run triage when enabled with
-  `-allow-triage-agent`. Until you add the flag, new errors wait for triage.
+  `-allow-triage-agent`. Until you add the flag, new issues wait for triage.
 
 **The nerdr folder**
 
 Start logmaster the first time with the same folder you used before. Tasks already in
-nerdr are assumed to belong to that folder. An error that was approved but not yet
+nerdr are assumed to belong to that folder. An issue that was approved but not yet
 sent must be approved again.
 
 **What behaves differently**
 
-- **Known errors may show up as new.** JSON lines with both a message and an `error`
+- **Errors are now called issues** in the web client and in notifications, and the
+  verdict **Not an error** is called **Expected behavior**. Links, exported files, and
+  the database keep their old names and still work.
+- **Known issues may show up as new.** JSON lines with both a message and an `error`
   or `err` field are grouped differently. A do-not-fix rule made for the old grouping
   no longer applies automatically: the agent flags the match, and you confirm.
 - **Auto mode is off for new sources** until you enable it on the source's page.
 - **Auto mode no longer sends warnings.** Set **Minimum level** to Warning under
   **Settings** to include them again.
-- **Errors that are not clearly code bugs have their own list.** New errors the agent
-  is unsure about, and operational errors that someone has to act on, go to **Needs
-  manual action**. Errors triaged before the upgrade stay where they are; use
+- **Issues that are not clearly code bugs have their own list.** New issues the agent
+  is unsure about, and operational issues that someone has to act on, go to **Needs
+  manual action**. Issues triaged before the upgrade stay where they are; use
   **Move to Needs manual action** or **Retriage** on those you want there. If you
-  receive notifications for errors that need review, you also receive them for these.
-- **A merged fix is watched before the error counts as fixed.** Set **When a fix is
+  receive notifications for issues that need review, you also receive them for these.
+- **A merged fix is watched before the issue counts as fixed.** Set **When a fix is
   merged** to **Mark as fixed right away** under **Settings** to keep the old behavior.
-  Errors already marked as fixed stay fixed.
-- **The agent in nerdr can report that no code change is needed.** The error then moves
+  Issues already marked as fixed stay fixed.
+- **The agent in nerdr can report that no code change is needed.** The issue then moves
   to **Not a code bug** or **Needs manual action** with the cause. The instructions for
   this are added to every task, also when you have your own task template.
-- **Triage processes the most severe errors first,** then the most frequent.
+- **Triage processes the most severe issues first,** then the most frequent.
 
 ## From loggmaster
 
