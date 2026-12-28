@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -127,31 +129,75 @@ func (s *Server) sourceRead(w http.ResponseWriter, r *http.Request) {
 	back(w, r, "/sources", "Poll triggered. New errors will appear shortly.", err)
 }
 
-// nextAfter gives the page of the error after n in the error list, for
-// one who goes through the list an error at a time; the list when n was
-// the last. It is asked before n is decided on, while n is in the list:
-// that of what needs manual action, for one that is there.
-func (s *Server) nextAfter(n int64) string {
-	states, list := views[0].States, "/"
-	if inc, err := s.Store.Incident(n); err == nil && inc.State == store.StateManual {
-		states, list = []string{store.StateManual}, "/?view=manual"
+// listQuery is what says in an address which list an error was opened from.
+func listQuery(view listView, keep url.Values) string {
+	q := "view=" + view.Key
+	if len(keep) > 0 {
+		q += "&" + keep.Encode()
 	}
-	incs, _, err := s.Store.Find(store.Filter{States: states}, 500, 0)
+	return q
+}
+
+func incidentPath(n int64, query string) string {
+	return "/incident/" + strconv.FormatInt(n, 10) + "?" + query
+}
+
+// place is where an error is in the list it was opened from.
+type place struct {
+	Label            string
+	N, Total         int          // N is 0 for one that is not in the list, or no more
+	Query            template.URL // the list, for the addresses of the page
+	List, Prev, Next template.URL // "" with none before or after
+}
+
+// placeOf finds the errors before and after inc in the list q tells of.
+// One that has left the list, as when it was just decided on, has the
+// neighbors it had there.
+func (s *Server) placeOf(inc store.Incident, q url.Values) (place, error) {
+	view, f, keep := listOf(q, inc.State)
+	ids, in, err := s.Store.Around(f, inc.ID)
 	if err != nil {
-		return list
+		return place{}, err
 	}
-	at := -1
-	for i, inc := range incs {
-		if inc.ID == n {
-			at = i
+	query := listQuery(view, keep)
+	p := place{Label: view.Label, Total: len(ids), Query: template.URL(query), List: template.URL("/?" + query)}
+	at := slices.Index(ids, inc.ID)
+	if at < 0 { // deleted just now
+		return p, nil
+	}
+	if in {
+		p.N = at + 1
+	} else {
+		p.Total--
+	}
+	if page := at/pageSize + 1; page > 1 {
+		p.List += template.URL("&page=" + strconv.Itoa(page))
+	}
+	if at > 0 {
+		p.Prev = template.URL(incidentPath(ids[at-1], query))
+	}
+	if at+1 < len(ids) {
+		p.Next = template.URL(incidentPath(ids[at+1], query))
+	}
+	return p, nil
+}
+
+// nextAfter gives what finds the page of the error after n in the list q
+// tells of, for one who goes through it an error at a time, from the last
+// on to the first; the list itself when no other is left. It is asked
+// before n is decided on, for the list n is in then, and what it gives is
+// called after: a rule for all sources takes more than n out of the list.
+func (s *Server) nextAfter(n int64, q url.Values) func() string {
+	inc, _ := s.Store.Incident(n)
+	view, f, keep := listOf(q, inc.State)
+	query := listQuery(view, keep)
+	return func() string {
+		ids, _, err := s.Store.Around(f, n)
+		if at := slices.Index(ids, n); err == nil && at >= 0 && len(ids) > 1 {
+			return incidentPath(ids[(at+1)%len(ids)], query)
 		}
+		return "/?" + query
 	}
-	for i := 1; i <= len(incs); i++ {
-		if next := incs[(at+i+len(incs))%len(incs)]; next.ID != n {
-			return "/incident/" + strconv.FormatInt(next.ID, 10)
-		}
-	}
-	return list
 }
 
 // pretty gives a log line that is one JSON object set out over lines,

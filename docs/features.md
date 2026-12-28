@@ -81,9 +81,14 @@ You can move an error between **Needs review** and **Needs manual action** on it
 The last two do not create a rule, so the error returns if it occurs again.
 
 You can search the list, filter it by source and verdict, sort it by occurrences in
-the last 24 hours, and act on multiple errors at once. The **& next** buttons on an
-error's page take you straight to the next error. Errors containing text you specify
-under **Settings** are highlighted.
+the last 24 hours, and act on multiple errors at once. Errors containing text you
+specify under **Settings** are highlighted.
+
+The bar at the top of an error's page has arrows to the previous and next error, and
+buttons for what you can do with it. A choice with more to fill in opens above the
+details. You can also use the left and right arrow keys. The arrows and the
+**& next** buttons follow the list you opened the error from, with its filter and
+sorting.
 
 Each error sample is stored with the lines its stream logged just before the error.
 These lines are used during triage and included in the fix task. Each sample also

@@ -375,9 +375,58 @@
     var field = document.querySelector("form[data-form] [name='" + el.dataset.errorField + "']");
     if (field && there(field)) say(field, el.dataset.error);
   });
+
+  // ---- the bar of an error ----
+
+  // A quick choice opens its panel above the details, and closes it again;
+  // one is open at a time, and what is typed in the others stays.
+  var acts = document.querySelector(".acts"), typed = false;
+  // While a form is sent its panel stays: what is wrong may be said there.
+  function sending() { return Array.from(document.forms).some(function (f) { return f._busy; }); }
+  if (acts) {
+    var choices = Array.from(document.querySelectorAll(".quick a[href^='#']"));
+    var panelOf = function (a) { return document.getElementById(a.hash.slice(1)); };
+    var show = function (which) { // none for null
+      choices.forEach(function (a) {
+        panelOf(a).classList.toggle("open", a === which);
+        a.setAttribute("aria-expanded", a === which);
+      });
+    };
+    acts.classList.add("js");
+    choices.forEach(function (a) {
+      a.setAttribute("role", "button");
+      a.setAttribute("aria-controls", a.hash.slice(1));
+      a.addEventListener("click", function (e) {
+        e.preventDefault();
+        if (sending()) return;
+        var panel = panelOf(a);
+        if (panel.classList.contains("open")) { show(null); return; }
+        show(a);
+        var top = panel.getBoundingClientRect().top;
+        if (top < 60 || top > window.innerHeight / 2) panel.scrollIntoView({ block: "start" });
+      });
+      a.addEventListener("keydown", function (e) {
+        if (e.key === " ") { e.preventDefault(); a.click(); }
+      });
+    });
+    show(choices.find(function (a) { return a.hash === location.hash; }) ||
+      choices.find(function (a) { return panelOf(a).classList.contains("open"); }) || null);
+    acts.addEventListener("input", function () { typed = true; });
+  }
+
+  // The arrow keys go to the errors beside this one: not from a field or a
+  // log, which use them, nor away from something typed and not sent.
+  document.addEventListener("keydown", function (e) {
+    var rel = { ArrowLeft: "prev", ArrowRight: "next" }[e.key];
+    if (!rel || typed || sending() || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+      e.target.closest("input, select, textarea, pre")) return;
+    var to = document.querySelector(".steps a[rel=" + rel + "]");
+    if (to) { e.preventDefault(); location.assign(to.href); }
+  });
+
   // A page gone back to is not still sending. Only one that was is loaded
   // anew: in any other, what is typed and not sent stays.
   window.addEventListener("pageshow", function (e) {
-    if (e.persisted && Array.from(document.forms).some(function (f) { return f._busy; })) location.reload();
+    if (e.persisted && sending()) location.reload();
   });
 })();
