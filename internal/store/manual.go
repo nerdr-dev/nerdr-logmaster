@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
@@ -17,9 +18,17 @@ type Resolution struct {
 
 // Handle marks an incident that waits for something to be done by hand as
 // done, and keeps what was done: it is shown when the error comes back.
-func (s *Store) Handle(id int64, note string) error {
+func (s *Store) Handle(id int64, note string) error { return s.HandleSeen(id, GenAny, note) }
+
+// HandleSeen is Handle of an incident as a page showed it, at gen.
+func (s *Store) HandleSeen(id, gen int64, note string) error {
 	note = strings.TrimSpace(logs.Redact(note))
 	return s.tx(func(tx *sql.Tx) error {
+		if err := asSeen(tx, id, gen); errors.Is(err, sql.ErrNoRows) {
+			return ErrState
+		} else if err != nil {
+			return err
+		}
 		r, err := tx.Exec(`UPDATE incidents SET state=?, auto_would=0, suggested_rule_id=0, gen=gen+1 WHERE id=? AND state=?`, StateHandled, id, StateManual)
 		if err != nil {
 			return err

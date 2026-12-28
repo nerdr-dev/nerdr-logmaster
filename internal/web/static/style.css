@@ -337,3 +337,20 @@ form[aria-busy=true] button, body:has(.acts form[aria-busy=true]) .quick a { opa
 /* what was done by hand about an error */
 .facts .note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .queue .sub.done { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* the analysis page */
+.analysis { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 840px) { .analysis { grid-template-columns: minmax(0, 1fr); } }
+.summary { white-space: pre-wrap; max-width: 86ch; }
+.lvl-plain.bad { color: var(--bad); }
+.finding td input { margin: 0; }
+.finding .scroll table, .joined table { min-width: 380px; }
+.joined { margin-top: 12px; }
+.analysis .hint + .summary, .analysis .hint + .working { margin-top: 12px; }
+.analysis fieldset, #analysis_lists { border: none; padding: 0; margin: 0; }
+.analysis legend, #analysis_lists legend { font: 550 12.5px/1.4 var(--sans); margin: 14px 0 5px; padding: 0; }
+.trend { min-width: 180px; }
+.past { list-style: none; margin: 0; padding: 0; }
+.past li { padding: 4px 0; }
+.past [aria-current] { font-weight: 650; color: var(--ink); }
+button:disabled { opacity: .5; cursor: not-allowed; }

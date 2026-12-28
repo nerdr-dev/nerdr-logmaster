@@ -199,6 +199,7 @@ type Engine struct {
 
 	Store   *store.Store
 	Triager Triager // nil: nothing is triaged
+	Analyst Analyst // nil: nothing is analyzed
 	Nerdr   Nerdr   // nil: nerdr is not set up
 	Log     *slog.Logger
 	// Open, when set, makes the source to read src from, in place of
@@ -233,6 +234,12 @@ type Engine struct {
 	lastNoticeAt time.Time
 	again        map[int64]bool // sources whose last poll left more to read
 	pruned       time.Time
+
+	// analystMu holds together an analysis's state in the store and what
+	// stops its agent: one is begun, or stopped, as a whole.
+	analystMu   sync.Mutex
+	analyzing   int64  // the analysis that runs; 0 when none does
+	stopAnalyst func() // and what stops it
 }
 
 // Run does the engine's work until ctx ends.
@@ -244,6 +251,20 @@ func (e *Engine) Run(ctx context.Context) {
 		defer t.Stop()
 		for {
 			e.triagePending(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	// And so has the analysis, which can take longer still.
+	go func() {
+		t := time.NewTicker(tickEvery)
+		defer t.Stop()
+		for {
+			e.schedule()
+			e.analyze(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -1810,6 +1831,7 @@ func (e *Engine) buildTask(inc store.Incident, src store.Source, repos []string)
 		}
 		fmt.Fprintf(&b, "\nSample %d (%s):\n%s\n", i+1, fmtTime(s.TS), s.Text)
 	}
+	b.WriteString(e.joined(inc))
 	fmt.Fprintf(&b, ">>> %s\n", mark)
 	return b.String()
 }
@@ -1881,15 +1903,20 @@ func (e *Engine) Approve(incidentID int64, actor, task, repos string) error {
 	return e.approve(incidentID, actor, task, repos, nil)
 }
 
+// ApproveSeen is Approve by one who saw the error on a page, at gen.
+func (e *Engine) ApproveSeen(incidentID, gen int64, actor, task, repos string) error {
+	return e.approveIn(incidentID, gen, actor, task, repos, "", nil, nil)
+}
+
 // ErrFolderChanged is an approval made for the nerdr of another folder
 // than the one reached now.
 var ErrFolderChanged = errors.New("the task receiver changed since this page loaded; reload and verify the target repos")
 
-// ApproveFor is Approve by one who saw the repos of the nerdr of folder:
+// ApproveFor is ApproveSeen by one who saw the repos of the nerdr of folder:
 // when another is reached now, nothing is approved. branch is what they
 // would call the branch, or "" for BranchFor's.
-func (e *Engine) ApproveFor(incidentID int64, actor, task, repos, branch, folder string) error {
-	return e.approveIn(incidentID, actor, task, repos, branch, nil, &folder)
+func (e *Engine) ApproveFor(incidentID, gen int64, actor, task, repos, branch, folder string) error {
+	return e.approveIn(incidentID, gen, actor, task, repos, branch, nil, &folder)
 }
 
 // BranchFor is what the branch of a fix of inc is called when nobody says
@@ -1905,13 +1932,13 @@ func BranchFor(inc store.Incident) string {
 }
 
 func (e *Engine) approve(incidentID int64, actor, task, asked string, auto *store.Auto) error {
-	return e.approveIn(incidentID, actor, task, asked, "", auto, nil)
+	return e.approveIn(incidentID, store.GenAny, actor, task, asked, "", auto, nil)
 }
 
 // approveIn approves with the folder of nerdr's held still: the repos
 // are found, the task built and the approval stored for one and the same
 // nerdr, and saw, when given, is the folder the approver saw.
-func (e *Engine) approveIn(incidentID int64, actor, task, asked, branch string, auto *store.Auto, saw *string) error {
+func (e *Engine) approveIn(incidentID, gen int64, actor, task, asked, branch string, auto *store.Auto, saw *string) error {
 	e.nerdrMu.Lock()
 	defer e.nerdrMu.Unlock()
 	folder := e.folderNow()
@@ -1966,7 +1993,7 @@ func (e *Engine) approveIn(incidentID int64, actor, task, asked, branch string, 
 	if store.Slug(branch) == "" {
 		branch = BranchFor(inc)
 	}
-	_, err = e.Store.Approve(incidentID, store.Dispatch{Branch: branch,
+	_, err = e.Store.ApproveSeen(incidentID, gen, store.Dispatch{Branch: branch,
 		Repo: strings.Join(repos, ","), Task: task, Actor: actor, Folder: folder, Guessed: guessed,
 		Agent:  e.Store.Setting(KeyNerdrAgent, ""),
 		Model:  e.Store.Setting(KeyNerdrModel, ""),
@@ -2840,7 +2867,7 @@ func (e *Engine) AutoWhy(inc store.Incident, src store.Source) (mode string, why
 		say("regression after a previous fix (requires manual review)")
 	}
 	if e.Store.Held(inc.ID) {
-		say("sending was cancelled, the issue was moved by hand, or it resembles one handled manually")
+		say("sending was cancelled, the issue was moved by hand, combined or separated, or it resembles one handled manually")
 	}
 	switch level := e.Store.Setting(KeyAutoMinLevel, store.DefaultAutoMinLevel); {
 	case level == "fatal" && inc.Level != "fatal":

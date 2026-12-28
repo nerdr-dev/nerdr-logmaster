@@ -176,6 +176,13 @@ func (e *Engine) Doctor(ctx context.Context, nerdrBin string, sandbox []string) 
 			add("triage (last 24h)", true, "%d runs, no failures", runs)
 		}
 	}
+	// The analysis, when it is by another agent than triage.
+	if other := e.Store.Setting(KeyAnalysisAgent, ""); e.Analyst != nil && other != "" {
+		have("analysis agent ("+other+")", other)
+		if _, _, err := e.AnalysisAgent(); err != nil {
+			add("analysis agent allowed", false, "%v", err)
+		}
+	}
 	// The sources.
 	sources, err := e.Store.Sources()
 	if err != nil {

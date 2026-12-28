@@ -382,7 +382,7 @@ func TestRejectManyAndRuleGivenMoreTime(t *testing.T) {
 	e.Ingest(src, []logs.Entry{entry("api", "ERROR alpha broke"), entry("api", "ERROR beta broke"), entry("api", "ERROR gamma broke")})
 	e.Tick(ctx)
 	incs := mustIncidents(t, e)
-	done, err := e.Store.RejectMany([]int64{incs[0].ID, incs[1].ID, 999}, "noise", false, time.Now().Add(time.Hour).Unix())
+	done, err := e.Store.RejectMany([]int64{incs[0].ID, incs[1].ID, 999}, nil, "noise", false, time.Now().Add(time.Hour).Unix())
 	if err != nil || done != 2 {
 		t.Fatalf("rejected %d: %v", done, err)
 	}
@@ -1121,14 +1121,14 @@ func TestApprovalIsForTheFolderSeen(t *testing.T) {
 	nd.folder = "/a"
 	inc := proposed(t, e, src)
 	nd.folder = "/b"
-	if err := e.ApproveFor(inc.ID, "user", "", "", "", "/a"); !errors.Is(err, ErrFolderChanged) {
+	if err := e.ApproveFor(inc.ID, store.GenAny, "user", "", "", "", "/a"); !errors.Is(err, ErrFolderChanged) {
 		t.Fatalf("approved for a folder that is not reached: %v", err)
 	}
 	if ds, _ := e.Store.Dispatches(inc.ID); len(ds) != 0 {
 		t.Fatalf("a task was made: %+v", ds)
 	}
 	nd.down = true // nerdr cannot be reached: what is approved waits
-	if err := e.ApproveFor(inc.ID, "user", "", "", "", "/b"); err != nil {
+	if err := e.ApproveFor(inc.ID, store.GenAny, "user", "", "", "", "/b"); err != nil {
 		t.Fatal(err)
 	}
 	e.Tick(ctx)

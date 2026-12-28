@@ -12,8 +12,8 @@ logmaster limits the risk and what you need to do.
 - Give the agents in nerdr only the access they need.
 - Require review with branch protection in the repo. Do not rely on the task text
   to stop an agent from merging.
-- If log excerpts must not leave your network, turn triage off and control what
-  receives the fix tasks. Tasks include log samples and context, even when you
+- If log excerpts must not leave your network, start logmaster with `-no-triage`, which
+  turns off both triage and analysis, and control what receives the fix tasks. Tasks include log samples and context, even when you
   approve them yourself, and the agent that makes the fix may send them to its
   provider.
 - Review your existing sources when you tighten `-allow-file-dir` or
@@ -51,6 +51,22 @@ issues wait for triage, and every page says why.
 **API keys:** `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are not passed to the
 agent. `opencode` receives no provider keys from the environment, but it uses
 the providers you have configured in it, including any keys stored there.
+
+## Analysis
+
+An [analysis](features.md#analysis) sends messages from many issues to an agent at once.
+It runs when someone starts it on the **Analysis** page, or on the schedule set under
+**Settings**, which is off by default. The agent runs with the
+same restrictions as for triage, and the `-allow-triage-agent` and `-triage-sandbox`
+flags apply to it too. By default its answer is only shown: a log line that tricks the agent can
+produce a misleading suggestion, but a person has to act on it.
+
+If you let a scheduled analysis combine issues or move them back to **Needs review**, a
+log line that tricks the agent can cause that too. It can then hide an issue among those
+combined into another, but cannot reject, dismiss, or send anything. The **Analysis** page
+lists what was changed, and combined issues can be separated.
+
+Turning triage off under **Settings** does not prevent an analysis. `-no-triage` does.
 
 ## Fix tasks
 

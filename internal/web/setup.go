@@ -90,6 +90,7 @@ func (s *Server) planSetup(file SetupFile) (p setupPlan, err error) {
 		}
 	}
 	form["notify_event"] = strings.Split(form.Get(engine.KeyNotifyEvents), ",")
+	form["analysis_list"] = strings.Split(form.Get(engine.KeyAnalysisLists), ",")
 	values, err := s.checkSettings(form)
 	if err != nil {
 		return p, fmt.Errorf("import aborted due to invalid settings: %w", err)

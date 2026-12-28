@@ -83,6 +83,66 @@ notifications or sent to an agent.
 
 You can move an issue between **Needs review** and **Needs manual action** on its page.
 
+## Analysis
+
+Triage judges one issue at a time. An analysis looks at up to 200 issues together, over
+the last 7 to 90 days, and suggests:
+
+- issues that have the same cause and can be [combined](#combining-issues)
+- issues that are serious because they keep happening, grow, or return
+- issues that may have been misjudged, such as one you dismissed
+
+Start one under **Analysis**: choose a source, a period, and which lists to include.
+An analysis you start changes nothing until you act on a finding. One analysis runs at a time, it can
+take several minutes, and you can stop it. The last 50 are kept. Deleting a source
+deletes the analyses that included it.
+
+An analysis needs more reasoning than triage and runs far less often, so it
+has its own **Agent for analysis** and **Model for analysis** under **Settings**. By
+default it uses the triage agent with that agent's default model, not the triage model.
+It does not count towards the daily triage limit, and it can run when triage is turned
+off in **Settings**.
+
+The page also lists the open issues seen on the most days, without using an agent.
+Daily counts are kept for 90 days.
+
+### Scheduled analysis
+
+Under **Settings**, an analysis can run by itself every day, every week, or every 30
+days. You choose the period and the lists; it covers all sources. It is off by default,
+and only suggests unless you turn on one or both of these:
+
+- **Combine issues with the same cause.** Only issues in **Needs review** and **Needs
+  manual action** are combined automatically, and only with issues in the same list, so
+  none leaves the list it is in. Issues you have separated are not combined
+  automatically again, and issues you change while the analysis runs are left alone.
+- **Move misjudged issues back to Needs review.** This applies only to issues in **Not a
+  code bug**, and at most once for each issue. Issues you dismissed or rejected stay
+  where they are. You are notified as for other issues that need review.
+
+The **Analysis** page shows when it runs next and what each run changed. An issue is
+included only if it was seen during the period.
+
+## Combining issues
+
+Issues with the same cause can be combined into one: from a finding, by selecting them
+in a list, or by number on an issue's page. They must be from the same source.
+
+- The combined issues leave the lists. Their occurrences count towards the remaining
+  issue, and if one of them is seen after it is fixed, handled, or dismissed, the
+  remaining issue returns.
+- A fix task includes the combined issues with a sample of each (up to five). Issues
+  you combine after you approved it are not added to it, and those you separate after
+  that are not taken out of it.
+- Rejecting the remaining issue adds all of them to the rule.
+- Auto mode does not send a combined issue, unless it is triaged again. One it had
+  approved but not yet sent goes back to **Needs review** when another issue is combined
+  into it or separated from it.
+- A page opened before issues were combined cannot approve, reject, dismiss, close,
+  retriage, or combine the ones it did not show: reload it first.
+
+**Separate** on an issue's page undoes it.
+
 ## The issue list
 
 - **Approve** sends the issue to be fixed.
@@ -192,6 +252,7 @@ Auto mode never sends:
 - issues that resemble something you rejected
 - issues that you, or the agent working on a fix, moved to **Needs manual action**,
   until they are triaged again
+- issues you combined or separated, until they are triaged again
 - issues that resemble one you handled manually
 - issues whose repo was chosen only by the triage agent, unless you allow it
 

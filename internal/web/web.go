@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -46,7 +47,7 @@ var stateLabels = map[string]string{
 	store.StateNew: "Waiting for triage", store.StateProposed: "Needs review", store.StateOther: "Not a code bug",
 	store.StateSuppressed: "Do not fix", store.StateApproved: "Pending send", store.StateSent: "In progress",
 	store.StateMerged: "Fixed", store.StateWatching: "Merged, watching", store.StateFailed: "Send failed", store.StateClosed: "Closed without fix",
-	store.StateDismissed: "Dismissed", store.StateManual: "Needs manual action", store.StateHandled: "Handled manually",
+	store.StateDismissed: "Dismissed", store.StateManual: "Needs manual action", store.StateHandled: "Handled manually", store.StateJoined: "Combined",
 	store.DispatchPending: "Queued", store.DispatchRequested: "Requested", store.DispatchOpen: "Open",
 	store.DispatchDone: "Merged", store.DispatchNoFix: "No code change needed",
 }
@@ -86,7 +87,11 @@ var funcs = template.FuncMap{
 		return template.URL("/logs?" + url.Values{"source": {strconv.FormatInt(sourceID, 10)},
 			"from": {t.Add(-2 * time.Minute).Format(timeInput)}, "to": {t.Add(3 * time.Minute).Format(timeInput)}}.Encode())
 	},
-	"spark": spark,
+	"spark":     func(hours []int64) template.HTML { return spark(hours, "Hourly occurrences") },
+	"sparkdays": func(days []int64) template.HTML { return spark(days, "Daily occurrences") },
+	"canjoin":   store.CanJoin,
+	"canlead":   store.CanLead,
+	"hasany":    slices.Contains[[]string],
 	// prs reads a dispatch's list of pull requests: repo, address, state, CI.
 	"prs": func(list string) (out [][]string) {
 		for _, l := range strings.Split(list, "\n") {
@@ -103,11 +108,12 @@ var funcs = template.FuncMap{
 	"has": func(list, item string) bool { return slices.Contains(strings.Split(list, ","), item) },
 }
 
-// spark draws how often an error was seen, an hour a bar, the oldest first.
-func spark(hours []int64) template.HTML {
+// spark draws how often an error was seen, an hour or a day a bar, the
+// oldest first.
+func spark(hours []int64, label string) template.HTML {
 	top := slices.Max(append([]int64{1}, hours...))
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="spark" viewBox="0 0 %d 32" preserveAspectRatio="none" role="img" aria-label="Hourly occurrences">`, len(hours)*4)
+	fmt.Fprintf(&b, `<svg class="spark" viewBox="0 0 %d 32" preserveAspectRatio="none" role="img" aria-label="%s">`, len(hours)*4, label)
 	for i, n := range hours {
 		if n > 0 {
 			h := max(2, int(n*30/top))
@@ -122,7 +128,7 @@ func spark(hours []int64) template.HTML {
 func (s *Server) Handler() http.Handler {
 	s.pages = map[string]*template.Template{}
 	rand.Read(s.key[:])
-	for _, p := range []string{"incidents", "incident", "logs", "rules", "sources", "source", "settings", "setup", "triage"} {
+	for _, p := range []string{"incidents", "incident", "logs", "rules", "sources", "source", "settings", "setup", "triage", "analysis"} {
 		s.pages[p] = template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+p+".html"))
 	}
 	mux := http.NewServeMux()
@@ -134,6 +140,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /rules/{id}/edit", s.ruleEdit)
 	mux.HandleFunc("POST /sources/test", s.sourceTest)
 	mux.HandleFunc("POST /settings/notice", s.noticeTest)
+	mux.HandleFunc("POST /incidents/combine", s.combine)
+	mux.HandleFunc("GET /analysis", s.analysisPage)
+	mux.HandleFunc("POST /analysis", s.analysisStart)
+	mux.HandleFunc("POST /analysis/{id}/stop", s.analysisStop)
 	mux.HandleFunc("GET /logs", s.logs)
 	mux.HandleFunc("GET /triage", s.triagePage)
 	mux.HandleFunc("GET /rules", s.rules)
@@ -296,23 +306,9 @@ func id(r *http.Request) int64 {
 
 // ---- the error list ----
 
-type listView struct {
-	Key, Label string
-	States     []string
-}
+type listView = engine.List
 
-var views = []listView{
-	{"errors", "Needs review", []string{store.StateProposed, store.StateFailed, store.StateClosed}},
-	{"manual", "Needs manual action", []string{store.StateManual}},
-	{"waiting", "Waiting for triage", []string{store.StateNew}},
-	{"nerdr", "In progress", []string{store.StateApproved, store.StateSent}},
-	{"watching", "Merged, watching", []string{store.StateWatching}},
-	{"fixed", "Fixed", []string{store.StateMerged}},
-	{"handled", "Handled manually", []string{store.StateHandled}},
-	{"dismissed", "Dismissed", []string{store.StateDismissed}},
-	{"other", "Not a code bug", []string{store.StateOther}},
-	{"suppressed", "Do not fix", []string{store.StateSuppressed}},
-}
+var views = engine.Lists
 
 // listOf reads which list an address is of: the view, or with none said
 // that of an error in state, what is asked of the list, and the filter as
@@ -410,10 +406,34 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "incidents", "errors", d)
 }
 
+// genOf says what the error was when the page a form is of was made.
+func genOf(r *http.Request) int64 {
+	gen, err := strconv.ParseInt(r.FormValue("gen"), 10, 64)
+	if err != nil || gen < 0 {
+		return store.GenUnknown
+	}
+	return gen
+}
+
+// gensOf says it of each error in a list, given as "id:gen".
+func gensOf(r *http.Request) map[int64]int64 {
+	gens := map[int64]int64{}
+	for _, v := range r.PostForm["gen"] {
+		a, b, _ := strings.Cut(v, ":")
+		id, err := strconv.ParseInt(a, 10, 64)
+		// Below 0 are the store's own marks, which no page may set.
+		if gen, gerr := strconv.ParseInt(b, 10, 64); err == nil && gerr == nil && gen >= 0 {
+			gens[id] = gen
+		}
+	}
+	return gens
+}
+
 // bulk does one thing to all the errors ticked in a list.
 func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
 	here := "/?" + r.PostForm.Get("here")
+	gens := gensOf(r)
 	var ids []int64
 	for _, v := range r.PostForm["id"] {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -428,8 +448,12 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.PostForm.Get("action") {
 	case "reject":
-		done, err = s.Store.RejectMany(ids, r.PostForm.Get("reason"), false, 0)
+		done, err = s.Store.RejectMany(ids, gens, r.PostForm.Get("reason"), false, 0)
 		what = "rejected and added to the do-not-fix list"
+	case "combine":
+		lead, err := s.combineMost(ids, gens)
+		back(w, r, here, fmt.Sprintf("%d issues combined into #%d, the one seen most.", len(ids), lead), err)
+		return
 	case "dismiss", "resolve", "retriage", "handled":
 		note := ""
 		if r.PostForm.Get("action") == "handled" {
@@ -439,10 +463,12 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		do := map[string]func(int64) error{"dismiss": s.Store.Dismiss, "resolve": s.Store.Resolve,
-			"handled": func(id int64) error { return s.Store.Handle(id, note) },
+		do := map[string]func(int64) error{
+			"dismiss": func(id int64) error { return s.Store.DismissSeen(id, store.GenOf(gens, id)) },
+			"resolve": func(id int64) error { return s.Store.ResolveSeen(id, store.GenOf(gens, id)) },
+			"handled": func(id int64) error { return s.Store.HandleSeen(id, store.GenOf(gens, id), note) },
 			"retriage": func(id int64) error {
-				err := s.Store.SetState(id, store.StateNew, store.StateProposed, store.StateManual, store.StateOther)
+				err := s.Store.SetStateSeen(id, store.GenOf(gens, id), store.StateNew, store.StateProposed, store.StateManual, store.StateOther)
 				if err == nil {
 					s.Store.ClearTriageWait(id)
 				}
@@ -484,7 +510,7 @@ func bulkAnswer(action, what string, done, failed, all int, err error) (string, 
 	case done == all:
 		return fmt.Sprintf("%d issues %s.", done, what), nil
 	case action == "retriage":
-		return fmt.Sprintf("%d of %d issues %s. The rest were skipped (only issues needing review or manual action, or marked not a code bug can be retriaged).", done, all, what), nil
+		return fmt.Sprintf("%d of %d issues %s. The rest were skipped (only issues needing review or manual action, or marked not a code bug can be retriaged, and only if they have not changed since the list was opened).", done, all, what), nil
 	}
 	return fmt.Sprintf("%d of %d issues %s. The rest cannot perform this action in their current state.", done, all, what), nil
 }
@@ -539,6 +565,13 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 		d["Agent"] = s.Store.Setting(engine.KeyNerdrAgent, "")
 		d["Review"] = s.Store.Setting(engine.KeyNerdrReview, "0") == "1"
 	}
+	if inc.Joined > 0 {
+		if d["Joined"], err = s.Store.JoinedTo(inc.ID); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	}
+	d["CanJoin"] = store.CanJoin(inc.State)
 	if d["Resolutions"], err = s.Store.Resolutions(inc.ID); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -608,9 +641,9 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if _, bound := r.Form["folder"]; bound { // the page says which nerdr its repos were of
-			err = s.Engine.ApproveFor(n, "user", r.FormValue("task"), r.FormValue("repos"), branch, r.FormValue("folder"))
+			err = s.Engine.ApproveFor(n, genOf(r), "user", r.FormValue("task"), r.FormValue("repos"), branch, r.FormValue("folder"))
 		} else {
-			err = s.Engine.Approve(n, "user", r.FormValue("task"), r.FormValue("repos"))
+			err = s.Engine.ApproveSeen(n, genOf(r), "user", r.FormValue("task"), r.FormValue("repos"))
 		}
 		var wrong *engine.RepoError
 		if errors.As(err, &wrong) {
@@ -628,14 +661,14 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 			err = at("days", err)
 			break
 		}
-		err = s.Store.Reject(n, r.FormValue("reason"), r.FormValue("scope") == "all", expires)
+		err = s.Store.RejectSeen(n, genOf(r), r.FormValue("reason"), r.FormValue("scope") == "all", expires)
 		msg = "Rejected and added to the do-not-fix list."
 	case "merge":
 		ruleID, _ := strconv.ParseInt(r.FormValue("rule"), 10, 64)
-		err = s.Store.AddToRule(n, ruleID)
+		err = s.Store.AddToRuleSeen(n, genOf(r), ruleID)
 		msg = "Added to the rule."
 	case "retriage":
-		if err = s.Store.SetState(n, store.StateNew, store.StateProposed, store.StateManual, store.StateOther); err == nil {
+		if err = s.Store.SetStateSeen(n, genOf(r), store.StateNew, store.StateProposed, store.StateManual, store.StateOther); err == nil {
 			s.Store.ClearTriageWait(n) // asked for by a person: not behind an earlier failure
 		}
 		msg = "Queued for retriage."
@@ -651,20 +684,35 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 			err = at("note", err)
 			break
 		}
-		err = s.Store.Handle(n, note)
+		err = s.Store.HandleSeen(n, genOf(r), note)
 		msg = "Marked as handled. If it is seen again, it returns to Needs manual action with your description."
 	case "reopen":
 		err = s.Store.Reopen(n)
 		msg = "Reopened and queued for triage."
 	case "resolve":
-		err = s.Store.Resolve(n)
+		err = s.Store.ResolveSeen(n, genOf(r))
 		msg = "Marked as fixed. It will reopen as a regression if seen again after the rollout cooldown."
 	case "confirm": // of the merge the page showed
 		merged, _ := strconv.ParseInt(r.FormValue("merged"), 10, 64)
 		err = s.Store.Confirm(n, merged)
 		msg = "Marked as fixed. It will reopen as a regression if seen again after the rollout cooldown."
+	case "combine": // this one into another
+		lead, perr := strconv.ParseInt(strings.TrimPrefix(strings.TrimSpace(r.FormValue("lead")), "#"), 10, 64)
+		if perr != nil || lead <= 0 {
+			err = at("lead", errors.New("enter the number of the issue to combine this one into"))
+			break
+		}
+		// The other is named by its number, and the page showed nothing of it.
+		gens := map[int64]int64{n: genOf(r), lead: store.GenAny}
+		if err = at("lead", s.Store.JoinSeen(lead, []int64{n}, gens)); err == nil && next == nil {
+			next = func() string { return fmt.Sprintf("/incident/%d", lead) }
+		}
+		msg = fmt.Sprintf("Combined into #%d.", lead)
+	case "separate":
+		_, err = s.Store.Part(n)
+		msg = "Separated. It is back where it was before it was combined."
 	case "dismiss":
-		err = s.Store.Dismiss(n)
+		err = s.Store.DismissSeen(n, genOf(r))
 		msg = "Dismissed. It will reopen if seen again."
 	default:
 		http.NotFound(w, r)
@@ -675,7 +723,9 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && next != nil {
 		here = next()
-		if strings.HasPrefix(here, "/incident/") {
+		if r.FormValue("then") != "next" {
+			// to the one it was combined into
+		} else if strings.HasPrefix(here, "/incident/") {
 			msg += " Showing the next issue."
 		} else {
 			msg += " That was the last issue in the list."
@@ -1110,13 +1160,13 @@ func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
-	back(w, r, "/sources", "Source and its issues deleted.", s.Store.DeleteSource(id(r)))
+	back(w, r, "/sources", "Source and its issues deleted.", s.Engine.DeleteSource(id(r)))
 }
 
 // ---- settings ----
 
 var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview, engine.KeyAutoMode,
-	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyFixedWhen, engine.KeyCooldownHours,
+	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyAnalysisAgent, engine.KeyAnalysisModel, engine.KeyAnalysisEvery, engine.KeyAnalysisDays, engine.KeyAnalysisLists, engine.KeyAnalysisCombine, engine.KeyAnalysisRaise, engine.KeyFixedWhen, engine.KeyCooldownHours,
 	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyAutoGuessed, engine.KeyHighlight, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
 
 var settingDefaults = map[string]string{
@@ -1126,6 +1176,11 @@ var settingDefaults = map[string]string{
 	engine.KeyFixedWhen: store.FixedWhenQuiet, engine.KeyCooldownHours: "24", engine.KeyAutoMinLevel: store.DefaultAutoMinLevel, engine.KeyAutoMinCount: "1", engine.KeyRetainDays: "0",
 	engine.KeyNotifyFormat: "json", engine.KeyNotifyEvents: engine.DefaultNotifyEvents,
 }
+
+func init() { maps.Copy(settingDefaults, engine.ScheduleDefaults) }
+
+// analysisEvery are the days between scheduled analyses to choose from.
+var analysisEvery = []int{1, 7, 30}
 
 // allSettings are the settings of the form, with what each is when not set.
 func allSettings() map[string]string {
@@ -1151,7 +1206,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		blocked[a] = triage.Permitted(a, s.Engine.AllowTriageAgents) != nil
 	}
 	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Seen": store.MarkOf(v), "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents, "WithTools": triage.WithTools, "Blocked": blocked,
-		"NoticeKinds": engine.NoticeKinds, "FixedNerdrFolder": s.Engine.FixedNerdrFolder})
+		"NoticeKinds": engine.NoticeKinds, "Lists": engine.Lists, "AnalysisDays": analysisDays, "FixedNerdrFolder": s.Engine.FixedNerdrFolder})
 }
 
 func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
@@ -1183,7 +1238,7 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 	for _, k := range settingKeys {
 		v := strings.TrimSpace(strings.ReplaceAll(form.Get(k), "\r\n", "\n"))
 		switch k {
-		case engine.KeyNerdrReview, engine.KeyTriageEnabled, engine.KeyAutoGuessed: // checkboxes: absent is off
+		case engine.KeyNerdrReview, engine.KeyTriageEnabled, engine.KeyAutoGuessed, engine.KeyAnalysisCombine, engine.KeyAnalysisRaise: // checkboxes: absent is off
 			if v != "1" {
 				v = "0"
 			}
@@ -1277,6 +1332,31 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 			// saved: it is not run either.
 			if err := triage.Permitted(v, s.Engine.AllowTriageAgents); err != nil && v != s.Store.Setting(k, triage.DefaultAgent) {
 				return nil, at(k, err)
+			}
+		case engine.KeyAnalysisAgent: // "": as triage
+			if v != "" && !slices.Contains(triage.Agents, v) {
+				v = ""
+			}
+			if err := triage.Permitted(v, s.Engine.AllowTriageAgents); err != nil && v != s.Store.Setting(k, "") {
+				return nil, at(k, err)
+			}
+		case engine.KeyAnalysisEvery:
+			if n, err := strconv.Atoi(v); err != nil || !slices.Contains(analysisEvery, n) {
+				v = "0"
+			}
+		case engine.KeyAnalysisDays:
+			if n, err := strconv.Atoi(v); err != nil || !slices.Contains(analysisDays, n) {
+				v = settingDefaults[k]
+			}
+		case engine.KeyAnalysisLists: // a checkbox each
+			var lists []string
+			for _, l := range engine.Lists {
+				if slices.Contains(form["analysis_list"], l.Key) {
+					lists = append(lists, l.Key)
+				}
+			}
+			if v = strings.Join(lists, ","); v == "" && values[engine.KeyAnalysisEvery] != "0" {
+				return nil, at(k, errors.New("choose at least one list to analyze"))
 			}
 		case engine.KeyTriageGuide:
 			if err := checkGuide(v); err != nil {

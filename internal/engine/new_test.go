@@ -1137,7 +1137,7 @@ func TestBranchIsCalledWhatItIsAbout(t *testing.T) {
 	nd.refuse = "no"
 	e.Tick(ctx)
 	inc = one(t, e, store.StateFailed)
-	if err := e.ApproveFor(inc.ID, "user", "", "", "guard orders", e.folderNow()); err != nil {
+	if err := e.ApproveFor(inc.ID, store.GenAny, "user", "", "", "guard orders", e.folderNow()); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
