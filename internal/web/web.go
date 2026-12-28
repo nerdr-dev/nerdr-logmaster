@@ -296,10 +296,12 @@ func id(r *http.Request) int64 {
 
 // ---- the error list ----
 
-var views = []struct {
+type listView struct {
 	Key, Label string
 	States     []string
-}{
+}
+
+var views = []listView{
 	{"errors", "Needs review", []string{store.StateProposed, store.StateFailed, store.StateClosed}},
 	{"manual", "Needs manual action", []string{store.StateManual}},
 	{"waiting", "Waiting for triage", []string{store.StateNew}},
@@ -312,6 +314,32 @@ var views = []struct {
 	{"suppressed", "Do not fix", []string{store.StateSuppressed}},
 }
 
+// listOf reads which list an address is of: the view, or with none said
+// that of an error in state, what is asked of the list, and the filter as
+// it is kept in addresses.
+func listOf(q url.Values, state string) (view listView, f store.Filter, keep url.Values) {
+	view = views[0]
+	for _, v := range views {
+		if slices.Contains(v.States, state) {
+			view = v
+		}
+	}
+	for _, v := range views {
+		if v.Key == q.Get("view") {
+			view = v
+		}
+	}
+	f = store.Filter{States: view.States, Verdict: q.Get("verdict"), Text: q.Get("q"), Sort: q.Get("sort")}
+	f.SourceID, _ = strconv.ParseInt(q.Get("source"), 10, 64)
+	keep = url.Values{}
+	for _, k := range []string{"q", "source", "verdict", "sort"} {
+		if v := strings.TrimSpace(q.Get(k)); v != "" && (k != "source" || v != "0") {
+			keep.Set(k, v)
+		}
+	}
+	return view, f, keep
+}
+
 // pageSize is how many errors a page of a list shows.
 const pageSize = 100
 
@@ -321,12 +349,8 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		N          int
 		Active     bool
 	}
-	view := views[0]
-	for _, v := range views {
-		if v.Key == r.URL.Query().Get("view") {
-			view = v
-		}
-	}
+	q := r.URL.Query()
+	view, f, keep := listOf(q, "")
 	counts := s.Store.StateCounts()
 	var tabs []tab
 	for _, v := range views {
@@ -336,17 +360,8 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		}
 		tabs = append(tabs, tab{v.Key, v.Label, n, v.Key == view.Key})
 	}
-	q := r.URL.Query()
-	f := store.Filter{States: view.States, Verdict: q.Get("verdict"), Text: q.Get("q"), Sort: q.Get("sort")}
-	f.SourceID, _ = strconv.ParseInt(q.Get("source"), 10, 64)
 	// The filter goes with every link of the page: to another list, to
-	// another page of this one, and back here after an action.
-	keep := url.Values{}
-	for _, k := range []string{"q", "source", "verdict", "sort"} {
-		if v := strings.TrimSpace(q.Get(k)); v != "" && (k != "source" || v != "0") {
-			keep.Set(k, v)
-		}
-	}
+	// another page of this one, to an error, and back here after an action.
 	filter := ""
 	if len(keep) > 0 {
 		filter = "&" + keep.Encode()
@@ -496,6 +511,10 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 	dispatches, _ := s.Store.Dispatches(inc.ID)
 	d := map[string]any{"I": inc, "Src": src, "Samples": samples, "Dispatches": dispatches, "Hours": s.Store.Hours(inc.ID, 48),
 		"To": s.Engine.ReceiverName()}
+	if d["At"], err = s.placeOf(inc, r.URL.Query()); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
 	said := map[int64]string{inc.ID: says(inc.Template, samples)}
 	d["Says"] = said[inc.ID]
 	mark, hits := s.highlights([]store.Incident{inc}, map[int64][]store.Sample{inc.ID: samples}, said)
@@ -544,10 +563,12 @@ const maxActionForm = 4 << 20
 func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	n := id(r)
 	here := fmt.Sprintf("/incident/%d", n)
+	if q := r.URL.Query(); q.Has("view") { // the list it was opened from
+		view, _, keep := listOf(q, "")
+		here = incidentPath(n, listQuery(view, keep))
+	}
 	var err error
 	msg := ""
-	// "And the next": where to go when it is done, found while the error
-	// is still in the list.
 	// The form is read first, and whole: one cut short would have the
 	// error approved with nothing of what the page said, not the repos
 	// chosen, not the task as it was changed, not the receiver it saw.
@@ -556,9 +577,11 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 		back(w, r, here, "", errors.New("could not read the full form submission; nothing was changed. It may be too large or was interrupted—please try again"))
 		return
 	}
-	next := ""
+	// "And the next": of which list is settled while the error is still in
+	// it, and which error when it is done, as that may take others out too.
+	var next func() string
 	if r.FormValue("then") == "next" {
-		next = s.nextAfter(n)
+		next = s.nextAfter(n, r.URL.Query())
 	}
 	switch r.PathValue("action") {
 	case "approve":
@@ -643,9 +666,9 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrState) {
 		err = errors.New("this error's state has already changed, so this action is no longer valid")
 	}
-	if err == nil && next != "" {
-		here = next
-		if strings.HasPrefix(next, "/incident/") {
+	if err == nil && next != nil {
+		here = next()
+		if strings.HasPrefix(here, "/incident/") {
 			msg += " Showing the next error."
 		} else {
 			msg += " That was the last error in the list."

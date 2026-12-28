@@ -1,7 +1,34 @@
 {{define "title"}}Error #{{.D.I.ID}}{{end}}
+{{define "bar"}}
+{{/* Without the script the quick choices are links to their panels, which are shown when gone to. */}}
+<div class="bar"><div class="bar-in">
+  <nav class="steps" aria-label="Error list">
+    {{with .D.At}}
+    {{if .Prev}}<a href="{{.Prev}}" rel="prev" title="Previous error (left arrow key)" aria-label="Previous error" aria-keyshortcuts="ArrowLeft">←</a>{{else}}<span aria-hidden="true">←</span>{{end}}
+    {{if .Next}}<a href="{{.Next}}" rel="next" title="Next error (right arrow key)" aria-label="Next error" aria-keyshortcuts="ArrowRight">→</a>{{else}}<span aria-hidden="true">→</span>{{end}}
+    <a href="{{.List}}" class="where" title="Back to the list">{{.Label}} <b>{{if .N}}{{.N}} / {{end}}{{.Total}}</b></a>
+    {{end}}
+  </nav>
+  <div class="quick" role="group" aria-label="Quick actions">
+    {{if .D.Suggested}}<a class="button warn" href="#act-match">Possible match</a>{{end}}
+    {{if eq .D.I.State "manual"}}<a class="button" href="#act-done">Done</a>{{end}}
+    {{if .D.Decidable}}
+    <a class="button" href="#act-approve">Approve</a>
+    <a class="button" href="#act-reject">Reject</a>
+    <a class="button" href="#act-resolve">Resolve</a>
+    {{end}}
+    {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button title="Move to Needs manual action">To manual action</button></form>{{end}}
+    {{if or (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/promote?{{.D.At.Query}}" class="inline"><button title="Move to Needs review">To review</button></form>{{end}}
+    {{if or (eq .D.I.State "proposed") (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage?{{.D.At.Query}}" class="inline"><button title="Have the triage agent judge this error again">Retriage</button></form>{{end}}
+    {{if eq .D.I.State "watching"}}<form method="post" action="/incident/{{.D.I.ID}}/confirm?{{.D.At.Query}}" class="inline"><input type="hidden" name="merged" value="{{.D.I.MergedAt}}"><button>Mark as fixed now</button></form>{{end}}
+    {{if eq .D.I.State "handled"}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button>Reopen</button></form>{{end}}
+    {{if eq .D.I.State "dismissed"}}<form method="post" action="/incident/{{.D.I.ID}}/reopen?{{.D.At.Query}}" class="inline"><button>Reopen</button></form>{{end}}
+  </div>
+</div></div>
+{{end}}
 {{define "content"}}
 {{with .D.I}}
-<p class="crumb"><a href="/">Errors</a> / #{{.ID}}</p>
+<p class="crumb"><a href="{{$.D.At.List}}">{{$.D.At.Label}}</a> / #{{.ID}}</p>
 <h1 class="headline">{{headline .Title $.D.Says $.D.Highlight}}</h1>
 <p class="lead">
   <span class="chip">{{state .State}}</span>
@@ -11,8 +38,112 @@
   {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
 </p>
 {{end}}
-<div class="grid">
-<div>
+<div class="acts">
+  {{if .D.Suggested}}
+  <div class="panel act open" id="act-match">
+    <h2>Possible match for a rejected error</h2>
+    <p>{{.D.Suggested.Title}}<br><span class="hint">{{.D.Suggested.Reason}}</span></p>
+    <p class="hint">The triage agent thinks this is the same issue. Confirming adds this variant to the rule, and the agent will recognize its wording later. If it is a different issue, reject it as a new rule instead.</p>
+    <form method="post" action="/incident/{{.D.I.ID}}/merge?{{$.D.At.Query}}" class="actions">
+      <input type="hidden" name="rule" value="{{.D.Suggested.ID}}">
+      <button class="primary">Same issue: add to existing rule</button> <button name="then" value="next" title="Add to the existing rule and open the next error">Add &amp; next</button>
+    </form>
+  </div>
+  {{end}}
+
+  {{if eq .D.I.State "manual"}}
+  <div class="panel act" id="act-done">
+    <h2>Done: handled manually</h2>
+    <form method="post" action="/incident/{{.D.I.ID}}/handled?{{$.D.At.Query}}" data-form>
+      <label for="note">What fixed it?</label>
+      <textarea id="note" name="note" rows="4" maxlength="8000" style="min-height:0" placeholder="e.g. Renewed the certificate for the billing service"></textarea>
+      <p class="hint">Shown if this error returns, so the next person knows what to do. Do not include passwords or keys.</p>
+      <div class="actions"><button class="primary">Done</button> <button name="then" value="next" title="Mark as handled and open the next error">Done &amp; next</button></div>
+    </form>
+  </div>
+  {{end}}
+
+  {{if .D.Decidable}}
+  <div class="panel act" id="act-reject">
+    <h2>Reject (do not fix)</h2>
+    <form method="post" action="/incident/{{.D.I.ID}}/reject?{{$.D.At.Query}}" data-form>
+      <label for="reason">Reason (optional)</label>
+      <input type="text" id="reason" name="reason" placeholder="e.g. Known upstream provider issue, not ours to fix">
+      <p class="hint">Saved with the rule. A reason helps the triage agent recognize similar errors later.</p>
+      <div class="row">
+        <div><label for="scope">Applies to</label>
+          <select id="scope" name="scope"><option value="source">{{.D.I.SourceName}} only</option><option value="all">All sources</option></select></div>
+        <div><label for="days">Expires after (days)</label>
+          <input type="number" id="days" name="days" min="0" max="36500" placeholder="never"></div>
+      </div>
+      <div class="actions"><button class="danger">Reject as new rule</button> <button name="then" value="next" title="Reject as a new rule and open the next error">Reject &amp; next</button></div>
+    </form>
+  </div>
+
+  <div class="panel act" id="act-resolve">
+    <h2>Resolve without a rule</h2>
+    <p class="hint">{{if eq .D.I.State "manual"}}Use for one-off issues. This does not create a do-not-fix rule.{{else}}Use for errors you fixed manually or one-off issues. Neither option creates a do-not-fix rule.{{end}}</p>
+    <div class="actions">
+      {{if ne .D.I.State "manual"}}<form method="post" action="/incident/{{.D.I.ID}}/resolve?{{$.D.At.Query}}" class="inline"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>{{end}}
+      <form method="post" action="/incident/{{.D.I.ID}}/dismiss?{{$.D.At.Query}}" class="inline"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next error">Dismiss &amp; next</button></form>
+    </div>
+  </div>
+
+  <div class="panel act" id="act-approve">
+    {{if not .D.CanSend}}
+    <h2>Approve and send</h2>
+    <p class="hint">No task receiver is configured, so approved errors cannot be sent. <a href="/settings#receiver">Configure one in Settings</a> (nerdr or a task folder).</p>
+    {{else}}
+    <h2>Approve and send to {{if eq .D.To "nerdr"}}nerdr{{else}}task folder{{end}}</h2>
+    <datalist id="known-repos"{{if .D.ReposSaid}} data-said{{end}}>{{range .D.Known}}<option value="{{.}}"></option>{{end}}</datalist>
+    <form method="post" action="/incident/{{.D.I.ID}}/approve?{{$.D.At.Query}}" data-form>
+      <input type="hidden" name="folder" value="{{.D.Folder}}">
+      <label for="repos">Repos</label>
+      <input type="text" id="repos" name="repos" data-repos value="{{.D.Repos}}" required data-required="Choose at least one repo to fix this in." placeholder="api, shared">
+      <p class="hint">{{if .D.Repos}}From {{.D.ReposFrom}}.{{else}}No repo is configured for this error. Choose one here, or <a href="/sources/{{.D.Src.ID}}">configure repos on the source</a>.{{end}} {{if not .D.ReposSaid}}Separate multiple repos with commas. {{end}}{{if eq .D.To "nerdr"}}With several, nerdr opens one tab with all of them{{else}}All of them are included in the task{{end}}.{{if and (not .D.ReposSaid) (eq .D.To "nerdr")}} nerdr's repos could not be read just now; reload the page to choose from a list.{{end}}</p>
+      <label for="branch">Branch name</label>
+      <input type="text" id="branch" name="branch" value="{{.D.Branch}}" autocomplete="off" spellcheck="false">
+      <p class="hint">{{if .D.I.TriageBranch}}Suggested by the triage agent. {{end}}The error number and a short random code are added at the end, so that no other branch has the same name: <code>{{.D.Branch}}-{{.D.I.ID}}-…</code></p>
+      <label for="task">Task instructions</label>
+      <textarea id="task" name="task" rows="16"{{if .D.TaskFor}} data-task-for="{{.D.TaskFor}}" data-repo-mark="{{.D.RepoMark}}"{{end}}>{{.D.Task}}</textarea>
+      {{if .D.TaskFor}}<noscript><p class="hint">The instructions name the repos. If you choose others above, change them here too.</p></noscript>{{end}}
+      <p class="hint">Built from the task template; you can edit it before sending. {{if eq .D.To "nerdr"}}nerdr will open a tab{{if .D.Agent}} using <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} and request a code review when done{{end}}.{{else}}Written as a task file (including log data) for an external client{{if .D.Agent}} requesting <b>{{.D.Agent}}</b>{{end}}. Code review is not requested automatically for task folders.{{end}}</p>
+      <div class="actions"><button class="primary">Approve and send</button> <button name="then" value="next" title="Approve and open the next error">Approve &amp; next</button></div>
+    </form>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+
+  {{if eq .D.I.State "watching"}}
+  <div class="panel">
+    <h2>Fix merged, watching</h2>
+    <p>Marked as fixed after {{ts .D.QuietAt}} at the earliest, if the error is not seen again by then.</p>
+    <p class="hint">Occurrences before the rollout cooldown has passed extend the wait. Occurrences after it reopen the error as a regression. The logs must have been read past that time for the fix to be confirmed.</p>
+  </div>
+  {{end}}
+
+  {{if .D.Follows}}
+  <div class="panel">
+    <h2>Pull request still open</h2>
+    <p class="hint">The tab was closed before the pull request was merged. Logmaster keeps checking it on GitHub with <code>gh</code>, for up to 30 days after the task was created. If it is merged, this error moves on by itself.</p>
+  </div>
+  {{end}}
+
+  {{if eq .D.I.State "handled"}}
+  <div class="panel">
+    <h2>Handled manually</h2>
+    <p class="hint">This error returns to Needs manual action if it is seen again.</p>
+  </div>
+  {{end}}
+
+  {{if eq .D.I.State "dismissed"}}
+  <div class="panel">
+    <h2>Dismissed</h2>
+    <p class="hint">This error will automatically reopen and be retriaged if seen again.</p>
+  </div>
+  {{end}}
+
   <div class="panel">
     <h2>Details</h2>
     <dl class="facts">
@@ -59,7 +190,7 @@
       {{if .Status}}<dt>{{if eq .State "no_fix"}}Finding{{else}}Last status{{end}}</dt><dd class="note">{{.Status}}</dd>{{end}}
       {{if .Error}}<dt>Error</dt><dd class="lvl-error">{{.Error}}</dd>{{end}}
     </dl>
-    {{if eq .State "pending"}}<form method="post" action="/incident/{{.IncidentID}}/takeback" class="inline"><button>Cancel send</button></form>
+    {{if eq .State "pending"}}<form method="post" action="/incident/{{.IncidentID}}/takeback?{{$.D.At.Query}}" class="inline"><button>Cancel send</button></form>
     <p class="hint">Not sent yet; it will be sent once {{if eq $.D.To "nerdr"}}nerdr{{else}}the task folder{{end}} is available. Cancelling returns this error to Needs review.</p>{{end}}
     {{end}}
   </div>
@@ -71,122 +202,4 @@
     {{if .Context}}<pre class="log before" tabindex="0" title="Preceding log lines from the same stream">{{.Context}}</pre>{{end}}<pre class="log" tabindex="0">{{logview .Text}}</pre>{{if reshaped .Text}}<details class="raw"><summary>As logged</summary><pre>{{.Text}}</pre></details>{{end}}{{else}}<p class="hint">No log samples stored.</p>{{end}}
     <p class="hint">Dimmed lines show preceding logs from the same stream when available. Secrets and email addresses are redacted before storage.</p>
   </div>
-</div>
-
-<div>
-  {{if .D.Suggested}}
-  <div class="panel">
-    <h2>Possible match for a rejected error</h2>
-    <p>{{.D.Suggested.Title}}<br><span class="hint">{{.D.Suggested.Reason}}</span></p>
-    <p class="hint">The triage agent thinks this is the same issue. Confirming adds this variant to the rule, and the agent will recognize its wording later. If it is a different issue, reject it as a new rule instead.</p>
-    <form method="post" action="/incident/{{.D.I.ID}}/merge" class="actions">
-      <input type="hidden" name="rule" value="{{.D.Suggested.ID}}">
-      <button class="primary">Same issue: add to existing rule</button> <button name="then" value="next" title="Add to the existing rule and open the next error">Add &amp; next</button>
-    </form>
-  </div>
-  {{end}}
-
-  {{if eq .D.I.State "watching"}}
-  <div class="panel">
-    <h2>Fix merged, watching</h2>
-    <p>Marked as fixed after {{ts .D.QuietAt}} at the earliest, if the error is not seen again by then.</p>
-    <p class="hint">Occurrences before the rollout cooldown has passed extend the wait. Occurrences after it reopen the error as a regression. The logs must have been read past that time for the fix to be confirmed.</p>
-    <form method="post" action="/incident/{{.D.I.ID}}/confirm" class="actions"><input type="hidden" name="merged" value="{{.D.I.MergedAt}}"><button>Mark as fixed now</button></form>
-  </div>
-  {{end}}
-
-  {{if .D.Follows}}
-  <div class="panel">
-    <h2>Pull request still open</h2>
-    <p class="hint">The tab was closed before the pull request was merged. Logmaster keeps checking it on GitHub with <code>gh</code>, for up to 30 days after the task was created. If it is merged, this error moves on by itself.</p>
-  </div>
-  {{end}}
-
-  {{if eq .D.I.State "manual"}}
-  <div class="panel">
-    <h2>Done: handled manually</h2>
-    <form method="post" action="/incident/{{.D.I.ID}}/handled" data-form>
-      <label for="note">What fixed it?</label>
-      <textarea id="note" name="note" rows="4" maxlength="8000" style="min-height:0" placeholder="e.g. Renewed the certificate for the billing service"></textarea>
-      <p class="hint">Shown if this error returns, so the next person knows what to do. Do not include passwords or keys.</p>
-      <div class="actions"><button class="primary">Done</button> <button name="then" value="next" title="Mark as handled and open the next error">Done &amp; next</button></div>
-    </form>
-  </div>
-  {{end}}
-
-  {{if .D.Decidable}}
-  <div class="panel">
-    <h2>Reject (do not fix)</h2>
-    <form method="post" action="/incident/{{.D.I.ID}}/reject" data-form>
-      <label for="reason">Reason (optional)</label>
-      <input type="text" id="reason" name="reason" placeholder="e.g. Known upstream provider issue, not ours to fix">
-      <p class="hint">Saved with the rule. A reason helps the triage agent recognize similar errors later.</p>
-      <div class="row">
-        <div><label for="scope">Applies to</label>
-          <select id="scope" name="scope"><option value="source">{{.D.I.SourceName}} only</option><option value="all">All sources</option></select></div>
-        <div><label for="days">Expires after (days)</label>
-          <input type="number" id="days" name="days" min="0" max="36500" placeholder="never"></div>
-      </div>
-      <div class="actions"><button class="danger">Reject as new rule</button> <button name="then" value="next" title="Reject as a new rule and open the next error">Reject &amp; next</button></div>
-    </form>
-  </div>
-
-  <div class="panel">
-    <h2>Resolve without a rule</h2>
-    <p class="hint">{{if eq .D.I.State "manual"}}Use for one-off issues. This does not create a do-not-fix rule.{{else}}Use for errors you fixed manually or one-off issues. Neither option creates a do-not-fix rule.{{end}}</p>
-    <div class="actions">
-      {{if ne .D.I.State "manual"}}<form method="post" action="/incident/{{.D.I.ID}}/resolve" class="inline"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>{{end}}
-      <form method="post" action="/incident/{{.D.I.ID}}/dismiss" class="inline"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next error">Dismiss &amp; next</button></form>
-    </div>
-  </div>
-
-  <div class="panel">
-    {{if not .D.CanSend}}
-    <h2>Approve and send</h2>
-    <p class="hint">No task receiver is configured, so approved errors cannot be sent. <a href="/settings#receiver">Configure one in Settings</a> (nerdr or a task folder).</p>
-    {{else}}
-    <h2>Approve and send to {{if eq .D.To "nerdr"}}nerdr{{else}}task folder{{end}}</h2>
-    <datalist id="known-repos"{{if .D.ReposSaid}} data-said{{end}}>{{range .D.Known}}<option value="{{.}}"></option>{{end}}</datalist>
-    <form method="post" action="/incident/{{.D.I.ID}}/approve" data-form>
-      <input type="hidden" name="folder" value="{{.D.Folder}}">
-      <label for="repos">Repos</label>
-      <input type="text" id="repos" name="repos" data-repos value="{{.D.Repos}}" required data-required="Choose at least one repo to fix this in." placeholder="api, shared">
-      <p class="hint">{{if .D.Repos}}From {{.D.ReposFrom}}.{{else}}No repo is configured for this error. Choose one here, or <a href="/sources/{{.D.Src.ID}}">configure repos on the source</a>.{{end}} {{if not .D.ReposSaid}}Separate multiple repos with commas. {{end}}{{if eq .D.To "nerdr"}}With several, nerdr opens one tab with all of them{{else}}All of them are included in the task{{end}}.{{if and (not .D.ReposSaid) (eq .D.To "nerdr")}} nerdr's repos could not be read just now; reload the page to choose from a list.{{end}}</p>
-      <label for="branch">Branch name</label>
-      <input type="text" id="branch" name="branch" value="{{.D.Branch}}" autocomplete="off" spellcheck="false">
-      <p class="hint">{{if .D.I.TriageBranch}}Suggested by the triage agent. {{end}}The error number and a short random code are added at the end, so that no other branch has the same name: <code>{{.D.Branch}}-{{.D.I.ID}}-…</code></p>
-      <label for="task">Task instructions</label>
-      <textarea id="task" name="task" rows="16"{{if .D.TaskFor}} data-task-for="{{.D.TaskFor}}" data-repo-mark="{{.D.RepoMark}}"{{end}}>{{.D.Task}}</textarea>
-      {{if .D.TaskFor}}<noscript><p class="hint">The instructions name the repos. If you choose others above, change them here too.</p></noscript>{{end}}
-      <p class="hint">Built from the task template; you can edit it before sending. {{if eq .D.To "nerdr"}}nerdr will open a tab{{if .D.Agent}} using <b>{{.D.Agent}}</b>{{end}}{{if .D.Review}} and request a code review when done{{end}}.{{else}}Written as a task file (including log data) for an external client{{if .D.Agent}} requesting <b>{{.D.Agent}}</b>{{end}}. Code review is not requested automatically for task folders.{{end}}</p>
-      <div class="actions"><button class="primary">Approve and send</button> <button name="then" value="next" title="Approve and open the next error">Approve &amp; next</button></div>
-    </form>
-    {{end}}
-  </div>
-
-  <div class="panel">
-    <h2>Other actions</h2>
-    <div class="actions">
-      {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/manual" class="inline"><button>Move to Needs manual action</button></form>{{end}}
-      {{if or (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/promote" class="inline"><button>Move to Needs review</button></form>{{end}}
-      {{if or (eq .D.I.State "proposed") (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage" class="inline"><button>Retriage</button></form>{{end}}
-    </div>
-  </div>
-  {{end}}
-  {{if eq .D.I.State "handled"}}
-  <div class="panel">
-    <h2>Handled manually</h2>
-    <p class="hint">This error returns to Needs manual action if it is seen again.</p>
-    <div class="actions"><form method="post" action="/incident/{{.D.I.ID}}/manual" class="inline"><button>Reopen</button></form></div>
-  </div>
-  {{end}}
-  {{if eq .D.I.State "dismissed"}}
-  <div class="panel">
-    <h2>Dismissed</h2>
-    <p class="hint">This error will automatically reopen and be retriaged if seen again.</p>
-    <div class="actions"><form method="post" action="/incident/{{.D.I.ID}}/reopen" class="inline"><button>Reopen</button></form></div>
-  </div>
-  {{end}}
-</div>
-</div>
 {{end}}

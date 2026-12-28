@@ -29,6 +29,7 @@
     {{if eq .AutoMode "on"}}<span class="chip live"><i>auto mode</i>on</span>{{else if eq .AutoMode "shadow"}}<span class="chip warn"><i>auto mode</i>shadow</span>{{else}}<span class="chip"><i>auto mode</i>off</span>{{end}}
   </div>
 </div></header>
+{{block "bar" .}}{{end}}
 <main class="page-{{.Nav}}">
 {{if .Err}}<div class="flash err">{{.Err}}</div>{{end}}
 {{if .Msg}}<div class="flash">{{.Msg}}</div>{{end}}

@@ -314,7 +314,7 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 	eng.Tick(context.Background())
 
 	// The form that approves says which nerdr its repos were of.
-	if body = do("GET", "/incident/"+strconv.FormatInt(incs[0].ID, 10), nil).Body.String(); strings.Contains(body, `/approve"`) && !strings.Contains(body, `name="folder"`) {
+	if body = do("GET", "/incident/"+strconv.FormatInt(incs[0].ID, 10), nil).Body.String(); strings.Contains(body, `/approve?`) && !strings.Contains(body, `name="folder"`) {
 		t.Fatal("the approve form does not say which nerdr it is for")
 	}
 
@@ -369,7 +369,7 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 	if loc := choose("none", ""); strings.Contains(loc, "err=") {
 		t.Fatal(loc)
 	}
-	if body = page(); strings.Contains(body, `/approve"`) || !strings.Contains(body, "No task receiver is configured") {
+	if body = page(); strings.Contains(body, `/approve?`) || !strings.Contains(body, "No task receiver is configured") {
 		t.Fatal("with nothing to take the tasks, the error page still offers to send")
 	}
 	// A folder of nerdr's that is gone does not stand in the way of

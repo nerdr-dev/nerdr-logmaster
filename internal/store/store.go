@@ -661,7 +661,10 @@ func (s *Store) RecordRead(src Source, occs []Occurrence, cursor *string, cooldo
 
 const incidentCols = `i.id,i.source_id,coalesce(s.name,''),i.fingerprint,i.service,i.level,i.template,i.title,i.state,i.verdict,i.reason,
 	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,i.regression,i.auto_would,i.merged_at,i.repo,i.triage_repo,i.triage_branch,i.dismissed_at,i.gen,
-	(SELECT coalesce(sum(h.n),0) FROM incident_hours h WHERE h.incident_id=i.id AND h.hour>(CAST(strftime('%s','now') AS INTEGER)/3600-24)*3600 AND h.hour<=CAST(strftime('%s','now') AS INTEGER)) AS recent`
+	` + incidentRecent + ` AS recent`
+
+// incidentRecent is how often an incident was seen in the last 24 hours.
+const incidentRecent = `(SELECT coalesce(sum(h.n),0) FROM incident_hours h WHERE h.incident_id=i.id AND h.hour>(CAST(strftime('%s','now') AS INTEGER)/3600-24)*3600 AND h.hour<=CAST(strftime('%s','now') AS INTEGER))`
 const incidentFrom = ` FROM incidents i LEFT JOIN sources s ON s.id=i.source_id `
 
 func scanIncident(r scanner) (Incident, error) {
@@ -2006,13 +2009,10 @@ type Filter struct {
 	Sort     string // "count", "recent" (the last 24 hours), "first"; else last seen
 }
 
-// Find lists the incidents f picks, a page of them, and says how many
-// there are in all.
-func (s *Store) Find(f Filter, limit, offset int) (out []Incident, total int, err error) {
-	if len(f.States) == 0 {
-		return nil, 0, nil // of no state there are none
-	}
-	where, args := `i.state IN (?`+strings.Repeat(",?", len(f.States)-1)+`)`, []any{}
+// where gives the condition f sets on an incident i, with its arguments.
+// f has a state at least.
+func (f Filter) where() (where string, args []any) {
+	where = `i.state IN (?` + strings.Repeat(",?", len(f.States)-1) + `)`
 	for _, st := range f.States {
 		args = append(args, st)
 	}
@@ -2031,19 +2031,59 @@ func (s *Store) Find(f Filter, limit, offset int) (out []Incident, total int, er
 			(SELECT coalesce(nullif(x.message,''),x.text) FROM samples x WHERE x.incident_id=i.id ORDER BY x.ts DESC, x.id DESC LIMIT 1) LIKE ? ESCAPE '\')`
 		args = append(args, like, like, like, like)
 	}
+	return where, args
+}
+
+// order gives what f sorts by, with no two alike.
+func (f Filter) order() string {
+	switch f.Sort {
+	case "count":
+		return `i.count DESC, i.id DESC`
+	case "recent":
+		return incidentRecent + ` DESC, i.last_seen DESC, i.id DESC`
+	case "first":
+		return `i.first_seen DESC, i.id DESC`
+	}
+	return `i.last_seen DESC, i.id DESC`
+}
+
+// Around gives the numbers of all the incidents f picks, in the order of
+// the list, with that of id among them even when f does not pick it: in
+// the place it would have. in says whether f picks it.
+func (s *Store) Around(f Filter, id int64) (ids []int64, in bool, err error) {
+	if len(f.States) == 0 {
+		return nil, false, nil
+	}
+	where, args := f.where()
+	args = append(append(append([]any{}, args...), args...), id)
+	rows, err := s.db.Query(`SELECT i.id, (`+where+`) FROM incidents i WHERE (`+where+`) OR i.id=? ORDER BY `+f.order(), args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n int64
+		var picked bool
+		if err := rows.Scan(&n, &picked); err != nil {
+			return nil, false, err
+		}
+		ids = append(ids, n)
+		in = in || n == id && picked
+	}
+	return ids, in, rows.Err()
+}
+
+// Find lists the incidents f picks, a page of them, and says how many
+// there are in all.
+func (s *Store) Find(f Filter, limit, offset int) (out []Incident, total int, err error) {
+	if len(f.States) == 0 {
+		return nil, 0, nil // of no state there are none
+	}
+	where, args := f.where()
 	if err := s.db.QueryRow(`SELECT count(*) FROM incidents i WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := `i.last_seen DESC`
-	switch f.Sort {
-	case "count":
-		order = `i.count DESC`
-	case "recent":
-		order = `recent DESC, i.last_seen DESC`
-	case "first":
-		order = `i.first_seen DESC`
-	}
-	rows, err := s.db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE `+where+` ORDER BY `+order+`, i.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	rows, err := s.db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE `+where+` ORDER BY `+f.order()+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

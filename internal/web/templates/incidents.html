@@ -67,7 +67,7 @@
   <td class="nowrap">{{ts .LastSeen}}<div class="sub">{{ago .LastSeen}}</div></td>
   <td class="issue"><div class="issue-title">
     <span class="severity" title="{{.Level}}" aria-label="{{.Level}}" role="img">!</span>
-    <div><a href="/incident/{{.ID}}" class="headline">{{headline .Title $says $.D.Highlight}}</a>
+    <div><a href="/incident/{{.ID}}?view={{$.D.View}}{{$.D.Filter}}" class="headline">{{headline .Title $says $.D.Highlight}}</a>
     {{range $hits}}<span class="chip hit" title="Highlighted: contains this text">{{.}}</span>{{end}}
     {{if .Regression}}<span class="chip bad">regression</span>{{end}}
     {{if .SuggestedRuleID}}<span class="chip warn">matches rejected error</span>{{end}}
