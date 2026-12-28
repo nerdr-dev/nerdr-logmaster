@@ -42,6 +42,13 @@ func TestFindingOfTaskFile(t *testing.T) {
 			}
 		}
 	}
+	// Nor a state that has the words of one: it is not weighed against GitHub.
+	for _, state := range []string{"Manual action: Renew it", "Manual action", "Not a bug"} {
+		say(`{"state":"`+state+`","note":"later"}`, start)
+		if found() || tab().Status == "" {
+			t.Errorf("%q: %q", state, tab().Status)
+		}
+	}
 	say(`{"state":"not_a_bug","note":"expected"}`, start.Add(-time.Minute))
 	if !found() {
 		t.Fatal("not found, with GitHub not asked at all")

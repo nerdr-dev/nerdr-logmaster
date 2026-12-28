@@ -398,7 +398,12 @@ func readFile(path string) ([]byte, error) {
 	return body, err
 }
 
-// readFileAt is readFile with when the file was last written.
+// readAll reads what was opened; a variable for tests.
+var readAll = io.ReadAll
+
+// readFileAt is readFile with when the file was last written: what is
+// read is no newer than that. One written over while it is read is read
+// again, and is an error when it is each time.
 func readFileAt(path string) ([]byte, time.Time, error) {
 	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -411,8 +416,24 @@ func readFileAt(path string) ([]byte, time.Time, error) {
 	} else if !info.Mode().IsRegular() {
 		return nil, time.Time{}, fmt.Errorf("%s is not a regular file", filepath.Base(path))
 	}
-	body, err := io.ReadAll(io.LimitReader(fh, maxTaskFile))
-	return body, info.ModTime(), err
+	for range 3 {
+		if _, err := fh.Seek(0, io.SeekStart); err != nil {
+			return nil, time.Time{}, err
+		}
+		body, err := readAll(io.LimitReader(fh, maxTaskFile))
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		after, err := fh.Stat()
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		if after.ModTime().Equal(info.ModTime()) && after.Size() == info.Size() {
+			return body, info.ModTime(), nil
+		}
+		info = after
+	}
+	return nil, time.Time{}, fmt.Errorf("%s is being written", filepath.Base(path))
 }
 
 // read gives the tasks of the folder. A folder that cannot be read is

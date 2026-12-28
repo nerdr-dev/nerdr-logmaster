@@ -88,6 +88,21 @@ func TestManualActionList(t *testing.T) {
 	if rules, _ := st.Rules(0); len(rules) != 1 || strings.Contains(rules[0].Reason, "PRIVATE") {
 		t.Errorf("the rules: %+v", rules)
 	}
+	// One taken for another handled before shows what was done about that.
+	eng.Ingest(src, []logs.Entry{line("delta")})
+	delta, _ := st.Incidents([]string{store.StateNew}, 10, 0)
+	if len(delta) != 1 {
+		t.Fatalf("%d new errors", len(delta))
+	}
+	if err := st.TriagedLike(delta[0].ID, delta[0].Gen, store.StateManual, "operational", "Delta", "r", "", "", 0, incs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if body := get("/incident/" + strconv.FormatInt(delta[0].ID, 10)); !strings.Contains(body, "Similar issue handled manually") || !strings.Contains(body, "Renewed &lt;the&gt; certificate") {
+		t.Error("the page does not say what was done about the similar issue")
+	}
+	if body := get("/?view=manual"); !strings.Contains(body, "similar to #"+strconv.FormatInt(incs[0].ID, 10)) {
+		t.Error("the list does not say that a similar error was handled")
+	}
 	// A person can move one between the lists.
 	postForm(h, page(0)+"/manual", nil)
 	postForm(h, page(0)+"/promote", nil)

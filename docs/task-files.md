@@ -84,7 +84,8 @@ done until GitHub has responded for each of them.
 - **The folder is created only when you choose it.** If it is later removed, moved,
   or not mounted, tasks wait and nothing is written.
 - **Finished tasks are moved to `done/`** within an hour after the fix is merged or
-  the client gives up. Do not remove a task's files before then.
+  the client gives up or reports that no code change is needed. Do not remove a task's
+  files before then.
 - **A task file that cannot be read** is reported at the top of every page and by
   `/healthz`. The task stays as it is until you repair or remove the file. Other
   tasks are not affected.

@@ -49,6 +49,31 @@ func (s *Store) ToManual(id int64) error {
 	return nil
 }
 
+// handledBefore is what an incident i that a new one may be the same as has
+// to be: handled by hand, and not taken for anything else since. It takes
+// StateHandled and StateManual.
+const handledBefore = `i.state IN (?,?) AND EXISTS (SELECT 1 FROM resolutions r WHERE r.incident_id=i.id)`
+
+// HandledBefore lists the errors of a source that a person has handled by
+// hand and that are not taken for anything else since, the latest first:
+// those a new error may be the same as. except is not among them.
+func (s *Store) HandledBefore(sourceID, except int64) ([]Incident, error) {
+	rows, err := s.db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE i.source_id=? AND i.id<>? AND `+handledBefore+` ORDER BY i.id DESC`, sourceID, except, StateHandled, StateManual)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Incident
+	for rows.Next() {
+		x, err := scanIncident(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 // Resolutions gives what was done by hand about an incident, the latest first.
 func (s *Store) Resolutions(incidentID int64) ([]Resolution, error) {
 	return s.resolutions(`incident_id=? ORDER BY id DESC`, incidentID)

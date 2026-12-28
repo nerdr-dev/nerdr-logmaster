@@ -66,7 +66,7 @@ func TestOnlyAWholeAnswerIsAJudgement(t *testing.T) {
 		`{"verdict":"code_bug","matching_rule_id":0,"title":"t","reason":"r"} and`: Unknown,
 		`not json`: Unknown,
 	} {
-		if got := judgement(text, input.Rules, nil); got.Verdict != want || (want == Unknown && got.RuleID != 0) {
+		if got := judgement(text, input); got.Verdict != want || (want == Unknown && got.RuleID != 0) {
 			t.Errorf("%s: judged %s with rule %d, want %s", text, got.Verdict, got.RuleID, want)
 		}
 	}
@@ -263,11 +263,11 @@ func TestAnswerFieldsOnceAndExact(t *testing.T) {
 		"both cases":           `{"verdict":"operational","VERDICT":"code_bug","matching_rule_id":0,"title":"t","reason":"r"}`,
 		"not an object at all": `["verdict"]`,
 	} {
-		if v := judgement(text, []Rule{{ID: 7}}, nil).Verdict; v != Unknown {
+		if v := judgement(text, Input{Rules: []Rule{{ID: 7}}}).Verdict; v != Unknown {
 			t.Errorf("%s: taken as %s", name, v)
 		}
 	}
-	if r := judgement(`{"verdict":"code_bug","matching_rule_id":7,"title":"t","reason":"r"}`, []Rule{{ID: 7}}, nil); r.Verdict != CodeBug || r.RuleID != 7 || r.Branch != "" {
+	if r := judgement(`{"verdict":"code_bug","matching_rule_id":7,"title":"t","reason":"r"}`, Input{Rules: []Rule{{ID: 7}}}); r.Verdict != CodeBug || r.RuleID != 7 || r.Branch != "" {
 		t.Errorf("a good answer: %+v", r)
 	}
 }
@@ -325,7 +325,7 @@ func TestRepoIsOneOfThoseGiven(t *testing.T) {
 		{answer(`,"repo":null`), repos, "", true},
 		{answer(`,"repo":"web"`), nil, "", true},
 	} {
-		if r := judgement(c.text, nil, c.repos); r.Repo != c.repo || r.Invalid != c.invalid {
+		if r := judgement(c.text, Input{Repos: c.repos}); r.Repo != c.repo || r.Invalid != c.invalid {
 			t.Errorf("%s of %v: repo %q, invalid %v", c.text, c.repos, r.Repo, r.Invalid)
 		}
 	}
@@ -345,7 +345,7 @@ func TestFormOfTheAnswer(t *testing.T) {
 	in := input
 	for _, in.Repos = range [][]string{nil, {"api", "web"}} {
 		text := form(in, false)
-		for _, f := range fields(in.Repos) {
+		for _, f := range fields(in) {
 			if !strings.Contains(text, `- "`+f+`": `) {
 				t.Errorf("the field %s is not described", f)
 			}
@@ -354,7 +354,7 @@ func TestFormOfTheAnswer(t *testing.T) {
 			t.Errorf("not of this message: %s", text)
 		}
 		example := text[strings.LastIndex(text, "\n{")+1:]
-		if r := judgement(example, in.Rules, in.Repos); r.Invalid || r.Branch == "" {
+		if r := judgement(example, in); r.Invalid || r.Branch == "" {
 			t.Errorf("the example is no valid answer: %s", example)
 		}
 	}
@@ -400,12 +400,41 @@ func TestAgentsWithToolsNeedLeave(t *testing.T) {
 // Only an operational error the agent says needs nobody passes by itself.
 func TestNeedsAction(t *testing.T) {
 	for needs, want := range map[string]bool{``: false, `"needs_action":true,`: false, `"needs_action":null,`: false, `"needs_action":false,`: true} {
-		r := judgement(`{"verdict":"operational",`+needs+`"matching_rule_id":0,"title":"t","branch":"b","reason":"r"}`, nil, nil)
+		r := judgement(`{"verdict":"operational",`+needs+`"matching_rule_id":0,"title":"t","branch":"b","reason":"r"}`, Input{})
 		if r.Invalid || r.Verdict != Operational || r.Passes != want {
 			t.Errorf("%s: %+v", needs, r)
 		}
 	}
-	if r := judgement(`{"verdict":"unknown","needs_action":false,"matching_rule_id":0,"title":"t","reason":"r"}`, nil, nil); r.Passes {
+	if r := judgement(`{"verdict":"unknown","needs_action":false,"matching_rule_id":0,"title":"t","reason":"r"}`, Input{}); r.Passes {
 		t.Error("an unsure one passes by itself")
+	}
+}
+
+// The errors handled by hand before are asked about only when there are
+// any, stand with the log data, and only one of them can be named.
+func TestLikeOneHandledByHand(t *testing.T) {
+	answer := func(like string) string {
+		return `{"verdict":"operational","needs_action":true,"matching_rule_id":0,"title":"t","branch":"b","reason":"r"` + like + `}`
+	}
+	if text := prompt(input, "m") + form(input, false); strings.Contains(text, "matching_handled_id") {
+		t.Error("asked with none to name")
+	}
+	if r := judgement(answer(`,"matching_handled_id":4`), input); !r.Invalid {
+		t.Error("a field not asked for was taken")
+	}
+	in := input
+	in.Handled = []Handled{{ID: 4, Title: "Certificate expired", Reason: "it ran out", Template: "tls: expired"}}
+	p := prompt(in, "m")
+	if at := strings.Index(p, "Certificate expired"); at < strings.Index(p, "=== LOG DATA m") {
+		t.Errorf("what was handled does not stand with the log data: %s", p)
+	}
+	for like, want := range map[string]int64{``: 0, `,"matching_handled_id":0`: 0, `,"matching_handled_id":4`: 4, `,"matching_handled_id":9`: 0} {
+		if r := judgement(answer(like), in); r.Invalid || r.Like != want {
+			t.Errorf("%s: %+v", like, r)
+		}
+	}
+	text := form(in, false)
+	if r := judgement(text[strings.LastIndex(text, "\n{")+1:], in); r.Invalid {
+		t.Error("the example is no valid answer")
 	}
 }

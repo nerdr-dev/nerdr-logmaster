@@ -177,6 +177,17 @@
   </div>
   {{end}}
 
+  {{if .D.Similar}}
+  <div class="panel">
+    <h2>Similar issue handled manually</h2>
+    <p><a href="/incident/{{.D.Similar.ID}}">#{{.D.Similar.ID}} {{if .D.Similar.Title}}{{.D.Similar.Title}}{{else}}{{tidy .D.Similar.Template}}{{end}}</a></p>
+    <dl class="facts">
+      {{range .D.SimilarDone}}<dt>{{ts .At}}</dt><dd class="note">{{if .Note}}{{.Note}}{{else}}<span class="hint">No description</span>{{end}}</dd>{{end}}
+    </dl>
+    <p class="hint">The triage agent thinks this is the same problem. If it is not, move this issue to Needs review.</p>
+  </div>
+  {{end}}
+
   {{if .D.Dispatches}}
   <div class="panel">
     <h2>Fix attempts</h2>

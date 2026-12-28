@@ -543,6 +543,13 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	// What was done about the one it was taken for, while that is why it is here.
+	if inc.SimilarID != 0 && (inc.State == store.StateManual || inc.State == store.StateHandled) {
+		if like, err := s.Store.Incident(inc.SimilarID); err == nil {
+			d["Similar"] = like
+			d["SimilarDone"], _ = s.Store.Resolutions(like.ID)
+		}
+	}
 	if inc.SuggestedRuleID != 0 {
 		if rule, err := s.Store.Rule(inc.SuggestedRuleID); err == nil && (rule.ExpiresAt == 0 || rule.ExpiresAt > time.Now().Unix()) {
 			d["Suggested"] = rule

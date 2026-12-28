@@ -1463,7 +1463,7 @@ func TestRuleGoneSendsSuggestedBackToTriage(t *testing.T) {
 	tr.fn = func(triage.Input) triage.Result { return triage.Result{Verdict: triage.Unknown, Title: "t"} }
 	e.Ingest(src, []logs.Entry{entry("api", "ERROR upstream billing timed out")})
 	e.Tick(ctx)
-	if err := e.Store.Reject(one(t, e, store.StateManual).ID, "the supplier's fault", false, 0); err != nil {
+	if err := e.Store.Reject(one(t, e, store.StateProposed).ID, "the supplier's fault", false, 0); err != nil {
 		t.Fatal(err)
 	}
 	var rule int64
@@ -1535,7 +1535,7 @@ func TestSuggestedRuleRunsOut(t *testing.T) {
 		e.Tick(ctx)
 		e.Tick(ctx)
 		for _, inc := range mustIncidents(t, e) {
-			if inc.SuggestedRuleID != 0 || inc.State != store.StateManual || inc.Title != "Judged without the rule" {
+			if inc.SuggestedRuleID != 0 || inc.State != store.StateProposed || inc.Title != "Judged without the rule" {
 				t.Errorf("%s: error %d is %s, %q, rule %d", name, inc.ID, inc.State, inc.Title, inc.SuggestedRuleID)
 			}
 		}

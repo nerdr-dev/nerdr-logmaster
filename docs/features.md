@@ -50,22 +50,32 @@ still approve or reject them.
 
 Where an issue goes depends on the verdict:
 
-- Code bugs go to **Needs review**, and so does any issue that resembles one you
-  rejected.
-- Operational issues that someone has to act on, and issues the agent is unsure
-  about, go to **Needs manual action**.
+- Code bugs go to **Needs review**, and so do issues the agent is unsure about and
+  issues that resemble one you rejected.
+- Operational issues that someone has to act on go to **Needs manual action**, and
+  so does any issue that resembles one you handled manually.
 - Operational issues that pass by themselves, such as a single timeout, and
   expected behavior go to **Not a code bug**.
 
 ## Manual action
 
-**Needs manual action** lists the issues a person has to look at. Fix the cause by
-hand, describe what you did, and choose **Done**. The issue moves to **Handled
-manually**. If it turns out to be a bug in the code, approve it as usual.
+**Needs manual action** lists the issues that need something done outside the code,
+such as renewing a certificate. Fix the cause by hand, describe what you did, and
+choose **Done**. The issue moves to **Handled manually**. If it turns out to be a bug
+in the code, approve it as usual.
 
 If the same issue is seen again, it returns to **Needs manual action** with your
 earlier descriptions, without a new triage run. You can send a notification both when
 an issue first needs manual action and when it returns.
+
+A new issue from the same source that is worded differently can also be recognized. The
+triage agent sees the titles, messages, and triage reasons of issues you handled
+before. If one is the same problem, the new issue goes to **Needs manual action** and
+its page shows what you did last time. If the agent is wrong, move the issue to
+**Needs review**.
+
+The agent working on a fix can also move an issue here, if it finds that [no code
+change is needed](#when-there-is-nothing-to-fix).
 
 Passwords, keys, and email addresses are removed from descriptions as they are from
 log lines, but the filter does not catch everything. Descriptions are not included in
@@ -180,7 +190,9 @@ Auto mode never sends:
 - issues that return after a fix
 - issues the agent is unsure about
 - issues that resemble something you rejected
-- issues you moved to **Needs manual action**, until they are triaged again
+- issues that you, or the agent working on a fix, moved to **Needs manual action**,
+  until they are triaged again
+- issues that resemble one you handled manually
 - issues whose repo was chosen only by the triage agent, unless you allow it
 
 An issue's page explains what is preventing auto mode from sending it.

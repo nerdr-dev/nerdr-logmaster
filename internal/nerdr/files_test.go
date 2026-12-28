@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -972,5 +973,36 @@ func TestIsPull(t *testing.T) {
 		if IsPull(url) != want {
 			t.Errorf("%q: %v", url, !want)
 		}
+	}
+}
+
+// A file written over while it is read is not given with the time from
+// before that: GitHub's answer from between the two would pass as newer.
+func TestReadWhileWritten(t *testing.T) {
+	defer func() { readAll = io.ReadAll }()
+	path := filepath.Join(t.TempDir(), "s.json")
+	old, new := time.Now().Add(-time.Hour), time.Now().Add(-time.Minute)
+	write := func(text string, at time.Time) {
+		os.WriteFile(path, []byte(text), 0o600)
+		os.Chtimes(path, at, at)
+	}
+	write("open", old)
+	reads := 0
+	readAll = func(r io.Reader) ([]byte, error) {
+		if reads++; reads == 1 {
+			write("manual", new)
+		}
+		return io.ReadAll(r)
+	}
+	if body, at, err := readFileAt(path); err != nil || string(body) != "manual" || !at.Equal(new) || reads != 2 {
+		t.Errorf("%q of %v after %d reads, %v", body, at, reads, err)
+	}
+	readAll = func(r io.Reader) ([]byte, error) {
+		reads++
+		write("manual", new.Add(time.Duration(reads)*time.Second))
+		return io.ReadAll(r)
+	}
+	if body, _, err := readFileAt(path); err == nil {
+		t.Errorf("%q was given of a file written all the time", body)
 	}
 }

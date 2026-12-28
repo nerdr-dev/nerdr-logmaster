@@ -26,7 +26,7 @@
   {{range .D.Tabs}}{{if .Active}}<h1>{{.Label}}</h1>{{end}}{{end}}
   <a class="refresh" href=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>Refresh</a>
 </div>
-<p class="lead">{{if eq .D.View "manual"}}These are not clearly code bugs: check each one, then fix it by hand and describe what you did, or approve it as a bug.
+<p class="lead">{{if eq .D.View "manual"}}These need something done outside the code. Fix each one by hand and describe what you did, or approve it if it is a code bug after all.
 {{else if eq .D.View "watching"}}The fix is merged. An issue moves to Fixed when it has not been seen for the rollout cooldown, and returns as a regression if it is seen after it.
 {{else if eq .D.View "handled"}}Fixed by hand. An issue that is seen again returns to Needs manual action, with the description of what fixed it before.
 {{else}}Matching log entries are grouped into one issue. Approve an issue to send a fix task, or reject it to add a do-not-fix rule.{{end}}</p>
@@ -71,6 +71,7 @@
     {{range $hits}}<span class="chip hit" title="Highlighted: contains this text">{{.}}</span>{{end}}
     {{if .Regression}}<span class="chip bad">regression</span>{{end}}
     {{if .SuggestedRuleID}}<span class="chip warn">matches rejected issue</span>{{end}}
+    {{if and .SimilarID (eq $.D.View "manual")}}<span class="chip warn">similar to #{{.SimilarID}}, handled before</span>{{end}}
     {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
     {{with index $.D.Dispatch .ID}}{{if .PRURL}}<a class="chip" href="{{.PRURL}}">PR{{if .PRState}}: {{.PRState}}{{end}}</a>{{end}}{{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}{{if and .AgentState (eq .State "open")}}<span class="chip">agent: {{.AgentState}}</span>{{end}}{{if eq .State "no_fix"}}<div class="sub done">Finding: {{.Status}}</div>{{end}}{{end}}
     {{if ne .State "proposed"}}{{if eq $.D.View "errors"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
