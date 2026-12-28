@@ -84,6 +84,7 @@ const (
 	triagePerRound = 5
 	maxRules       = 30
 	maxVariants    = 3 // of each rule
+	maxHandled     = 15
 	maxSample      = 8000
 	maxMessage     = 1000 // of a sample, to be read in a list
 	maxService     = 100
@@ -1322,9 +1323,13 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 	if err != nil {
 		return err
 	}
+	handled, err := e.Store.HandledBefore(inc.SourceID, inc.ID)
+	if err != nil {
+		return err
+	}
 	in := triage.Input{Source: inc.SourceName, Service: inc.Service, Level: inc.Level, Template: inc.Template, Sample: sample, Context: before, Count: inc.Count,
 		Seen:  "first " + fmtTime(inc.FirstSeen) + ", last " + fmtTime(inc.LastSeen),
-		Rules: nearestRules(rules, inc.Template)}
+		Rules: nearestRules(rules, inc.Template), Handled: nearestHandled(handled, inc.Template)}
 	// The user's word on how to judge: that for all sources, then that
 	// for this one. And where nothing says which repo it is to be fixed
 	// in, the agent chooses among those nerdr has.
@@ -1399,17 +1404,21 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 		}
 	}
 	// One like a rejected error waits for a person to confirm that. Else
-	// what is no clear bug in the code is for a person to look into, unless
-	// there is nothing for them to do.
-	state := store.StateProposed
+	// one like an error handled by hand goes where that one did. What lies
+	// outside the code is for a person to do something about, unless there
+	// is nothing to do. The agent being unsure is no word that something is
+	// to be done by hand: a person reviews it, as they do a bug.
+	state, like := store.StateProposed, int64(0)
 	switch {
 	case res.RuleID != 0:
+	case res.Like != 0:
+		state, like = store.StateManual, res.Like
 	case res.Verdict == triage.NotAnError, res.Verdict == triage.Operational && res.Passes:
 		state = store.StateOther
-	case res.Verdict == triage.Operational, res.Verdict == triage.Unknown:
+	case res.Verdict == triage.Operational:
 		state = store.StateManual
 	}
-	return e.Store.Triaged(inc.ID, inc.Gen, state, res.Verdict, res.Title, res.Reason, res.Repo, res.Branch, res.RuleID)
+	return e.Store.TriagedLike(inc.ID, inc.Gen, state, res.Verdict, res.Title, res.Reason, res.Repo, res.Branch, res.RuleID, like)
 }
 
 // errNotRun is triageOne's when the agent may no longer be run on the error.
@@ -1480,18 +1489,7 @@ func (e *Engine) logUnlogged() error {
 // template: those the model is asked to compare against. Of a rule's
 // variants it is shown the nearest.
 func nearestRules(rules []store.Rule, template string) []triage.Rule {
-	words := map[string]bool{}
-	for _, w := range strings.Fields(strings.ToLower(template)) {
-		words[w] = true
-	}
-	shared := func(text string) (n int) {
-		for _, w := range strings.Fields(strings.ToLower(text)) {
-			if words[w] {
-				n++
-			}
-		}
-		return n
-	}
+	shared := sharedWith(template)
 	score := make(map[int64]int, len(rules))
 	for _, r := range rules {
 		score[r.ID] = shared(r.Template + " " + r.Title)
@@ -1505,6 +1503,37 @@ func nearestRules(rules []store.Rule, template string) []triage.Rule {
 		variants := append([]string(nil), r.Variants...)
 		sort.SliceStable(variants, func(i, j int) bool { return shared(variants[i]) > shared(variants[j]) })
 		out = append(out, triage.Rule{ID: r.ID, Title: r.Title, Reason: r.Reason, Template: r.Template, Variants: variants[:min(len(variants), maxVariants)]})
+	}
+	return out
+}
+
+// sharedWith counts the words of a text that template has too.
+func sharedWith(template string) func(text string) int {
+	words := map[string]bool{}
+	for _, w := range strings.Fields(strings.ToLower(template)) {
+		words[w] = true
+	}
+	return func(text string) (n int) {
+		for _, w := range strings.Fields(strings.ToLower(text)) {
+			if words[w] {
+				n++
+			}
+		}
+		return n
+	}
+}
+
+// nearestHandled picks, as nearestRules does, of the errors handled by
+// hand before. What people wrote of them stays here.
+func nearestHandled(incs []store.Incident, template string) (out []triage.Handled) {
+	shared := sharedWith(template)
+	score := make(map[int64]int, len(incs))
+	for _, inc := range incs {
+		score[inc.ID] = shared(inc.Template + " " + inc.Title)
+	}
+	sort.SliceStable(incs, func(i, j int) bool { return score[incs[i].ID] > score[incs[j].ID] })
+	for _, inc := range incs[:min(len(incs), maxHandled)] {
+		out = append(out, triage.Handled{ID: inc.ID, Title: inc.Title, Reason: inc.Reason, Template: inc.Template})
 	}
 	return out
 }
@@ -2811,7 +2840,7 @@ func (e *Engine) AutoWhy(inc store.Incident, src store.Source) (mode string, why
 		say("regression after a previous fix (requires manual review)")
 	}
 	if e.Store.Held(inc.ID) {
-		say("sending was cancelled, or the issue was moved by hand")
+		say("sending was cancelled, the issue was moved by hand, or it resembles one handled manually")
 	}
 	switch level := e.Store.Setting(KeyAutoMinLevel, store.DefaultAutoMinLevel); {
 	case level == "fatal" && inc.Level != "fatal":

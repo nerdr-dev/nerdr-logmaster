@@ -39,9 +39,10 @@ sent must be approved again.
 - **Auto mode is off for new sources** until you enable it on the source's page.
 - **Auto mode no longer sends warnings.** Set **Minimum level** to Warning under
   **Settings** to include them again.
-- **Issues that are not clearly code bugs have their own list.** New issues the agent
-  is unsure about, and operational issues that someone has to act on, go to **Needs
-  manual action**. Issues triaged before the upgrade stay where they are; use
+- **Issues that need manual action have their own list.** New operational issues that
+  someone has to act on go to **Needs manual action**. Issues the agent is unsure
+  about go to **Needs review**; in version 0.2.0 they went to **Needs manual
+  action**. Issues triaged before the upgrade stay where they are; use
   **Move to Needs manual action** or **Retriage** on those you want there. If you
   receive notifications for issues that need review, you also receive them for these.
 - **A merged fix is watched before the issue counts as fixed.** Set **When a fix is

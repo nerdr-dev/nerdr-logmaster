@@ -46,14 +46,20 @@ func (t task) foundStart() string {
 // line is what the client of a task file says of it, as the status line
 // of a nerdr tab would have it. Only its state makes it a finding: a note
 // with any other has the state before it, and is not read as one, however
-// it starts.
+// it starts. A state that is not known has words of ours before it: it may
+// be written as a finding is, or become so when its spaces are tidied.
 func (t task) line() string {
 	note, start := strings.TrimSpace(t.status.Note), t.foundStart()
 	if start == "" {
 		if note == "" {
 			return ""
 		}
-		return strings.TrimSpace(t.status.State) + ": " + note
+		state := strings.TrimSpace(t.status.State)
+		switch strings.ToLower(state) {
+		case "", "taken", "open", "failed", "closed":
+			return state + ": " + note
+		}
+		return "Unknown state " + state + ": " + note
 	}
 	if note == "" {
 		note = "the client gave no cause"

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +124,29 @@ func TestFindingFromTaskFolder(t *testing.T) {
 		inc := one(t, e, want)
 		if ds, _ := e.Store.Dispatches(inc.ID); ds[0].Status != "expected" || ds[0].State != store.DispatchNoFix {
 			t.Fatalf("%+v", ds[0])
+		}
+	}
+}
+
+// A client's own words for a state are no finding, however they are spaced:
+// they would end the task before GitHub has said whether there is a pull
+// request.
+func TestUnknownStateIsNoFinding(t *testing.T) {
+	e, _, _, src := setup(t)
+	ctx, dir := context.Background(), t.TempDir()
+	f := nerdr.NewFiles(dir)
+	f.Lookup = func() bool { return true }
+	f.Pull = func(context.Context, string, string) (nerdr.StatusPull, bool, error) {
+		return nerdr.StatusPull{}, false, errors.New("no answer")
+	}
+	e.Nerdr = f
+	d := approvedTo(t, e, proposed(t, e, src).ID)
+	for _, state := range []string{"Manual action", "Manual  action", " manual   action: renew", "Not  a  bug"} {
+		os.WriteFile(filepath.Join(dir, nerdr.TaskID(d.Branch)+".status.json"), []byte(`{"state":"`+state+`","note":"later"}`), 0o600)
+		e.reconcile(ctx)
+		inc := one(t, e, store.StateSent)
+		if ds, _ := e.Store.Dispatches(inc.ID); ds[0].State != store.DispatchOpen || !strings.Contains(ds[0].Status, "later") {
+			t.Fatalf("%q: %+v", state, ds[0])
 		}
 	}
 }

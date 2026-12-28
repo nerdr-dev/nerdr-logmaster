@@ -28,7 +28,7 @@ const (
 	StateMerged     = "merged"     // fixed: merged and not seen since, or a person or the settings say so
 	StateFailed     = "failed"     // nerdr could not take it
 	StateClosed     = "closed"     // the tab was closed with nothing merged
-	StateManual     = "manual"     // no clear bug in the code: a person is to look at it, and do something by hand or call it a bug
+	StateManual     = "manual"     // a person is to do something by hand: triage or the agent of a fix says so, or a person
 	StateHandled    = "handled"    // a person did, and said what; it comes back to StateManual when seen again
 	StateDismissed  = "dismissed"  // a person put it away with no rule; it comes back when seen again
 )
@@ -97,6 +97,7 @@ type Incident struct {
 	TriageRepo      string // the repository triage thinks it is to be fixed in, of those nerdr had then; "" when it named none
 	TriageBranch    string // what triage would call the branch of the fix, as it wrote it
 	DismissedAt     int64
+	SimilarID       int64 // the error handled by hand before that triage took this one for, and moved it for; 0 for none
 	Gen             int64 // goes up each time it is sent to triage anew: a verdict is for the time it was asked
 	Recent          int64 // how often it was seen the last 24 hours, by whole hours: this hour and the 23 before it
 }
@@ -288,6 +289,7 @@ func Open(path string) (*Store, error) {
 		`sources ADD COLUMN read_to INTEGER NOT NULL DEFAULT 0`,
 		`dispatches ADD COLUMN seen TEXT NOT NULL DEFAULT ''`,
 		`dispatches ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
+		`incidents ADD COLUMN similar_id INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.Exec(`ALTER TABLE ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
@@ -660,7 +662,7 @@ func (s *Store) RecordRead(src Source, occs []Occurrence, cursor *string, cooldo
 // ---- incidents ----
 
 const incidentCols = `i.id,i.source_id,coalesce(s.name,''),i.fingerprint,i.service,i.level,i.template,i.title,i.state,i.verdict,i.reason,
-	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,i.regression,i.auto_would,i.merged_at,i.repo,i.triage_repo,i.triage_branch,i.dismissed_at,i.gen,
+	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,i.regression,i.auto_would,i.merged_at,i.repo,i.triage_repo,i.triage_branch,i.dismissed_at,i.gen,i.similar_id,
 	` + incidentRecent + ` AS recent`
 
 // incidentRecent is how often an incident was seen in the last 24 hours.
@@ -670,7 +672,7 @@ const incidentFrom = ` FROM incidents i LEFT JOIN sources s ON s.id=i.source_id 
 func scanIncident(r scanner) (Incident, error) {
 	var x Incident
 	err := r.Scan(&x.ID, &x.SourceID, &x.SourceName, &x.Fingerprint, &x.Service, &x.Level, &x.Template, &x.Title, &x.State, &x.Verdict,
-		&x.Reason, &x.SuggestedRuleID, &x.RuleID, &x.Count, &x.FirstSeen, &x.LastSeen, &x.Regression, &x.AutoWould, &x.MergedAt, &x.Repo, &x.TriageRepo, &x.TriageBranch, &x.DismissedAt, &x.Gen, &x.Recent)
+		&x.Reason, &x.SuggestedRuleID, &x.RuleID, &x.Count, &x.FirstSeen, &x.LastSeen, &x.Regression, &x.AutoWould, &x.MergedAt, &x.Repo, &x.TriageRepo, &x.TriageBranch, &x.DismissedAt, &x.Gen, &x.SimilarID, &x.Recent)
 	return x, err
 }
 
@@ -841,7 +843,7 @@ func reopen(tx *sql.Tx, id, sourceID int64, fingerprint string) error {
 		_, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=? WHERE id=?`, StateSuppressed, ruleID, id)
 		return err
 	}
-	_, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=0, suggested_rule_id=0, auto_would=0, verdict='', title='', reason='', triage_repo='', triage_branch='', notified=0, gen=gen+1 WHERE id=?`, StateNew, id)
+	_, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=0, suggested_rule_id=0, auto_would=0, verdict='', title='', reason='', triage_repo='', triage_branch='', similar_id=0, notified=0, gen=gen+1 WHERE id=?`, StateNew, id)
 	return err
 }
 
@@ -894,11 +896,21 @@ func (s *Store) Samples(incidentID int64) ([]Sample, error) {
 // put away and taken back meanwhile waits anew, for a judgement of what
 // it is now. repo is where triage would fix it, or "".
 func (s *Store) Triaged(id, gen int64, state, verdict, title, reason, repo, branch string, suggestedRule int64) error {
+	return s.TriagedLike(id, gen, state, verdict, title, reason, repo, branch, suggestedRule, 0)
+}
+
+// TriagedLike is Triaged of an error taken for the same as similar, one
+// handled by hand before; 0 for none. Such a one is held: moved on to
+// those that need review it is for a person to send, whatever its verdict.
+func (s *Store) TriagedLike(id, gen int64, state, verdict, title, reason, repo, branch string, suggestedRule, similar int64) error {
 	// A rule deleted, or run out, while the agent judged is not written
-	// back: the error then stays new, and is judged again without it.
-	_, err := s.db.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, triage_repo=?, triage_branch=?, suggested_rule_id=?, notified=0, held=0 WHERE id=? AND state=? AND gen=?
-		AND (?=0 OR EXISTS(SELECT 1 FROM rules WHERE id=? AND (expires_at=0 OR expires_at>?)))`,
-		state, verdict, title, reason, repo, branch, suggestedRule, id, StateNew, gen, suggestedRule, suggestedRule, now())
+	// back: the error then stays new, and is judged again without it. So
+	// with one handled by hand that is taken for something else meanwhile.
+	_, err := s.db.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, triage_repo=?, triage_branch=?, suggested_rule_id=?, similar_id=?, notified=0, held=(?<>0) WHERE id=? AND state=? AND gen=?
+		AND (?=0 OR EXISTS(SELECT 1 FROM rules WHERE id=? AND (expires_at=0 OR expires_at>?)))
+		AND (?=0 OR EXISTS(SELECT 1 FROM incidents i WHERE i.id=? AND i.source_id=incidents.source_id AND `+handledBefore+`))`,
+		state, verdict, title, reason, repo, branch, suggestedRule, similar, similar, id, StateNew, gen, suggestedRule, suggestedRule, now(),
+		similar, similar, StateHandled, StateManual)
 	return err
 }
 
