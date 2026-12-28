@@ -56,6 +56,7 @@
       {{if .AgentState}}<dt>Agent</dt><dd>{{.AgentState}}</dd>{{end}}
       {{if .PRs}}<dt>Pull requests</dt><dd>{{range prs .PRs}}<div>{{index . 0}}: <a href="{{index . 1}}">{{index . 1}}</a> {{if index . 2}}<span class="chip">{{index . 2}}</span>{{end}} {{if index . 3}}<span class="chip">CI: {{index . 3}}</span>{{end}}</div>{{end}}</dd>
       {{else if .PRURL}}<dt>Pull request</dt><dd><a href="{{.PRURL}}">{{.PRURL}}</a> {{if .PRState}}<span class="chip">{{.PRState}}</span>{{end}} {{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}</dd>{{end}}
+      {{if .Status}}<dt>{{if eq .State "no_fix"}}Finding{{else}}Last status{{end}}</dt><dd class="note">{{.Status}}</dd>{{end}}
       {{if .Error}}<dt>Error</dt><dd class="lvl-error">{{.Error}}</dd>{{end}}
     </dl>
     {{if eq .State "pending"}}<form method="post" action="/incident/{{.IncidentID}}/takeback" class="inline"><button>Cancel send</button></form>

@@ -72,7 +72,7 @@
     {{if .Regression}}<span class="chip bad">regression</span>{{end}}
     {{if .SuggestedRuleID}}<span class="chip warn">matches rejected error</span>{{end}}
     {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
-    {{with index $.D.Dispatch .ID}}{{if .PRURL}}<a class="chip" href="{{.PRURL}}">PR{{if .PRState}}: {{.PRState}}{{end}}</a>{{end}}{{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}{{if and .AgentState (eq .State "open")}}<span class="chip">agent: {{.AgentState}}</span>{{end}}{{end}}
+    {{with index $.D.Dispatch .ID}}{{if .PRURL}}<a class="chip" href="{{.PRURL}}">PR{{if .PRState}}: {{.PRState}}{{end}}</a>{{end}}{{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}{{if and .AgentState (eq .State "open")}}<span class="chip">agent: {{.AgentState}}</span>{{end}}{{if eq .State "no_fix"}}<div class="sub done">Finding: {{.Status}}</div>{{end}}{{end}}
     {{if ne .State "proposed"}}{{if eq $.D.View "errors"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
     {{with index $.D.Done .ID}}{{if .ID}}<div class="sub done">{{if eq $.D.View "manual"}}<span class="chip warn">returned</span> {{end}}Handled {{ts .At}}: {{if .Note}}{{.Note}}{{else}}no description{{end}}</div>{{end}}{{end}}
     <div class="sub pattern" title="{{$says}}">#{{.ID}}{{with pattern .Title $says $.D.Highlight}} · {{.}}{{end}}</div></div></div></td>

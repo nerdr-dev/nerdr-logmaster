@@ -48,6 +48,17 @@ the status file next to the task file, rewriting it as work progresses:
 |---|---|
 | `taken`, `open` | The client is working on the task. |
 | `failed`, `closed` | The client gave up; the error returns for a new decision. |
+| `not_a_bug` | Nothing has to be fixed. The error moves to **Not a code bug**. |
+| `manual_action` | Someone has to do something outside the code. The error moves to **Needs manual action**. |
+
+With the last two, put the cause in `note`. It is shown with the error:
+
+```json
+{"state": "not_a_bug", "note": "The customer's card was declined, which is expected."}
+```
+
+They are ignored while a pull request is open or merged. With **Look up pull requests on
+GitHub** turned on, the error moves only once GitHub has been checked again.
 
 Each entry in `prs` requires:
 

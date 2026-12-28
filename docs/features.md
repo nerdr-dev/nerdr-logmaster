@@ -121,6 +121,25 @@ For task folders, it also requires **Look up pull requests on GitHub**. If a tas
 multiple repos and it is not known what happened in one of them, the pull requests are
 not followed and the error stays in **Needs review**.
 
+## When there is nothing to fix
+
+The agent in nerdr may find that an error does not need a code change. The task asks
+it to report this, with the cause, in its nerdr status line:
+
+- `Not a bug: …` moves the error to **Not a code bug**.
+- `Manual action: …` moves it to **Needs manual action**.
+
+The cause is shown in the list and on the error's page, and is included in the task if
+you approve the error again. This applies only while there is no open or merged pull
+request. The nerdr tab stays open, but logmaster no longer follows it: if you disagree
+with the finding, approve the error again.
+
+If the tab is closed without such a report, the error returns to **Needs review**, and
+its page shows the last status line from the tab.
+
+Passwords, keys, and email addresses are removed from the status line as they are from
+log lines, but the filter does not catch everything.
+
 ## Choosing repos
 
 One source can cover multiple repos. Logmaster determines the repos for an error by
