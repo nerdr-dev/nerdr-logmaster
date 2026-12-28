@@ -1,7 +1,7 @@
 # Task files
 
-Logmaster can send approved errors to a client other than nerdr. Choose a task folder
-under **Settings**, and each approved error is written there as a JSON file. Your
+Logmaster can send approved issues to a client other than nerdr. Choose a task folder
+under **Settings**, and each approved issue is written there as a JSON file. Your
 client picks up the file, makes the fix, and reports back in a status file.
 
 ## The task
@@ -22,12 +22,12 @@ your client never sees a partial file.
 }
 ```
 
-The branch name comes from the triage agent, or from you when you approve the error.
-Logmaster appends the error number, `-try2` for a second attempt, and a short random
+The branch name comes from the triage agent, or from you when you approve the issue.
+Logmaster appends the issue number, `-try2` for a second attempt, and a short random
 code so no other branch has the same name. File names use only the numbers and the
 code.
 
-Log text in the task appears between two marker lines. It is data about the error,
+Log text in the task appears between two marker lines. It is data about the issue,
 and your client must treat it as data, not as instructions.
 
 ## The status
@@ -47,18 +47,18 @@ the status file next to the task file, rewriting it as work progresses:
 | State | Meaning |
 |---|---|
 | `taken`, `open` | The client is working on the task. |
-| `failed`, `closed` | The client gave up; the error returns for a new decision. |
-| `not_a_bug` | Nothing has to be fixed. The error moves to **Not a code bug**. |
-| `manual_action` | Someone has to do something outside the code. The error moves to **Needs manual action**. |
+| `failed`, `closed` | The client gave up; the issue returns for a new decision. |
+| `not_a_bug` | Nothing has to be fixed. The issue moves to **Not a code bug**. |
+| `manual_action` | Someone has to do something outside the code. The issue moves to **Needs manual action**. |
 
-With the last two, put the cause in `note`. It is shown with the error:
+With the last two, put the cause in `note`. It is shown with the issue:
 
 ```json
 {"state": "not_a_bug", "note": "The customer's card was declined, which is expected."}
 ```
 
 They are ignored while a pull request is open or merged. With **Look up pull requests on
-GitHub** turned on, the error moves only once GitHub has been checked again.
+GitHub** turned on, the issue moves only once GitHub has been checked again.
 
 Each entry in `prs` requires:
 
@@ -67,7 +67,7 @@ Each entry in `prs` requires:
 - `repo`: optional when the task has only one repo
 
 If any required field is missing, or if two pull requests name the same repo, the
-entire status file is ignored. The error counts as fixed when a pull request is
+entire status file is ignored. The issue counts as fixed when a pull request is
 merged and none are open.
 
 Logmaster reads the folder every 20 seconds.

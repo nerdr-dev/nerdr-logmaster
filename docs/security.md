@@ -27,10 +27,10 @@ does not catch everything.
 
 ## Triage agents
 
-Triage runs the agent command in the background, once for each new kind of error,
+Triage runs the agent command in the background, once for each new kind of issue,
 using your existing sign-in. If the response is not in the expected format,
 logmaster retries once. No window is shown. The agent you see working in nerdr is
-the one that fixes the error, and it can be any agent available in nerdr.
+the one that fixes the issue, and it can be any agent available in nerdr.
 
 What the agent can do while reading log text depends on which agent you choose:
 
@@ -44,7 +44,7 @@ What the agent can do while reading log text depends on which agent you choose:
 A log line that tricks `codex` or `opencode` could cause it to include a file's
 contents in its response. For this reason, these agents run only if you start
 logmaster with `-allow-triage-agent codex` (or `opencode`). Until then, new
-errors wait for triage, and every page says why.
+issues wait for triage, and every page says why.
 
 `-triage-sandbox "my-sandbox --"` runs any of the agents through your own sandbox.
 
@@ -58,17 +58,17 @@ In the task for nerdr, everything from the logs is placed in a marked block that
 the agent is instructed to treat as data. This reduces the risk but does not
 eliminate it.
 
-The agent can report that an error [needs no code
+The agent can report that an issue [needs no code
 change](features.md#when-there-is-nothing-to-fix), which moves it out of the active
-list. Log text that misleads the agent could therefore hide an error. The error stays
+list. Log text that misleads the agent could therefore hide an issue. The issue stays
 visible under **Not a code bug**, and no do-not-fix rule is created.
 
-Auto mode [holds back](features.md#auto-mode) errors where a mistake is most
+Auto mode [holds back](features.md#auto-mode) issues where a mistake is most
 likely, and it is off for new sources until you enable it.
 
 ## The web client
 
-The web client has no login. Anyone who can reach it can approve errors and
+The web client has no login. Anyone who can reach it can approve issues and
 change the task text. Serve it on localhost or a tailnet, or behind a proxy that
 authenticates users.
 
@@ -96,5 +96,5 @@ These restrictions are built in:
 ## Notifications
 
 Notifications are sent to another service, so they do not include log text,
-error titles, or service names. They include only the event type, the error
+issue titles, or service names. They include only the event type, the issue
 number, the source name, and a link to your logmaster instance.

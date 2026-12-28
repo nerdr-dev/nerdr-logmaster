@@ -52,7 +52,7 @@ var stateLabels = map[string]string{
 }
 
 var verdictLabels = map[string]string{
-	triage.CodeBug: "Code bug", triage.Operational: "Operational", triage.NotAnError: "Not an error",
+	triage.CodeBug: "Code bug", triage.Operational: "Operational", triage.NotAnError: "Expected behavior",
 	triage.Unknown: "Unsure", "untriaged": "Untriaged", "": "",
 }
 
@@ -421,7 +421,7 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(ids) == 0 {
-		back(w, r, here, "", errors.New("select at least one error"))
+		back(w, r, here, "", errors.New("select at least one issue"))
 		return
 	}
 	done, failed, what := 0, 0, ""
@@ -475,18 +475,18 @@ func bulkAnswer(action, what string, done, failed, all int, err error) (string, 
 		return "", err // nothing was tried
 	}
 	if failed > 0 {
-		return "", fmt.Errorf("%d of %d errors %s; %d failed: %w", done, all, what, failed, err)
+		return "", fmt.Errorf("%d of %d issues %s; %d failed: %w", done, all, what, failed, err)
 	}
 	if err != nil {
 		return "", err
 	}
 	switch {
 	case done == all:
-		return fmt.Sprintf("%d errors %s.", done, what), nil
+		return fmt.Sprintf("%d issues %s.", done, what), nil
 	case action == "retriage":
-		return fmt.Sprintf("%d of %d errors %s. The rest were skipped (only errors needing review or manual action, or marked not a code bug can be retriaged).", done, all, what), nil
+		return fmt.Sprintf("%d of %d issues %s. The rest were skipped (only issues needing review or manual action, or marked not a code bug can be retriaged).", done, all, what), nil
 	}
-	return fmt.Sprintf("%d of %d errors %s. The rest cannot perform this action in their current state.", done, all, what), nil
+	return fmt.Sprintf("%d of %d issues %s. The rest cannot perform this action in their current state.", done, all, what), nil
 }
 
 // maxNote is how long the note on what was done by hand may be.
@@ -614,7 +614,7 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 		}
 	case "takeback":
 		err = s.Engine.TakeBack(n)
-		msg = "Send cancelled. The error is back in Needs review."
+		msg = "Send cancelled. The issue is back in Needs review."
 	case "reject":
 		var expires int64
 		if expires, err = expiry(r.FormValue("days"), true); err != nil {
@@ -664,14 +664,14 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, store.ErrState) {
-		err = errors.New("this error's state has already changed, so this action is no longer valid")
+		err = errors.New("this issue's state has already changed, so this action is no longer valid")
 	}
 	if err == nil && next != nil {
 		here = next()
 		if strings.HasPrefix(here, "/incident/") {
-			msg += " Showing the next error."
+			msg += " Showing the next issue."
 		} else {
-			msg += " That was the last error in the list."
+			msg += " That was the last issue in the list."
 		}
 	}
 	back(w, r, here, msg, err)
@@ -829,7 +829,7 @@ func (s *Server) rulesImport(w http.ResponseWriter, r *http.Request) {
 		msg += fmt.Sprintf(" %d matched no source name here and now apply to all sources.", res.Widened)
 	}
 	if res.Suppress > 0 {
-		msg += fmt.Sprintf(" %d open errors are now suppressed.", res.Suppress)
+		msg += fmt.Sprintf(" %d open issues are now suppressed.", res.Suppress)
 	}
 	back(w, r, "/rules", msg, nil)
 }
@@ -852,7 +852,7 @@ func (s *Server) ruleEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ruleDelete(w http.ResponseWriter, r *http.Request) {
-	back(w, r, "/rules", "Rule deleted. Affected errors have been queued for retriage.", s.Store.DeleteRule(id(r)))
+	back(w, r, "/rules", "Rule deleted. Affected issues have been queued for retriage.", s.Store.DeleteRule(id(r)))
 }
 
 // ---- sources ----
@@ -965,7 +965,7 @@ const maxGuide = 8000
 
 func checkGuide(text string) error {
 	if n := utf8.RuneCountInString(text); n > maxGuide {
-		return fmt.Errorf("triage instructions cannot exceed %d characters (now %d); they are sent with every error", maxGuide, n)
+		return fmt.Errorf("triage instructions cannot exceed %d characters (now %d); they are sent with every issue", maxGuide, n)
 	}
 	return nil
 }
@@ -1103,7 +1103,7 @@ func (s *Server) sourceSave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
-	back(w, r, "/sources", "Source and its errors deleted.", s.Store.DeleteSource(id(r)))
+	back(w, r, "/sources", "Source and its issues deleted.", s.Store.DeleteSource(id(r)))
 }
 
 // ---- settings ----

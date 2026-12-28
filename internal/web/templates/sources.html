@@ -1,7 +1,7 @@
 {{define "title"}}Sources{{end}}
 {{define "content"}}
 <div class="heading"><h1>Sources</h1><a class="primary" href="/sources/new">+ Add source</a></div>
-<p class="lead">Log sources monitored by logmaster. Each source maps errors to the repos where fixes are made.</p>
+<p class="lead">Log sources monitored by logmaster. Each source maps issues to the repos where fixes are made.</p>
 {{if .D.Sources}}
 <div class="scroll" tabindex="0"><table>
 <tr><th>Name</th><th>Location</th><th>Repos</th><th>Level</th><th>Last read</th><th>Status</th><th><span class="sr">Actions</span></th></tr>
@@ -16,7 +16,7 @@
     {{if .Auto}}<span class="chip warn">auto mode</span>{{end}}</td>
   <td class="nowrap"><a class="edit" href="/sources/{{.ID}}" aria-label="Edit {{.Name}}">Edit</a>
     {{if .Enabled}}<form method="post" action="/sources/{{.ID}}/read" class="inline"><button title="Poll for new logs immediately" aria-label="Read {{.Name}} now">Read now</button></form>{{end}}
-    {{if .Behind}}<form method="post" action="/sources/{{.ID}}/jump" class="inline" onsubmit="return confirm('Skip unread logs for {{.Name}} and start reading from now?')"><button title="Skip unread logs without creating errors">Jump to now</button></form>{{end}}</td>
+    {{if .Behind}}<form method="post" action="/sources/{{.ID}}/jump" class="inline" onsubmit="return confirm('Skip unread logs for {{.Name}} and start reading from now?')"><button title="Skip unread logs without creating issues">Jump to now</button></form>{{end}}</td>
 </tr>
 {{end}}
 </table></div>

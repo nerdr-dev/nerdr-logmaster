@@ -228,11 +228,11 @@ func TestTriagePageSaysWhatWaits(t *testing.T) {
 		return w.Body.String()
 	}
 	st.SetSetting(engine.KeyTriageAgent, "codex")
-	if p := page(); !strings.Contains(p, "New errors wait here") || strings.Contains(p, "New errors skip triage") {
+	if p := page(); !strings.Contains(p, "New issues wait here") || strings.Contains(p, "New issues skip triage") {
 		t.Error("with an agent that may not run, the page does not say that errors wait")
 	}
 	st.SetSetting(engine.KeyTriageEnabled, "0")
-	if p := page(); strings.Contains(p, "New errors wait here") || !strings.Contains(p, "New errors skip triage") {
+	if p := page(); strings.Contains(p, "New issues wait here") || !strings.Contains(p, "New issues skip triage") {
 		t.Error("with triage off, the page does not say that errors go to a person")
 	}
 }

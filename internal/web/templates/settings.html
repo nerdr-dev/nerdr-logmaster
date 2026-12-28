@@ -10,11 +10,11 @@
     <input type="text" id="nerdr_folder" value="{{.D.FixedNerdrFolder}}" disabled>
     <p class="hint">Set via <code>-nerdr-folder</code> at startup; tasks are sent to nerdr. Restart without this flag to change the receiver here.</p>
     {{else}}
-    <label for="receiver">Send approved errors to</label>
+    <label for="receiver">Send approved issues to</label>
     <select id="receiver" name="receiver">
       <option value="nerdr" {{if eq (index .D.V "receiver") "nerdr"}}selected{{end}}>nerdr</option>
       <option value="files" {{if eq (index .D.V "receiver") "files"}}selected{{end}}>Task folder (JSON files for an external client)</option>
-      <option value="none" {{if eq (index .D.V "receiver") "none"}}selected{{end}}>None (list errors only)</option>
+      <option value="none" {{if eq (index .D.V "receiver") "none"}}selected{{end}}>None (list issues only)</option>
     </select>
     <p class="hint">Cannot be changed while tasks are queued or in progress.</p>
     <div data-receiver="nerdr">
@@ -25,7 +25,7 @@
     <div data-receiver="files">
       <label for="task_dir">Task folder</label>
       <input type="text" id="task_dir" name="task_dir" value="{{index .D.V "task_dir"}}" data-check="folder" data-required="Enter the path to the task folder." placeholder="~/logmaster-tasks">
-      <p class="hint">Approved errors are written as <code>logmaster-inc-N-M-code.task.json</code> with the task instructions, repos, and target branch (use the <code>branch</code> field; it is not the file name). Your client reports progress in the file named by <code>status_file</code>: <code>{"state":"open","prs":[{"repo":"api","url":"…","state":"merged"}]}</code>. Valid states: <code>taken</code>, <code>open</code>, <code>failed</code>, <code>closed</code>, <code>not_a_bug</code>, or <code>manual_action</code> (the last two with the cause in <code>note</code>); PR states: <code>open</code>, <code>merged</code>, or <code>closed</code>. Polled every 20 seconds.</p>
+      <p class="hint">Approved issues are written as <code>logmaster-inc-N-M-code.task.json</code> with the task instructions, repos, and target branch (use the <code>branch</code> field; it is not the file name). Your client reports progress in the file named by <code>status_file</code>: <code>{"state":"open","prs":[{"repo":"api","url":"…","state":"merged"}]}</code>. Valid states: <code>taken</code>, <code>open</code>, <code>failed</code>, <code>closed</code>, <code>not_a_bug</code>, or <code>manual_action</code> (the last two with the cause in <code>note</code>); PR states: <code>open</code>, <code>merged</code>, or <code>closed</code>. Polled every 20 seconds.</p>
       <label class="check"><input type="checkbox" name="task_lookup" value="1" {{if eq (index .D.V "task_lookup") "1"}}checked{{end}}> Look up pull requests on GitHub</label>
       <p class="hint">Uses the <code>gh</code> CLI to check PR status for the task branch in <code>owner/name</code> repos, so your client does not have to report it. The client must still open a pull request for the task branch (or use an existing one): a push alone leaves the task open.</p>
     </div>
@@ -35,7 +35,7 @@
     <h2>Fix tasks</h2>
     <label for="task_template">Task template</label>
     <textarea id="task_template" name="task_template" rows="9">{{index .D.V "task_template"}}</textarea>
-    <p class="hint">Prompt sent to the agent when an error is approved. Placeholders: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>. Log data is appended below the template and marked as untrusted data. Individual sources can override this template.</p>
+    <p class="hint">Prompt sent to the agent when an issue is approved. Placeholders: <code>{{"{{id}}"}}</code> <code>{{"{{source}}"}}</code> <code>{{"{{service}}"}}</code> <code>{{"{{repo}}"}}</code> <code>{{"{{level}}"}}</code> <code>{{"{{count}}"}}</code> <code>{{"{{first_seen}}"}}</code> <code>{{"{{last_seen}}"}}</code>. Log data is appended below the template and marked as untrusted data. Individual sources can override this template.</p>
     <div class="row">
       <div><label for="nerdr_agent">Agent</label><input type="text" id="nerdr_agent" name="nerdr_agent" value="{{index .D.V "nerdr_agent"}}" placeholder="nerdr default">
         <p class="hint">e.g. claude or codex.</p></div>
@@ -50,10 +50,10 @@
     <label for="auto_mode">Mode</label>
     <select id="auto_mode" name="auto_mode">
       <option value="on" {{if eq (index .D.V "auto_mode") "on"}}selected{{end}}>On — send code bugs automatically (default)</option>
-      <option value="shadow" {{if eq (index .D.V "auto_mode") "shadow"}}selected{{end}}>Shadow — mark eligible errors without sending</option>
+      <option value="shadow" {{if eq (index .D.V "auto_mode") "shadow"}}selected{{end}}>Shadow — mark eligible issues without sending</option>
       <option value="off" {{if eq (index .D.V "auto_mode") "off"}}selected{{end}}>Off — require manual approval</option>
     </select>
-    <p class="hint">Auto mode only sends errors triaged as code bugs from sources that allow it. Regressions, uncertain verdicts, and potential rule matches always require manual review. Shadow mode marks all eligible errors without applying the concurrency or hourly limits below.</p>
+    <p class="hint">Auto mode only sends issues triaged as code bugs from sources that allow it. Regressions, uncertain verdicts, and potential rule matches always require manual review. Shadow mode marks all eligible issues without applying the concurrency or hourly limits below.</p>
     <div class="row">
       <div><label for="auto_max_open">Max concurrent fixes</label><input type="number" id="auto_max_open" name="auto_max_open" min="0" required data-required="Enter a number, 0 or more." value="{{index .D.V "auto_max_open"}}"></div>
       <div><label for="auto_per_hour">Max tasks sent per hour</label><input type="number" id="auto_per_hour" name="auto_per_hour" min="0" required data-required="Enter a number, 0 or more." value="{{index .D.V "auto_per_hour"}}"></div>
@@ -67,17 +67,17 @@
         </select></div>
       <div><label for="auto_min_count">Minimum occurrences</label><input type="number" id="auto_min_count" name="auto_min_count" min="0" value="{{index .D.V "auto_min_count"}}"></div>
     </div>
-    <p class="hint">Errors below either threshold wait for manual review regardless of triage confidence. An error's level is the highest severity seen.</p>
+    <p class="hint">Issues below either threshold wait for manual review regardless of triage confidence. An issue's level is the highest severity seen.</p>
     <div data-receiver="nerdr">
     <label class="check"><input type="checkbox" name="auto_triage_repo" value="1" {{if eq (index .D.V "auto_triage_repo") "1"}}checked{{end}}> Send to repos chosen by the triage agent</label>
-    <p class="hint">When no label, map, default or service name gives a repo, the triage agent picks one of nerdr's repos if the log shows which. When off, such errors wait for you with the repo filled in. The choice is based on log text, which others may be able to write.</p>
+    <p class="hint">When no label, map, default or service name gives a repo, the triage agent picks one of nerdr's repos if the log shows which. When off, such issues wait for you with the repo filled in. The choice is based on log text, which others may be able to write.</p>
     </div>
   </div>
 
   <div class="panel">
     <h2>Triage</h2>
-    <label class="check"><input type="checkbox" name="triage_enabled" value="1" {{if eq (index .D.V "triage_enabled") "1"}}checked{{end}}> Enable automatic triage for new errors</label>
-    <p class="hint">When off, new errors go straight to Needs review without triage.</p>
+    <label class="check"><input type="checkbox" name="triage_enabled" value="1" {{if eq (index .D.V "triage_enabled") "1"}}checked{{end}}> Enable automatic triage for new issues</label>
+    <p class="hint">When off, new issues go straight to Needs review without triage.</p>
     <div class="row">
       <div><label for="triage_agent">Agent</label><select id="triage_agent" name="triage_agent">
         {{range .D.TriageAgents}}<option value="{{.}}" {{if eq (index $.D.V "triage_agent") .}}selected{{else if index $.D.Blocked .}}disabled{{end}}>{{.}}{{if index $.D.WithTools .}} (has tools{{if index $.D.Blocked .}}, not allowed{{end}}){{end}}</option>{{end}}</select>
@@ -87,30 +87,30 @@
       <div><label for="triage_daily_cap">Daily triage limit</label><input type="number" id="triage_daily_cap" name="triage_daily_cap" min="0" required data-required="Enter a number, 0 or more." value="{{index .D.V "triage_daily_cap"}}"></div>
     </div>
     <label for="triage_guide">Triage instructions</label>
-    <textarea id="triage_guide" name="triage_guide" rows="6" maxlength="8000" placeholder="Timeouts against the billing service are operational.&#10;Failed validation of an order is always a code bug.&#10;Ignore errors from load tests: they are not errors.">{{index .D.V "triage_guide"}}</textarea>
-    <p class="hint">How the agent is to judge your logs, in your own words. Added to its standard instructions, and followed where the two differ on the verdict. Sources can add their own. Applies to errors triaged from now on; use Retriage for earlier ones.</p>
+    <textarea id="triage_guide" name="triage_guide" rows="6" maxlength="8000" placeholder="Timeouts against the billing service are operational.&#10;Failed validation of an order is always a code bug.&#10;Errors from load tests are expected behavior.">{{index .D.V "triage_guide"}}</textarea>
+    <p class="hint">How the agent is to judge your logs, in your own words. Added to its standard instructions, and followed where the two differ on the verdict. Sources can add their own. Applies to issues triaged from now on; use Retriage for earlier ones.</p>
     <p class="hint">Today: {{.D.Runs}} triage runs, {{.D.In}} input tokens, {{.D.Out}} output tokens.</p>
     <label for="fixed_when">When a fix is merged</label>
     <select id="fixed_when" name="fixed_when">
-      <option value="quiet" {{if ne (index .D.V "fixed_when") "merge"}}selected{{end}}>Watch first, mark as fixed when the error stays away</option>
+      <option value="quiet" {{if ne (index .D.V "fixed_when") "merge"}}selected{{end}}>Watch first, mark as fixed when the issue stays away</option>
       <option value="merge" {{if eq (index .D.V "fixed_when") "merge"}}selected{{end}}>Mark as fixed right away</option>
     </select>
-    <p class="hint">Either way, an error seen after the rollout cooldown reopens as a regression. Choosing to mark right away also applies to errors being watched now.</p>
+    <p class="hint">Either way, an issue seen after the rollout cooldown reopens as a regression. Choosing to mark right away also applies to issues being watched now.</p>
     <label for="cooldown_hours">Rollout cooldown (hours)</label>
     <input type="number" id="cooldown_hours" name="cooldown_hours" min="0" required data-required="Enter a number, 0 or more." value="{{index .D.V "cooldown_hours"}}" style="max-width:160px">
-    <p class="hint">Expected time to deploy a merged fix. If the error recurs after this window, it reopens as a regression. When watching, this is also how long the error must stay away.</p>
+    <p class="hint">Expected time to deploy a merged fix. If the issue recurs after this window, it reopens as a regression. When watching, this is also how long the issue must stay away.</p>
   </div>
   <div class="panel">
     <h2>Highlighting</h2>
-    <label for="highlight">Highlight errors containing</label>
+    <label for="highlight">Highlight issues containing</label>
     <textarea id="highlight" name="highlight" rows="4" style="min-height:0" placeholder="payment&#10;OutOfMemory&#10;Acme Corp">{{index .D.V "highlight"}}</textarea>
-    <p class="hint">One text per line, case-insensitive. Matching errors stand out in the error lists, whatever the source. Looks in the title, message and service, and in the most recent log samples. Does not affect triage, auto mode or notifications.</p>
+    <p class="hint">One text per line, case-insensitive. Matching issues stand out in the issue lists, whatever the source. Looks in the title, message and service, and in the most recent log samples. Does not affect triage, auto mode or notifications.</p>
   </div>
   <div class="panel">
     <h2>Notifications</h2>
     <label for="notify_url">Webhook URL</label>
     <input type="text" id="notify_url" name="notify_url" data-check="url" value="{{index .D.V "notify_url"}}" placeholder="https://ntfy.sh/my-topic">
-    <p class="hint">Endpoint for notifications requiring attention. Leave empty to disable. Notifications include only the event, error ID, and source name—never log content.</p>
+    <p class="hint">Endpoint for notifications requiring attention. Leave empty to disable. Notifications include only the event, issue ID, and source name—never log content.</p>
     <div class="row">
       <div><label for="notify_format">Format</label>
         <select id="notify_format" name="notify_format">
@@ -126,9 +126,9 @@
 
   <div class="panel">
     <h2>Retention</h2>
-    <label for="retain_days">Delete closed errors after (days)</label>
+    <label for="retain_days">Delete closed issues after (days)</label>
     <input type="number" id="retain_days" name="retain_days" min="0" max="36500" value="{{index .D.V "retain_days"}}" style="max-width:160px">
-    <p class="hint">0 keeps errors indefinitely. Applies to dismissed, suppressed, and non-code-bug errors based on last seen time. Rules and fixed errors are always kept so regressions can be detected. Hourly counts are kept for 14 days.</p>
+    <p class="hint">0 keeps issues indefinitely. Applies to dismissed, suppressed, and non-code-bug issues based on last seen time. Rules and fixed issues are always kept so regressions can be detected. Hourly counts are kept for 14 days.</p>
   </div>
   <div class="actions"><button class="primary">Save settings</button></div>
 </form>
