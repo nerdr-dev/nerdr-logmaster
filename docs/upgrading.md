@@ -48,6 +48,8 @@ sent must be approved again.
 - **A merged fix is watched before the issue counts as fixed.** Set **When a fix is
   merged** to **Mark as fixed right away** under **Settings** to keep the old behavior.
   Issues already marked as fixed stay fixed.
+- **Daily counts start with the upgrade.** The **Analysis** page can look 90 days back,
+  but only the last 14 days are known from before.
 - **The agent in nerdr can report that no code change is needed.** The issue then moves
   to **Not a code bug** or **Needs manual action** with the cause. The instructions for
   this are added to every task, also when you have your own task template.

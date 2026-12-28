@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
 )
 
 // Verdicts.
@@ -297,9 +299,39 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 	if agent == "" {
 		agent = DefaultAgent
 	}
+	mark := newMark()
+	schemaJSON, _ := json.Marshal(schema(in))
+	var res Result
+	text, err := c.ask(ctx, agent, model, system, schemaJSON, prompt(in, mark)+form(in, heldToSchema(agent)), &res)
+	if err != nil {
+		return res, err
+	}
+	if text == "" { // the model declined
+		res.Verdict, res.Reason = Unknown, "The agent would not triage this log text. Look at it yourself."
+		return res, nil
+	}
+	said := judgement(text, in)
+	said.In, said.Out = res.In, res.Out
+	return said, nil
+}
+
+// newMark gives a mark that text from logs cannot know.
+func newMark() string {
+	nonce := make([]byte, 6)
+	rand.Read(nonce)
+	return hex.EncodeToString(nonce)
+}
+
+// heldToSchema says whether agent's own command holds it to a schema.
+func heldToSchema(agent string) bool { return agent == "claude" || agent == "codex" }
+
+// ask runs agent once with a system prompt, the JSON schema its answer is
+// to have and a message, and gives the answer: "" when the model declined.
+// The tokens used go into res, also when it fails.
+func (c *CLI) ask(ctx context.Context, agent, model, system string, schemaJSON []byte, msg string, res *Result) (string, error) {
 	// Asked here too, whatever the settings were let to say.
 	if err := Permitted(agent, c.Allow); err != nil {
-		return Result{}, err
+		return "", err
 	}
 	// Absolute: the command is started in it, and a relative one would
 	// then be looked for inside itself.
@@ -308,13 +340,8 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 		err = os.MkdirAll(dir, 0o700)
 	}
 	if err != nil {
-		return Result{}, err
+		return "", err
 	}
-	nonce := make([]byte, 6)
-	rand.Read(nonce)
-	msg := prompt(in, hex.EncodeToString(nonce))
-	msg += form(in, agent == "claude" || agent == "codex")
-	schemaJSON, _ := json.Marshal(schema(in))
 	var cmd *exec.Cmd
 	var extraEnv []string
 	switch agent {
@@ -341,7 +368,7 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 		// be given the message or started; the sign-in is not kept there.
 		home := filepath.Join(dir, "copilot-home")
 		if err := os.MkdirAll(home, 0o700); err != nil {
-			return Result{}, err
+			return "", err
 		}
 		extraEnv = append(extraEnv, "COPILOT_HOME="+home)
 		args := []string{"--output-format", "json", "--available-tools=" + noTool, "--deny-tool=shell", "--deny-tool=write",
@@ -355,7 +382,7 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 	case "codex":
 		path := filepath.Join(dir, "schema.json")
 		if err := os.WriteFile(path, schemaJSON, 0o600); err != nil {
-			return Result{}, err
+			return "", err
 		}
 		args := []string{"exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
 			"--ignore-user-config", "--ignore-rules", "-C", dir,
@@ -385,7 +412,7 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 		cmd = exec.CommandContext(ctx, c.bin(agent), args...)
 		cmd.Stdin = strings.NewReader(system + "\n\nThe answer is one JSON object of this JSON schema; its form is said again at the end:\n" + string(schemaJSON) + "\n\n" + msg)
 	default:
-		return Result{}, fmt.Errorf("no agent %q: triage runs %s", agent, strings.Join(Agents, " or "))
+		return "", fmt.Errorf("no agent %q: triage runs %s", agent, strings.Join(Agents, " or "))
 	}
 	if len(c.Sandbox) > 0 {
 		stdin := cmd.Stdin
@@ -416,40 +443,33 @@ func (c *CLI) Triage(ctx context.Context, agent, model string, in Input) (Result
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
 	if runErr != nil && cmd.ProcessState == nil && ctx.Err() == nil { // it never started
-		return Result{}, fmt.Errorf("the command %s is not in PATH of logmaster (%v): install it, sign in to it, and give the service a PATH that has it", c.bin(agent), runErr)
+		return "", fmt.Errorf("the command %s is not in PATH of logmaster (%v): install it, sign in to it, and give the service a PATH that has it", c.bin(agent), runErr)
 	}
 
-	var res Result
 	var text string
 	switch agent {
 	case "copilot":
 		text, err = copilotAnswer(stdout.Bytes())
 	case "codex":
-		text, err = codexAnswer(stdout.Bytes(), &res)
+		text, err = codexAnswer(stdout.Bytes(), res)
 	case "opencode":
-		text, err = opencodeAnswer(stdout.Bytes(), &res)
+		text, err = opencodeAnswer(stdout.Bytes(), res)
 	default:
-		text, err = claudeAnswer(stdout.Bytes(), &res)
+		text, err = claudeAnswer(stdout.Bytes(), res)
 	}
 	if err == nil && runErr != nil {
 		err = runErr
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return res, fmt.Errorf("%s did not answer in time", agent)
+			return "", fmt.Errorf("%s did not answer in time", agent)
 		}
 		if msg := lastLines(stderr.String(), 3); msg != "" {
-			return res, fmt.Errorf("%s: %w: %s", agent, err, msg)
+			return "", fmt.Errorf("%s: %w: %s", agent, err, msg)
 		}
-		return res, fmt.Errorf("%s: %w", agent, err)
+		return "", fmt.Errorf("%s: %w", agent, err)
 	}
-	if text == "" { // the model declined
-		res.Verdict, res.Reason = Unknown, "The agent would not triage this log text. Look at it yourself."
-		return res, nil
-	}
-	said := judgement(text, in)
-	said.In, said.Out = res.In, res.Out
-	return said, nil
+	return text, nil
 }
 
 // judgement reads the agent's answer. One that is not whole, a missing
@@ -721,7 +741,8 @@ func claudeAnswer(stdout []byte, res *Result) (string, error) {
 }
 
 func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
+	// Before it is cut: what is left of a secret may not be known as one.
+	lines := strings.Split(strings.TrimSpace(logs.Redact(s)), "\n")
 	out := strings.Join(lines[max(0, len(lines)-n):], " ")
 	if len(out) > 400 {
 		out = out[len(out)-400:]

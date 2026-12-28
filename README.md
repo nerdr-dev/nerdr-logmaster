@@ -90,6 +90,12 @@ until you enable auto mode on that source's page, and you set the limits: minimu
 log level, how many times an issue must occur, and how many fixes can run at a
 time. In shadow mode, it only shows what it would have sent.
 
+### See what fails over time
+
+An analysis looks at many issues together and suggests which have the same cause, which
+keep failing, and which may have been misjudged. You can combine issues with the same
+cause into one. It can use its own, larger model, and run by itself on a schedule.
+
 ### Search the logs
 
 Search a source by time, level, and text, or write LogQL directly for Loki.
@@ -125,10 +131,11 @@ safeguards include:
 Give the agents in nerdr only the access they need, and use branch protection to
 control what gets merged.
 
-Log excerpts leave logmaster in two ways: triage sends them to the triage agent's
-provider, and each fix task includes them, so the agent that makes the fix may send
-them to its provider. If your logs must not leave your network, turning triage off
-is not enough: you must also control what receives and handles the fix tasks.
+Log excerpts leave logmaster in two ways: triage and analysis send them to their
+agent's provider, and each fix task includes them, so the agent that makes the fix may
+send them to its provider. If your logs must not leave your network, start logmaster
+with `-no-triage`, which turns off both triage and analysis, and control what receives
+and handles the fix tasks.
 
 Read [Security](docs/security.md) before using logmaster on logs that matter. To
 report a vulnerability, see [SECURITY.md](SECURITY.md).

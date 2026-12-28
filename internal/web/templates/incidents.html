@@ -63,13 +63,14 @@
 <tr>{{if .D.Bulk}}<th class="tick"><input type="checkbox" aria-label="Select all" onclick="for (const b of this.form.querySelectorAll('input[name=id]')) b.checked = this.checked"></th>{{end}}<th>Last seen</th><th>Issue</th><th>Source</th><th>Triage</th><th class="num" title="Current hour plus the previous 23 hours">Last 24h</th><th class="num">Total</th></tr>
 {{range .D.Incidents}}
 {{$hits := index $.D.Hits .ID}}{{$says := index $.D.Says .ID}}<tr class="row-{{.Level}}{{if $hits}} hit{{end}}">
-  {{if $.D.Bulk}}<td class="tick"><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select issue {{.ID}}"></td>{{end}}
+  {{if $.D.Bulk}}<td class="tick"><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select issue {{.ID}}"><input type="hidden" name="gen" value="{{.ID}}:{{.Gen}}"></td>{{end}}
   <td class="nowrap">{{ts .LastSeen}}<div class="sub">{{ago .LastSeen}}</div></td>
   <td class="issue"><div class="issue-title">
     <span class="severity" title="{{.Level}}" aria-label="{{.Level}}" role="img">!</span>
     <div><a href="/incident/{{.ID}}?view={{$.D.View}}{{$.D.Filter}}" class="headline">{{headline .Title $says $.D.Highlight}}</a>
     {{range $hits}}<span class="chip hit" title="Highlighted: contains this text">{{.}}</span>{{end}}
     {{if .Regression}}<span class="chip bad">regression</span>{{end}}
+    {{if .Joined}}<span class="chip" title="Issues with the same cause, handled as one">+{{.Joined}} combined</span>{{end}}
     {{if .SuggestedRuleID}}<span class="chip warn">matches rejected issue</span>{{end}}
     {{if and .SimilarID (eq $.D.View "manual")}}<span class="chip warn">similar to #{{.SimilarID}}, handled before</span>{{end}}
     {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
@@ -92,6 +93,7 @@
     <option value="dismiss">Dismiss (reappears if seen again)</option>
     {{if eq .D.View "manual"}}<option value="handled">Done: handled manually</option>{{else}}<option value="resolve">Mark as fixed</option>{{end}}
     <option value="reject">Reject (do not fix)</option>
+    <option value="combine">Combine into one (same cause)</option>
     {{if ne .D.View "waiting"}}<option value="retriage">Retriage</option>{{end}}
   </select>
   <input type="text" name="reason" placeholder="Reason not to fix (optional)" aria-label="Reason (optional)" hidden>

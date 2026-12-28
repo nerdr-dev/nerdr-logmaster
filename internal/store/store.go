@@ -31,6 +31,7 @@ const (
 	StateManual     = "manual"     // a person is to do something by hand: triage or the agent of a fix says so, or a person
 	StateHandled    = "handled"    // a person did, and said what; it comes back to StateManual when seen again
 	StateDismissed  = "dismissed"  // a person put it away with no rule; it comes back when seen again
+	StateJoined     = "joined"     // a person said it has the same cause as another, which stands for both: see Join
 )
 
 // States of a dispatch.
@@ -99,6 +100,8 @@ type Incident struct {
 	DismissedAt     int64
 	SimilarID       int64 // the error handled by hand before that triage took this one for, and moved it for; 0 for none
 	Gen             int64 // goes up each time it is sent to triage anew: a verdict is for the time it was asked
+	JoinedTo        int64 // the error that stands for this one, when it is StateJoined; 0 else
+	Joined          int64 // how many errors this one stands for besides itself: their occurrences are among its own
 	Recent          int64 // how often it was seen the last 24 hours, by whole hours: this hour and the 23 before it
 }
 
@@ -205,6 +208,14 @@ CREATE TABLE IF NOT EXISTS triage_runs(
 CREATE TABLE IF NOT EXISTS gaps(source_id INTEGER NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS incident_hours(
   incident_id INTEGER NOT NULL, hour INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(incident_id, hour)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS incident_days(
+  incident_id INTEGER NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(incident_id, day)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS analyses(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
+  source_id INTEGER NOT NULL DEFAULT 0, sources TEXT NOT NULL DEFAULT '', days INTEGER NOT NULL, views TEXT NOT NULL DEFAULT '', scheduled INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+  agent TEXT NOT NULL DEFAULT '', errors INTEGER NOT NULL DEFAULT 0, left_out INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL DEFAULT '', findings TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS triage_wait(
   incident_id INTEGER PRIMARY KEY, tries INTEGER NOT NULL, retry_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS archive_pending(
@@ -288,6 +299,16 @@ func Open(path string) (*Store, error) {
 		`samples ADD COLUMN message TEXT NOT NULL DEFAULT ''`,
 		`sources ADD COLUMN read_to INTEGER NOT NULL DEFAULT 0`,
 		`dispatches ADD COLUMN seen TEXT NOT NULL DEFAULT ''`,
+		`incidents ADD COLUMN joined_to INTEGER NOT NULL DEFAULT 0`,
+		`incidents ADD COLUMN joined_state TEXT NOT NULL DEFAULT ''`,
+		// What is of the error itself, and not of those joined to it.
+		`incidents ADD COLUMN own_level TEXT NOT NULL DEFAULT ''`,
+		`incidents ADD COLUMN own_first INTEGER NOT NULL DEFAULT 0`,
+		`incidents ADD COLUMN own_last INTEGER NOT NULL DEFAULT 0`,
+		// What a scheduled analysis is not to do again: combine one that a
+		// person separated, or bring one back that it brought back before.
+		`incidents ADD COLUMN apart INTEGER NOT NULL DEFAULT 0`,
+		`incidents ADD COLUMN raised INTEGER NOT NULL DEFAULT 0`,
 		`dispatches ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
 		`incidents ADD COLUMN similar_id INTEGER NOT NULL DEFAULT 0`,
 	} {
@@ -313,6 +334,24 @@ func Open(path string) (*Store, error) {
 	if have < 5 {
 		if _, err := db.Exec(`UPDATE settings SET value=value||',` + NoticeManual + `,` + NoticeManualBack + `' WHERE key='notify_events' AND ','||value||',' LIKE '%,` + NoticeWaiting + `,%'
 			AND ','||value||',' NOT LIKE '%,` + NoticeManual + `,%'`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS incidents_joined ON incidents(joined_to)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	// Before version 8 only the counts by the hour were kept: those by the
+	// day start with what there is of them.
+	if have < 8 {
+		if _, err := db.Exec(`INSERT OR IGNORE INTO incident_days(incident_id,day,n) SELECT incident_id, hour/86400*86400, sum(n) FROM incident_hours GROUP BY 1,2`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if have < 8 {
+		if _, err := db.Exec(`UPDATE incidents SET own_level=level, own_first=first_seen, own_last=last_seen WHERE own_last=0`); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
@@ -557,6 +596,9 @@ func (s *Store) DeleteSource(id int64) error {
 		for _, q := range []string{
 			`DELETE FROM samples` + own,
 			`DELETE FROM incident_hours` + own,
+			`DELETE FROM incident_days` + own,
+			// What was said of its errors goes too, also among others'.
+			`DELETE FROM analyses WHERE source_id=?1 OR instr(sources, ','||?1||',')>0`,
 			`DELETE FROM outbox` + own,
 			`DELETE FROM resolutions` + own,
 			`DELETE FROM dispatches` + own,
@@ -661,8 +703,14 @@ func (s *Store) RecordRead(src Source, occs []Occurrence, cursor *string, cooldo
 
 // ---- incidents ----
 
+// regressed says whether an incident, or one it stands for, came back after
+// a fix. What those it stands for did before counts no more once it is
+// itself fixed: when it comes back, it is a regression of its own.
+const regressed = `(i.regression<>0 OR (i.state NOT IN ('` + StateMerged + `','` + StateWatching + `') AND EXISTS(SELECT 1 FROM incidents j WHERE j.joined_to=i.id AND j.regression<>0)))`
+
 const incidentCols = `i.id,i.source_id,coalesce(s.name,''),i.fingerprint,i.service,i.level,i.template,i.title,i.state,i.verdict,i.reason,
-	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,i.regression,i.auto_would,i.merged_at,i.repo,i.triage_repo,i.triage_branch,i.dismissed_at,i.gen,i.similar_id,
+	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,` + regressed + `,i.auto_would,i.merged_at,i.repo,i.triage_repo,i.triage_branch,i.dismissed_at,i.gen,i.similar_id,i.joined_to,
+	(SELECT count(*) FROM incidents j WHERE j.joined_to=i.id) AS joined,
 	` + incidentRecent + ` AS recent`
 
 // incidentRecent is how often an incident was seen in the last 24 hours.
@@ -672,7 +720,7 @@ const incidentFrom = ` FROM incidents i LEFT JOIN sources s ON s.id=i.source_id 
 func scanIncident(r scanner) (Incident, error) {
 	var x Incident
 	err := r.Scan(&x.ID, &x.SourceID, &x.SourceName, &x.Fingerprint, &x.Service, &x.Level, &x.Template, &x.Title, &x.State, &x.Verdict,
-		&x.Reason, &x.SuggestedRuleID, &x.RuleID, &x.Count, &x.FirstSeen, &x.LastSeen, &x.Regression, &x.AutoWould, &x.MergedAt, &x.Repo, &x.TriageRepo, &x.TriageBranch, &x.DismissedAt, &x.Gen, &x.SimilarID, &x.Recent)
+		&x.Reason, &x.SuggestedRuleID, &x.RuleID, &x.Count, &x.FirstSeen, &x.LastSeen, &x.Regression, &x.AutoWould, &x.MergedAt, &x.Repo, &x.TriageRepo, &x.TriageBranch, &x.DismissedAt, &x.Gen, &x.SimilarID, &x.JoinedTo, &x.Joined, &x.Recent)
 	return x, err
 }
 
@@ -740,100 +788,148 @@ const samplesKept = 5
 // as new. One whose fix was merged comes back to the error list as a
 // regression when it is seen later than cooldown after the merge.
 func record(tx *sql.Tx, sourceID int64, o Occurrence, cooldown time.Duration) error {
-	{
-		var id, mergedAt, dismissedAt int64
-		var state, level string
-		err := tx.QueryRow(`SELECT id,state,merged_at,dismissed_at,level FROM incidents WHERE source_id=? AND fingerprint=?`, sourceID, o.Fingerprint).
-			Scan(&id, &state, &mergedAt, &dismissedAt, &level)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			state, ruleID := StateNew, matchRule(tx, sourceID, o.Fingerprint)
-			if ruleID != 0 {
-				state = StateSuppressed
-			}
-			r, err := tx.Exec(`INSERT INTO incidents(source_id,fingerprint,service,level,template,state,rule_id,count,first_seen,last_seen,repo,notified)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?,0)`, sourceID, o.Fingerprint, o.Service, o.Level, o.Template, state, ruleID, o.Count, o.First, o.Last, o.Repo)
-			if err != nil {
-				return err
-			}
-			id, _ = r.LastInsertId()
-		case err != nil:
-			return err
-		default:
-			if _, err := tx.Exec(`UPDATE incidents SET count=count+?, last_seen=max(last_seen,?), first_seen=min(first_seen,?) WHERE id=?`, o.Count, o.Last, o.First, id); err != nil {
-				return err
-			}
-			if (state == StateMerged || state == StateWatching) && o.Last > mergedAt+int64(cooldown.Seconds()) {
-				// Back, as a regression: to the error list, unless a rule
-				// made while it was merged covers it now. It stays a
-				// regression there, should the rule go.
-				back, ruleID := StateProposed, matchRule(tx, sourceID, o.Fingerprint)
-				if ruleID != 0 {
-					back = StateSuppressed
-				}
-				if _, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=?, regression=1, auto_would=0, notified=1 WHERE id=?`, back, ruleID, id); err != nil {
-					return err
-				}
-				if back == StateProposed {
-					if err := notice(tx, NoticeRegression, id, ""); err != nil {
-						return err
-					}
-				}
-			}
-			// The level is that of the worst seen: a warning that later
-			// comes as an error is an error.
-			if logs.Worse(o.Level, level) {
-				if _, err := tx.Exec(`UPDATE incidents SET level=? WHERE id=?`, o.Level, id); err != nil {
-					return err
-				}
-			}
-			// One handled by hand comes back as it was judged, with what
-			// was done about it before: there is nothing to judge anew. The
-			// time is looked at as for one put away, below.
-			if state == StateHandled {
-				var handledAt int64
-				if err := tx.QueryRow(`SELECT coalesce(max(at),0) FROM resolutions WHERE incident_id=?`, id).Scan(&handledAt); err != nil {
-					return err
-				}
-				if o.Last >= handledAt {
-					back, ruleID := StateManual, matchRule(tx, sourceID, o.Fingerprint)
-					if ruleID != 0 {
-						back = StateSuppressed
-					}
-					if _, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=?, notified=1, gen=gen+1 WHERE id=?`, back, ruleID, id); err != nil {
-						return err
-					}
-					if back == StateManual {
-						if err := notice(tx, NoticeManualBack, id, ""); err != nil {
-							return err
-						}
-					}
-				}
-			}
-			// One put away comes back when it is seen again, and is
-			// triaged anew: what it was called before may have been with a
-			// rule in sight that is gone now, and is no verdict to send it on.
-			// Seen again is a line of that second or later, read after it
-			// was put away: times are whole seconds, and one from the same
-			// second is new. An older line, read late from a backlog, is
-			// what was put away.
-			if state == StateDismissed && o.Last >= dismissedAt {
-				if err := reopen(tx, id, sourceID, o.Fingerprint); err != nil {
-					return err
-				}
-			}
+	var id, joinedTo int64
+	err := tx.QueryRow(`SELECT id,joined_to FROM incidents WHERE source_id=? AND fingerprint=?`, sourceID, o.Fingerprint).Scan(&id, &joinedTo)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		state, ruleID := StateNew, matchRule(tx, sourceID, o.Fingerprint)
+		if ruleID != 0 {
+			state = StateSuppressed
 		}
-		for hour, n := range o.Hours {
-			if _, err := tx.Exec(`INSERT INTO incident_hours(incident_id,hour,n) VALUES(?,?,?) ON CONFLICT(incident_id,hour) DO UPDATE SET n=n+excluded.n`, id, hour, n); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`INSERT INTO samples(incident_id,ts,text,message,context) VALUES(?,?,?,?,?)`, id, o.Last, o.Sample, o.Message, o.Context); err != nil {
+		r, err := tx.Exec(`INSERT INTO incidents(source_id,fingerprint,service,level,template,state,rule_id,count,first_seen,last_seen,repo,notified,own_level,own_first,own_last)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)`, sourceID, o.Fingerprint, o.Service, o.Level, o.Template, state, ruleID, o.Count, o.First, o.Last, o.Repo, o.Level, o.First, o.Last)
+		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM samples WHERE incident_id=? AND id NOT IN (SELECT id FROM samples WHERE incident_id=? ORDER BY ts DESC, id DESC LIMIT ?)`, id, id, samplesKept)
+		id, _ = r.LastInsertId()
+		if err := countHours(tx, id, o.Hours); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	default:
+		if err := seenAgain(tx, id, sourceID, o, cooldown); err != nil {
+			return err
+		}
+		if err := seenItself(tx, id, o); err != nil {
+			return err
+		}
+		// One that another stands for is counted by itself, so that the two
+		// can be parted again, and seen as the other: that comes back when
+		// this is seen. The samples stay with the error they are of.
+		if joinedTo != 0 {
+			if err := seenAgain(tx, joinedTo, sourceID, o, cooldown); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO samples(incident_id,ts,text,message,context) VALUES(?,?,?,?,?)`, id, o.Last, o.Sample, o.Message, o.Context); err != nil {
 		return err
 	}
+	_, err = tx.Exec(`DELETE FROM samples WHERE incident_id=? AND id NOT IN (SELECT id FROM samples WHERE incident_id=? ORDER BY ts DESC, id DESC LIMIT ?)`, id, id, samplesKept)
+	return err
+}
+
+// seenItself keeps when an incident was itself seen, and its worst level,
+// apart from those of the ones it stands for.
+func seenItself(tx *sql.Tx, id int64, o Occurrence) error {
+	var level string
+	if err := tx.QueryRow(`SELECT own_level FROM incidents WHERE id=?`, id).Scan(&level); err != nil {
+		return err
+	}
+	if logs.Worse(o.Level, level) {
+		level = o.Level
+	}
+	_, err := tx.Exec(`UPDATE incidents SET own_level=?, own_first=min(own_first,?), own_last=max(own_last,?) WHERE id=?`, level, o.First, o.Last, id)
+	return err
+}
+
+// countHours adds occurrences to an incident's counts by the hour and by the day.
+func countHours(tx *sql.Tx, id int64, hours map[int64]int64) error {
+	for hour, n := range hours {
+		if _, err := tx.Exec(`INSERT INTO incident_hours(incident_id,hour,n) VALUES(?,?,?) ON CONFLICT(incident_id,hour) DO UPDATE SET n=n+excluded.n`, id, hour, n); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO incident_days(incident_id,day,n) VALUES(?,?,?) ON CONFLICT(incident_id,day) DO UPDATE SET n=n+excluded.n`, id, hour/86400*86400, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// seenAgain adds an occurrence to an incident that is there, and brings
+// it back if it was done with. The occurrence may be of another incident
+// that this one stands for.
+func seenAgain(tx *sql.Tx, id, sourceID int64, o Occurrence, cooldown time.Duration) error {
+	var mergedAt, dismissedAt int64
+	var state, level, fingerprint string
+	if err := tx.QueryRow(`SELECT state,merged_at,dismissed_at,level,fingerprint FROM incidents WHERE id=?`, id).
+		Scan(&state, &mergedAt, &dismissedAt, &level, &fingerprint); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE incidents SET count=count+?, last_seen=max(last_seen,?), first_seen=min(first_seen,?) WHERE id=?`, o.Count, o.Last, o.First, id); err != nil {
+		return err
+	}
+	if (state == StateMerged || state == StateWatching) && o.Last > mergedAt+int64(cooldown.Seconds()) {
+		// Back, as a regression: to the error list, unless a rule
+		// made while it was merged covers it now. It stays a
+		// regression there, should the rule go.
+		back, ruleID := StateProposed, matchRule(tx, sourceID, fingerprint)
+		if ruleID != 0 {
+			back = StateSuppressed
+		}
+		if _, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=?, regression=1, auto_would=0, notified=1 WHERE id=?`, back, ruleID, id); err != nil {
+			return err
+		}
+		if back == StateProposed {
+			if err := notice(tx, NoticeRegression, id, ""); err != nil {
+				return err
+			}
+		}
+	}
+	// The level is that of the worst seen: a warning that later
+	// comes as an error is an error.
+	if logs.Worse(o.Level, level) {
+		if _, err := tx.Exec(`UPDATE incidents SET level=? WHERE id=?`, o.Level, id); err != nil {
+			return err
+		}
+	}
+	// One handled by hand comes back as it was judged, with what
+	// was done about it before: there is nothing to judge anew. The
+	// time is looked at as for one put away, below.
+	if state == StateHandled {
+		var handledAt int64
+		if err := tx.QueryRow(`SELECT coalesce(max(at),0) FROM resolutions WHERE incident_id=?`, id).Scan(&handledAt); err != nil {
+			return err
+		}
+		if o.Last >= handledAt {
+			back, ruleID := StateManual, matchRule(tx, sourceID, fingerprint)
+			if ruleID != 0 {
+				back = StateSuppressed
+			}
+			if _, err := tx.Exec(`UPDATE incidents SET state=?, rule_id=?, notified=1, gen=gen+1 WHERE id=?`, back, ruleID, id); err != nil {
+				return err
+			}
+			if back == StateManual {
+				if err := notice(tx, NoticeManualBack, id, ""); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	// One put away comes back when it is seen again, and is
+	// triaged anew: what it was called before may have been with a
+	// rule in sight that is gone now, and is no verdict to send it on.
+	// Seen again is a line of that second or later, read after it
+	// was put away: times are whole seconds, and one from the same
+	// second is new. An older line, read late from a backlog, is
+	// what was put away.
+	if state == StateDismissed && o.Last >= dismissedAt {
+		if err := reopen(tx, id, sourceID, fingerprint); err != nil {
+			return err
+		}
+	}
+	return countHours(tx, id, o.Hours)
 }
 
 // reopen takes an incident that was put away back: under the rule that
@@ -917,18 +1013,30 @@ func (s *Store) TriagedLike(id, gen int64, state, verdict, title, reason, repo, 
 // SetState moves an incident from one of the states in from. Back to
 // triage, the repo it named before is forgotten: it is to be named anew.
 func (s *Store) SetState(id int64, to string, from ...string) error {
+	return s.SetStateSeen(id, GenAny, to, from...)
+}
+
+// SetStateSeen is SetState of an incident as a page showed it, at gen.
+func (s *Store) SetStateSeen(id, gen int64, to string, from ...string) error {
 	args := []any{to, to, StateNew, id}
 	for _, f := range from {
 		args = append(args, f)
 	}
-	r, err := s.db.Exec(`UPDATE incidents SET state=?, auto_would=0, gen=gen+1, triage_repo=CASE WHEN ?=? THEN '' ELSE triage_repo END WHERE id=? AND state IN (?`+strings.Repeat(",?", len(from)-1)+`)`, args...)
-	if err != nil {
-		return err
-	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		return ErrState
-	}
-	return nil
+	return s.tx(func(tx *sql.Tx) error {
+		if err := asSeen(tx, id, gen); errors.Is(err, sql.ErrNoRows) {
+			return ErrState
+		} else if err != nil {
+			return err
+		}
+		r, err := tx.Exec(`UPDATE incidents SET state=?, auto_would=0, gen=gen+1, triage_repo=CASE WHEN ?=? THEN '' ELSE triage_repo END WHERE id=? AND state IN (?`+strings.Repeat(",?", len(from)-1)+`)`, args...)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return ErrState
+		}
+		return nil
+	})
 }
 
 // ErrState is given when an incident is not in a state the action is for:
@@ -951,7 +1059,48 @@ var decidable = []string{StateNew, StateProposed, StateManual, StateOther, State
 // Reject makes a do-not-fix rule from an incident and suppresses it, and
 // every other waiting incident with the same fingerprint the rule covers.
 func (s *Store) Reject(incidentID int64, reason string, allSources bool, expiresAt int64) error {
+	return s.RejectSeen(incidentID, GenAny, reason, allSources, expiresAt)
+}
+
+// In place of the gen of an incident as it was shown to who decides on it.
+const (
+	GenUnknown = -1 // on a page that did not say
+	GenAny     = -2 // it is not decided from a page: as it is now
+)
+
+// GenOf gives what gens, by id, says that a page showed of an incident.
+func GenOf(gens map[int64]int64, id int64) int64 {
+	if gen, said := gens[id]; said {
+		return gen
+	}
+	return GenUnknown
+}
+
+// asSeen checks that an incident is as a page showed it, at gen: another
+// may have been combined into it since, and what is decided of the one
+// would be decided of both. ErrState when it is not. From a page that did
+// not say, only one that stands for no others is taken.
+func asSeen(tx *sql.Tx, id, gen int64) error {
+	if gen == GenAny {
+		return nil
+	}
+	var now int64
+	var leads bool
+	if err := tx.QueryRow(`SELECT gen, EXISTS(SELECT 1 FROM incidents j WHERE j.joined_to=i.id) FROM incidents i WHERE id=?`, id).Scan(&now, &leads); err != nil {
+		return err
+	}
+	if gen == now || gen == GenUnknown && !leads {
+		return nil
+	}
+	return ErrState
+}
+
+// RejectSeen is Reject of an incident as a page showed it, at gen.
+func (s *Store) RejectSeen(incidentID, gen int64, reason string, allSources bool, expiresAt int64) error {
 	return s.tx(func(tx *sql.Tx) error {
+		if err := asSeen(tx, incidentID, gen); err != nil {
+			return err
+		}
 		_, err := reject(tx, incidentID, reason, allSources, expiresAt, 0)
 		return err
 	})
@@ -974,7 +1123,7 @@ func reject(tx *sql.Tx, incidentID int64, reason string, allSources bool, expire
 		scope = 0
 	}
 	if intoRule != 0 {
-		return intoRule, attach(tx, intoRule, scope, inc.Fingerprint, inc.Template)
+		return intoRule, attachAll(tx, intoRule, scope, inc.ID)
 	}
 	title := inc.Title
 	if title == "" {
@@ -986,21 +1135,24 @@ func reject(tx *sql.Tx, incidentID int64, reason string, allSources bool, expire
 		return 0, err
 	}
 	ruleID, _ := r.LastInsertId()
-	return ruleID, attach(tx, ruleID, scope, inc.Fingerprint, inc.Template)
+	return ruleID, attachAll(tx, ruleID, scope, inc.ID)
 }
 
 // RejectMany rejects several incidents for one reason, all or none: one
 // rule for all sources, or one for each source that has any of them.
-// Those no longer in a state to be rejected are passed over; done says
-// how many were rejected.
-func (s *Store) RejectMany(ids []int64, reason string, allSources bool, expiresAt int64) (done int, err error) {
+// Those no longer in a state to be rejected, or not as they were shown
+// (gens, by id), are passed over; done says how many were rejected.
+func (s *Store) RejectMany(ids []int64, gens map[int64]int64, reason string, allSources bool, expiresAt int64) (done int, err error) {
 	err = s.tx(func(tx *sql.Tx) error {
 		done = 0
 		// A rule for each: a rule shows the error it was made for, and it
 		// is by that that triage knows a new variant of it. One rule for
 		// many would show the first of them alone.
 		for _, id := range ids {
-			_, err := reject(tx, id, reason, allSources, expiresAt, 0)
+			err := asSeen(tx, id, GenOf(gens, id))
+			if err == nil {
+				_, err = reject(tx, id, reason, allSources, expiresAt, 0)
+			}
 			if errors.Is(err, ErrState) || errors.Is(err, sql.ErrNoRows) {
 				continue // decided, or gone, meanwhile
 			} else if err != nil {
@@ -1016,20 +1168,31 @@ func (s *Store) RejectMany(ids []int64, reason string, allSources bool, expiresA
 // Resolve marks an incident as fixed by hand: as with a merged fix, it
 // comes back as a regression if it is seen after the time a fix takes to
 // roll out.
-func (s *Store) Resolve(id int64) error {
-	return s.decide(id, `state='`+StateMerged+`', merged_at=?, regression=0`)
+func (s *Store) Resolve(id int64) error { return s.ResolveSeen(id, GenAny) }
+
+// ResolveSeen is Resolve of an incident as a page showed it, at gen.
+func (s *Store) ResolveSeen(id, gen int64) error {
+	return s.decide(id, gen, `state='`+StateMerged+`', merged_at=?, regression=0`)
 }
 
 // Dismiss puts an incident away with no rule made: it comes back the
 // next time it is seen.
-func (s *Store) Dismiss(id int64) error {
-	return s.decide(id, `state='`+StateDismissed+`', dismissed_at=?`)
+func (s *Store) Dismiss(id int64) error { return s.DismissSeen(id, GenAny) }
+
+// DismissSeen is Dismiss of an incident as a page showed it, at gen.
+func (s *Store) DismissSeen(id, gen int64) error {
+	return s.decide(id, gen, `state='`+StateDismissed+`', dismissed_at=?`)
 }
 
 // decide moves an incident a person can decide on, at this time, with
 // anything auto mode approved of it and has not sent taken back first.
-func (s *Store) decide(id int64, set string) error {
+func (s *Store) decide(id, gen int64, set string) error {
 	return s.tx(func(tx *sql.Tx) error {
+		if err := asSeen(tx, id, gen); errors.Is(err, sql.ErrNoRows) {
+			return ErrState
+		} else if err != nil {
+			return err
+		}
 		if _, err := recallWhere(tx, `i.id=?`, id); err != nil {
 			return err
 		}
@@ -1052,23 +1215,63 @@ func (s *Store) decide(id int64, set string) error {
 // the rule, with its message for triage to know the variant by, and the
 // incident is suppressed.
 func (s *Store) AddToRule(incidentID, ruleID int64) error {
+	return s.AddToRuleSeen(incidentID, GenAny, ruleID)
+}
+
+// AddToRuleSeen is AddToRule of an incident as a page showed it, at gen.
+func (s *Store) AddToRuleSeen(incidentID, gen, ruleID int64) error {
 	return s.tx(func(tx *sql.Tx) error {
-		var fp, template, state string
-		if err := tx.QueryRow(`SELECT fingerprint,template,state FROM incidents WHERE id=?`, incidentID).Scan(&fp, &template, &state); err != nil {
+		if err := asSeen(tx, incidentID, gen); err != nil {
 			return err
 		}
-		if !contains(decidable, state) {
-			return ErrState
-		}
-		// The rule must be in force still, and one for this source: the
-		// page it was confirmed on may be old.
-		var scope, src int64
-		if err := tx.QueryRow(`SELECT r.source_id, i.source_id FROM rules r, incidents i
-			WHERE r.id=? AND i.id=? AND r.source_id IN (0, i.source_id) AND (r.expires_at=0 OR r.expires_at>?)`, ruleID, incidentID, now()).Scan(&scope, &src); err != nil {
-			return errors.New("rule no longer exists or has expired")
-		}
-		return attach(tx, ruleID, scope, fp, template)
+		return addToRule(tx, incidentID, ruleID)
 	})
+}
+
+func addToRule(tx *sql.Tx, incidentID, ruleID int64) error {
+	var state string
+	if err := tx.QueryRow(`SELECT state FROM incidents WHERE id=?`, incidentID).Scan(&state); err != nil {
+		return err
+	}
+	if !contains(decidable, state) {
+		return ErrState
+	}
+	// The rule must be in force still, and one for this source: the
+	// page it was confirmed on may be old.
+	var scope, src int64
+	if err := tx.QueryRow(`SELECT r.source_id, i.source_id FROM rules r, incidents i
+			WHERE r.id=? AND i.id=? AND r.source_id IN (0, i.source_id) AND (r.expires_at=0 OR r.expires_at>?)`, ruleID, incidentID, now()).Scan(&scope, &src); err != nil {
+		return errors.New("rule no longer exists or has expired")
+	}
+	return attachAll(tx, ruleID, scope, incidentID)
+}
+
+// attachAll puts an incident under a rule, and with it those it stands
+// for: they are the same problem, in other words.
+func attachAll(tx *sql.Tx, ruleID, scope, incidentID int64) error {
+	rows, err := tx.Query(`SELECT fingerprint,template FROM incidents WHERE id=?1 OR joined_to=?1 ORDER BY id=?1, id`, incidentID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var all [][2]string
+	for rows.Next() {
+		var x [2]string
+		if err := rows.Scan(&x[0], &x[1]); err != nil {
+			return err
+		}
+		all = append(all, x)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for _, x := range all {
+		if err := attach(tx, ruleID, scope, x[0], x[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // attach puts a fingerprint under a rule, and suppresses what waits of it.
@@ -1491,7 +1694,7 @@ func settingTx(tx queryer, key string, def int) (int, error) {
 // autoWhere is what an incident must be for auto mode to send it: one
 // triage called a bug in the code, covered by no rule that triage
 // suggested, not a regression, from a source that allows it.
-const autoWhere = `i.state='` + StateProposed + `' AND i.verdict='code_bug' AND i.suggested_rule_id=0 AND i.regression=0 AND i.held=0
+const autoWhere = `i.state='` + StateProposed + `' AND i.verdict='code_bug' AND i.suggested_rule_id=0 AND NOT ` + regressed + ` AND i.held=0
 	AND EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.auto=1)`
 
 // The settings that keep auto mode from what is not worth a fix: the
@@ -1614,7 +1817,15 @@ var ErrAutoFull = errors.New("auto mode concurrency or hourly limit reached")
 // and this, a person may have asked for a new triage, turned auto mode
 // off or changed the source.
 func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, error) {
+	return s.ApproveSeen(incidentID, GenAny, d, auto)
+}
+
+// ApproveSeen is Approve of an incident as a page showed it, at gen.
+func (s *Store) ApproveSeen(incidentID, gen int64, d Dispatch, auto *Auto) (Dispatch, error) {
 	err := s.tx(func(tx *sql.Tx) error {
+		if err := asSeen(tx, incidentID, gen); err != nil {
+			return err
+		}
 		var state string
 		if err := tx.QueryRow(`SELECT state FROM incidents WHERE id=?`, incidentID).Scan(&state); err != nil {
 			return err
@@ -1675,7 +1886,8 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 			return err
 		}
 		d.ID, _ = r.LastInsertId()
-		_, err = tx.Exec(`UPDATE incidents SET state=?, auto_would=0, suggested_rule_id=0, held=0 WHERE id=?`, StateApproved, incidentID)
+		// Taken back, it is in the state it was in, and yet not as it was.
+		_, err = tx.Exec(`UPDATE incidents SET state=?, auto_would=0, suggested_rule_id=0, held=0, gen=gen+1 WHERE id=?`, StateApproved, incidentID)
 		return err
 	})
 	return d, err
@@ -2289,9 +2501,10 @@ func (s *Store) DropNotices(unlessSet string) error {
 // ---- housekeeping ----
 
 const (
-	hoursKept  = 14 * 86400 // seconds the counts by the hour are kept
-	runsKept   = 30 * 86400 // and the log of triage runs
-	noticeKept = 86400      // and a notice that cannot be delivered
+	hoursKept  = 14 * 86400                 // seconds the counts by the hour are kept
+	daysKept   = (MaxTrendDays + 1) * 86400 // and those by the day
+	runsKept   = 30 * 86400                 // and the log of triage runs
+	noticeKept = 86400                      // and a notice that cannot be delivered
 )
 
 // MaxRetainDays is the longest errors that are done with can be set to
@@ -2331,6 +2544,7 @@ func (s *Store) prune(days func(*sql.Tx) int) (gone int64, err error) {
 		t := now()
 		for q, before := range map[string]int64{
 			`DELETE FROM incident_hours WHERE hour<?`: t - hoursKept,
+			`DELETE FROM incident_days WHERE day<?`:   t - daysKept,
 			`DELETE FROM triage_runs WHERE at<?`:      t - runsKept,
 			`DELETE FROM spent WHERE at<=?`:           t - spentKept,
 			`DELETE FROM outbox WHERE at<?`:           t - noticeKept,
@@ -2349,9 +2563,13 @@ func (s *Store) prune(days func(*sql.Tx) int) (gone int64, err error) {
 		// it a regression when it comes again, which auto mode never
 		// takes, and deleting it would let it pass as a new error. Nor
 		// those once handled by hand: what was done is kept for next time.
-		const old = ` IN (SELECT id FROM incidents WHERE state IN ('` + StateOther + `','` + StateSuppressed + `','` + StateDismissed + `')
-			AND last_seen<?1 AND dismissed_at<?1 AND merged_at=0 AND regression=0
-			AND NOT EXISTS (SELECT 1 FROM resolutions r WHERE r.incident_id=incidents.id))`
+		// Those an error stands for go when it goes, and keep it as they
+		// would themselves be kept: none is left pointing at nothing.
+		const own = `merged_at=0 AND x.regression=0 AND NOT EXISTS (SELECT 1 FROM resolutions r WHERE r.incident_id=x.id)`
+		const lead = `SELECT x.id FROM incidents x WHERE x.state IN ('` + StateOther + `','` + StateSuppressed + `','` + StateDismissed + `')
+			AND x.last_seen<?1 AND x.dismissed_at<?1 AND x.` + own + `
+			AND x.id NOT IN (SELECT x.joined_to FROM incidents x WHERE x.joined_to<>0 AND NOT (x.` + own + `))`
+		const old = ` IN (` + lead + ` UNION SELECT id FROM incidents WHERE joined_to IN (` + lead + `))`
 		// What they spent of the hour's sends stays spent, as when a
 		// source is deleted: an error may be old and its fix new.
 		for kind, q := range map[string]string{
@@ -2368,6 +2586,7 @@ func (s *Store) prune(days func(*sql.Tx) int) (gone int64, err error) {
 		for _, q := range []string{
 			`DELETE FROM samples WHERE incident_id` + old,
 			`DELETE FROM incident_hours WHERE incident_id` + old,
+			`DELETE FROM incident_days WHERE incident_id` + old,
 			`DELETE FROM dispatches WHERE incident_id` + old,
 			`DELETE FROM triage_runs WHERE incident_id` + old + ` AND at<?1`,
 			`DELETE FROM outbox WHERE incident_id` + old,

@@ -68,7 +68,7 @@ Each flag except `-no-triage` can also be set as an environment variable.
 | `-db` | `LOGMASTER_DB` | `~/.local/share/logmaster/logmaster.db` | Database file path |
 | `-nerdr-folder` | `LOGMASTER_NERDR_FOLDER` | (none) | Folder nerdr runs for. If unset, uses the folder under **Settings**. If neither is set, nothing can be sent to nerdr. |
 | `-nerdr-bin` | `LOGMASTER_NERDR_BIN` | `nerdr` | Command used to run nerdr |
-| `-no-triage` | | off | Never run a triage agent. New issues go to the issue list untriaged. |
+| `-no-triage` | | off | Never run an agent, for triage or analysis. New issues go to the issue list untriaged. |
 | `-triage-sandbox` | `LOGMASTER_TRIAGE_SANDBOX` | (none) | Wrapper command for running the triage agent, such as `my-sandbox --` |
 | `-allow-triage-agent` | `LOGMASTER_ALLOW_TRIAGE_AGENT` | (none) | Agents with tools allowed for triage: `codex`, `opencode`, or `*` for any |
 | `-allow-file-dir` | `LOGMASTER_ALLOW_FILE_DIR` | `/var/log` | Folders that new or changed file sources may read from, or `*` for any |

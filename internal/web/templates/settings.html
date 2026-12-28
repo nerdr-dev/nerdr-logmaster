@@ -90,6 +90,31 @@
     <textarea id="triage_guide" name="triage_guide" rows="6" maxlength="8000" placeholder="Timeouts against the billing service are operational.&#10;Failed validation of an order is always a code bug.&#10;Errors from load tests are expected behavior.">{{index .D.V "triage_guide"}}</textarea>
     <p class="hint">How the agent is to judge your logs, in your own words. Added to its standard instructions, and followed where the two differ on the verdict. Sources can add their own. Applies to issues triaged from now on; use Retriage for earlier ones.</p>
     <p class="hint">Today: {{.D.Runs}} triage runs, {{.D.In}} input tokens, {{.D.Out}} output tokens.</p>
+    <div class="row">
+      <div><label for="analysis_agent">Agent for analysis</label><select id="analysis_agent" name="analysis_agent">
+        <option value="">Same as triage</option>
+        {{range .D.TriageAgents}}<option value="{{.}}" {{if eq (index $.D.V "analysis_agent") .}}selected{{else if index $.D.Blocked .}}disabled{{end}}>{{.}}{{if index $.D.WithTools .}} (has tools{{if index $.D.Blocked .}}, not allowed{{end}}){{end}}</option>{{end}}</select></div>
+      <div><label for="analysis_model">Model for analysis</label><input type="text" id="analysis_model" name="analysis_model" value="{{index .D.V "analysis_model"}}" placeholder="agent default"></div>
+    </div>
+    <p class="hint">Used on the <a href="/analysis">Analysis</a> page, which looks at up to 200 issues together. That takes more reasoning than triage and runs far less often, so a larger model fits (e.g. opus for claude). Leave the model empty for the agent default; the triage model is not used. Not counted towards the daily triage limit.</p>
+    <div class="row">
+      <div><label for="analysis_every">Scheduled analysis</label><select id="analysis_every" name="analysis_every">
+        <option value="0">Off</option>
+        <option value="1" {{if eq (index .D.V "analysis_every") "1"}}selected{{end}}>Every day</option>
+        <option value="7" {{if eq (index .D.V "analysis_every") "7"}}selected{{end}}>Every week</option>
+        <option value="30" {{if eq (index .D.V "analysis_every") "30"}}selected{{end}}>Every 30 days</option>
+      </select></div>
+      <div><label for="analysis_days">Period</label><select id="analysis_days" name="analysis_days">
+        {{range .D.AnalysisDays}}<option value="{{.}}" {{if eq (print .) (index $.D.V "analysis_days")}}selected{{end}}>Last {{.}} days</option>{{end}}
+      </select></div>
+    </div>
+    <fieldset id="analysis_lists"><legend>Lists in the scheduled analysis</legend>
+      {{range .D.Lists}}<label class="check"><input type="checkbox" name="analysis_list" value="{{.Key}}" {{if has (index $.D.V "analysis_lists") .Key}}checked{{end}}> {{.Label}}</label>{{end}}
+    </fieldset>
+    <label class="check"><input type="checkbox" name="analysis_combine" value="1" {{if eq (index .D.V "analysis_combine") "1"}}checked{{end}}> Combine issues with the same cause automatically</label>
+    <p class="hint">Only issues in Needs review with each other, and issues in Needs manual action with each other, from the same source. An issue you change while the analysis runs is left alone. Combined issues stay visible as one and can be separated again; those you separate are not combined automatically again. Auto mode does not send combined issues.</p>
+    <label class="check"><input type="checkbox" name="analysis_raise" value="1" {{if eq (index .D.V "analysis_raise") "1"}}checked{{end}}> Move issues misjudged as not a code bug back to Needs review</label>
+    <p class="hint">At most once for each issue. Issues you dismissed or rejected are never moved. The first scheduled analysis starts right after you turn it on, and covers all sources.</p>
     <label for="fixed_when">When a fix is merged</label>
     <select id="fixed_when" name="fixed_when">
       <option value="quiet" {{if ne (index .D.V "fixed_when") "merge"}}selected{{end}}>Watch first, mark as fixed when the issue stays away</option>

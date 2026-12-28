@@ -16,11 +16,13 @@
     <a class="button" href="#act-approve">Approve</a>
     <a class="button" href="#act-reject">Reject</a>
     <a class="button" href="#act-resolve">Resolve</a>
+    {{if .D.CanJoin}}<a class="button" href="#act-combine">Combine</a>{{end}}
     {{end}}
     {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button title="Move to Needs manual action">To manual action</button></form>{{end}}
     {{if or (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/promote?{{.D.At.Query}}" class="inline"><button title="Move to Needs review">To review</button></form>{{end}}
-    {{if or (eq .D.I.State "proposed") (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage?{{.D.At.Query}}" class="inline"><button title="Have the triage agent judge this issue again">Retriage</button></form>{{end}}
+    {{if or (eq .D.I.State "proposed") (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage?{{.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Have the triage agent judge this issue again">Retriage</button></form>{{end}}
     {{if eq .D.I.State "watching"}}<form method="post" action="/incident/{{.D.I.ID}}/confirm?{{.D.At.Query}}" class="inline"><input type="hidden" name="merged" value="{{.D.I.MergedAt}}"><button>Mark as fixed now</button></form>{{end}}
+    {{if .D.I.JoinedTo}}<form method="post" action="/incident/{{.D.I.ID}}/separate?{{.D.At.Query}}" class="inline"><button title="Handle this issue by itself again">Separate</button></form>{{end}}
     {{if eq .D.I.State "handled"}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button>Reopen</button></form>{{end}}
     {{if eq .D.I.State "dismissed"}}<form method="post" action="/incident/{{.D.I.ID}}/reopen?{{.D.At.Query}}" class="inline"><button>Reopen</button></form>{{end}}
   </div>
@@ -44,7 +46,7 @@
     <h2>Possible match for a rejected issue</h2>
     <p>{{.D.Suggested.Title}}<br><span class="hint">{{.D.Suggested.Reason}}</span></p>
     <p class="hint">The triage agent thinks this is the same issue. Confirming adds this variant to the rule, and the agent will recognize its wording later. If it is a different issue, reject it as a new rule instead.</p>
-    <form method="post" action="/incident/{{.D.I.ID}}/merge?{{$.D.At.Query}}" class="actions">
+    <form method="post" action="/incident/{{.D.I.ID}}/merge?{{$.D.At.Query}}" class="actions"><input type="hidden" name="gen" value="{{.D.I.Gen}}">
       <input type="hidden" name="rule" value="{{.D.Suggested.ID}}">
       <button class="primary">Same issue: add to existing rule</button> <button name="then" value="next" title="Add to the existing rule and open the next issue">Add &amp; next</button>
     </form>
@@ -54,7 +56,7 @@
   {{if eq .D.I.State "manual"}}
   <div class="panel act" id="act-done">
     <h2>Done: handled manually</h2>
-    <form method="post" action="/incident/{{.D.I.ID}}/handled?{{$.D.At.Query}}" data-form>
+    <form method="post" action="/incident/{{.D.I.ID}}/handled?{{$.D.At.Query}}" data-form><input type="hidden" name="gen" value="{{.D.I.Gen}}">
       <label for="note">What fixed it?</label>
       <textarea id="note" name="note" rows="4" maxlength="8000" style="min-height:0" placeholder="e.g. Renewed the certificate for the billing service"></textarea>
       <p class="hint">Shown if this issue returns, so the next person knows what to do. Do not include passwords or keys.</p>
@@ -66,7 +68,7 @@
   {{if .D.Decidable}}
   <div class="panel act" id="act-reject">
     <h2>Reject (do not fix)</h2>
-    <form method="post" action="/incident/{{.D.I.ID}}/reject?{{$.D.At.Query}}" data-form>
+    <form method="post" action="/incident/{{.D.I.ID}}/reject?{{$.D.At.Query}}" data-form><input type="hidden" name="gen" value="{{.D.I.Gen}}">
       <label for="reason">Reason (optional)</label>
       <input type="text" id="reason" name="reason" placeholder="e.g. Known upstream provider issue, not ours to fix">
       <p class="hint">Saved with the rule. A reason helps the triage agent recognize similar issues later.</p>
@@ -84,8 +86,8 @@
     <h2>Resolve without a rule</h2>
     <p class="hint">{{if eq .D.I.State "manual"}}Use for one-off issues. This does not create a do-not-fix rule.{{else}}Use for issues you fixed manually or for one-offs. Neither option creates a do-not-fix rule.{{end}}</p>
     <div class="actions">
-      {{if ne .D.I.State "manual"}}<form method="post" action="/incident/{{.D.I.ID}}/resolve?{{$.D.At.Query}}" class="inline"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>{{end}}
-      <form method="post" action="/incident/{{.D.I.ID}}/dismiss?{{$.D.At.Query}}" class="inline"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next issue">Dismiss &amp; next</button></form>
+      {{if ne .D.I.State "manual"}}<form method="post" action="/incident/{{.D.I.ID}}/resolve?{{$.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>{{end}}
+      <form method="post" action="/incident/{{.D.I.ID}}/dismiss?{{$.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next issue">Dismiss &amp; next</button></form>
     </div>
   </div>
 
@@ -96,7 +98,7 @@
     {{else}}
     <h2>Approve and send to {{if eq .D.To "nerdr"}}nerdr{{else}}task folder{{end}}</h2>
     <datalist id="known-repos"{{if .D.ReposSaid}} data-said{{end}}>{{range .D.Known}}<option value="{{.}}"></option>{{end}}</datalist>
-    <form method="post" action="/incident/{{.D.I.ID}}/approve?{{$.D.At.Query}}" data-form>
+    <form method="post" action="/incident/{{.D.I.ID}}/approve?{{$.D.At.Query}}" data-form><input type="hidden" name="gen" value="{{.D.I.Gen}}">
       <input type="hidden" name="folder" value="{{.D.Folder}}">
       <label for="repos">Repos</label>
       <input type="text" id="repos" name="repos" data-repos value="{{.D.Repos}}" required data-required="Choose at least one repo to fix this in." placeholder="api, shared">
@@ -112,8 +114,27 @@
     </form>
     {{end}}
   </div>
+
+  {{if .D.CanJoin}}
+  <div class="panel act" id="act-combine">
+    <h2>Combine with another issue</h2>
+    <form method="post" action="/incident/{{.D.I.ID}}/combine?{{$.D.At.Query}}" data-form><input type="hidden" name="gen" value="{{.D.I.Gen}}">
+      <label for="lead">Same cause as issue</label>
+      <input type="text" id="lead" name="lead" inputmode="numeric" placeholder="#123" style="max-width:160px">
+      <p class="hint">This issue leaves the lists and is handled as part of that one. Both must be from the same source. You can separate them again.</p>
+      <div class="actions"><button class="primary">Combine</button></div>
+    </form>
+  </div>
+  {{end}}
   {{end}}
 </div>
+
+  {{if .D.I.JoinedTo}}
+  <div class="panel">
+    <h2>Combined into <a href="/incident/{{.D.I.JoinedTo}}">#{{.D.I.JoinedTo}}</a></h2>
+    <p class="hint">This issue has the same cause as #{{.D.I.JoinedTo}} and is handled there. If it is seen again after that one is done, that one comes back.</p>
+  </div>
+  {{end}}
 
   {{if eq .D.I.State "watching"}}
   <div class="panel">
@@ -167,6 +188,21 @@
     {{end}}
     {{if .D.Rule}}<h2>Matched rule</h2><p>{{.D.Rule.Title}}<br><span class="hint">{{.D.Rule.Reason}}</span></p>{{end}}
   </div>
+
+  {{if .D.Joined}}
+  <div class="panel">
+    <h2>Combined issues</h2>
+    <p class="hint">These have the same cause as this issue and are handled together with it. Their occurrences are included in the numbers above.</p>
+    <div class="scroll joined" tabindex="0"><table>
+      <tr><th>Issue</th><th class="num">Total</th><th></th></tr>
+      {{range .D.Joined}}<tr class="row-{{.Level}}">
+        <td><a href="/incident/{{.ID}}" class="headline">{{headline .Title (tidy .Template)}}</a><div class="sub">#{{.ID}}{{if .Service}} · {{.Service}}{{end}} · last seen {{ago .LastSeen}}</div></td>
+        <td class="num">{{.Count}}</td>
+        <td class="nowrap"><form method="post" action="/incident/{{.ID}}/separate" class="inline"><button title="Handle this issue by itself again">Separate</button></form></td>
+      </tr>{{end}}
+    </table></div>
+  </div>
+  {{end}}
 
   {{if .D.Resolutions}}
   <div class="panel">

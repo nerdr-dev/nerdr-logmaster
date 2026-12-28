@@ -1,0 +1,106 @@
+{{define "title"}}Analysis{{end}}
+{{define "content"}}
+<div class="heading"><h1>Analysis</h1></div>
+<p class="lead">Triage judges one issue at a time. An analysis looks at many together, over time: which have the same cause, which keep failing, and which may have been misjudged. It suggests, and you decide, unless you let a <a href="/settings#analysis_every">scheduled analysis</a> act on what it finds.</p>
+
+<div class="analysis">
+<div>
+{{with .D.A}}
+<div class="panel">
+  <h2>{{if eq .State "waiting"}}Analysis queued{{else if eq .State "running"}}Analyzing{{else if eq .State "failed"}}Analysis did not finish{{else}}Result{{end}}</h2>
+  <p class="hint">{{ts .At}}{{if .Scheduled}} · scheduled{{end}} · {{with index $.D.Names .SourceID}}{{.}}{{else}}deleted source{{end}} · last {{.Days}} days · {{$.D.In}}{{if .Errors}} · {{.Errors}} issues{{end}}{{if .Agent}} · {{.Agent}}{{end}}{{if .In}} · {{.In}} input and {{.Out}} output tokens{{end}}</p>
+  {{if or (eq .State "waiting") (eq .State "running")}}
+  <div class="working"><span class="pulse" aria-hidden="true"></span><div>{{if eq .State "running"}}Started {{ago .Started}}. This can take several minutes, depending on the model.{{else}}Starts in a few seconds.{{end}} The page refreshes by itself, and you can leave it.</div></div>
+  <form method="post" action="/analysis/{{.ID}}/stop" class="actions"><button>Stop</button></form>
+  {{else if eq .State "failed"}}<p class="lvl-plain bad">{{.Error}}</p>
+  {{else}}
+  <p class="summary">{{.Summary}}</p>
+  {{if .LeftOut}}<p class="hint">{{.LeftOut}} issues seen on fewer days were left out, since there is a limit to how many can be analyzed together. Choose one source, fewer lists, or a shorter period to include them.</p>{{end}}
+  {{end}}
+</div>
+{{range $n, $f := $.D.Findings}}
+<div class="panel finding">
+  <h2>{{.Title}}</h2>
+  <p><span class="chip {{if eq .Severity "high"}}bad{{else if eq .Severity "medium"}}warn{{end}}">{{.Severity}} severity</span> <span class="chip">{{.Label}}</span></p>
+  <p class="summary">{{.Reason}}</p>
+  {{if .Action}}<p class="summary"><b>Next step:</b> {{.Action}}</p>{{end}}
+  {{if .Combined}}<p class="summary"><b>Done automatically:</b> {{range $i, $id := .Combined}}{{if $i}}, {{end}}#{{$id}}{{end}} combined into <a href="/incident/{{.Into}}">#{{.Into}}</a>. Use Separate on that page to undo it.</p>{{end}}
+  {{if .Raised}}<p class="summary"><b>Done automatically:</b> {{range $i, $id := .Raised}}{{if $i}}, {{end}}<a href="/incident/{{$id}}">#{{$id}}</a>{{end}} moved to Needs review.</p>{{end}}
+  {{if .Lead}}<form method="post" action="/incidents/combine" data-form><input type="hidden" name="analysis" value="{{$.D.A.ID}}">{{end}}
+  <div class="scroll" tabindex="0"><table>
+    <tr>{{if .Lead}}<th>Combine</th><th>Into</th>{{end}}<th>Issue</th><th>Now in</th><th class="num">Total</th></tr>
+    {{range .Errors}}<tr class="row-{{.Level}}">
+      {{if $f.Lead}}<td><input type="hidden" name="gen" value="{{.ID}}:{{.Gen}}">{{if canjoin .State}}<input type="checkbox" name="id" value="{{.ID}}" checked aria-label="Combine issue {{.ID}}">{{end}}</td>
+      <td>{{if canlead .State}}<input type="radio" name="lead" value="{{.ID}}" {{if eq .ID $f.Lead}}checked{{end}} aria-label="Combine into issue {{.ID}}">{{end}}</td>{{end}}
+      <td><a href="/incident/{{.ID}}" class="headline">{{headline .Title (tidy .Template)}}</a><div class="sub">#{{.ID}} · {{.SourceName}}{{if .Service}} · {{.Service}}{{end}}{{if .Joined}} · +{{.Joined}} combined{{end}}</div></td>
+      <td>{{if .JoinedTo}}<a href="/incident/{{.JoinedTo}}">Combined into #{{.JoinedTo}}</a>{{else}}{{state .State}}{{end}}</td>
+      <td class="num">{{.Count}}</td>
+    </tr>{{end}}
+  </table></div>
+  {{if .Gone}}<p class="hint">{{.Gone}} of these issues have been deleted since.</p>{{end}}
+  {{if .Lead}}<div class="actions"><button class="primary">Combine selected</button></div>
+  <p class="hint">Combined issues are handled as one, and you can separate them again.</p></form>{{end}}
+</div>
+{{else}}{{if eq .State "done"}}<div class="empty">Nothing found that needs attention beyond the single issues.</div>{{end}}
+{{end}}
+{{else}}
+<div class="empty">No analyses yet.</div>
+{{end}}
+</div>
+
+<div>
+<div class="panel">
+  <h2>New analysis</h2>
+  {{if .D.Why}}<p class="lvl-plain bad">Cannot run: {{.D.Why}}.</p>{{end}}
+  <form method="post" action="/analysis" data-form>
+    <div class="row">
+      <div><label for="source">Source</label><select id="source" name="source">
+        <option value="0">All sources</option>
+        {{range .D.Sources}}<option value="{{.ID}}" {{if eq .ID $.D.Form.SourceID}}selected{{end}}>{{.Name}}</option>{{end}}
+      </select></div>
+      <div><label for="days">Period</label><select id="days" name="days">
+        {{range .D.Days}}<option value="{{.}}" {{if eq . $.D.Form.Days}}selected{{end}}>Last {{.}} days</option>{{end}}
+      </select></div>
+    </div>
+    <fieldset><legend>Lists</legend>
+      {{range .D.Lists}}<label class="check"><input type="checkbox" name="list" value="{{.Key}}" {{if hasany $.D.Form.Views .Key}}checked{{end}}> {{.Label}}</label>{{end}}
+    </fieldset>
+    <div class="actions"><button class="primary" {{if or .D.Why .D.Busy}}disabled{{end}}>Analyze</button></div>
+    <p class="hint">Runs with <b>{{.D.Agent}}</b>. <a href="/settings#analysis_agent">Choose agent and model</a>. Messages from the issues, with secrets removed, are sent to that agent.</p>
+  </form>
+</div>
+<div class="panel">
+  <h2>Scheduled analysis</h2>
+  {{with .D.Plan}}{{if .Every}}
+  <p>Runs {{if eq .Every 1}}every day{{else}}every {{.Every}} days{{end}} on {{$.D.PlanIn}}, last {{.Days}} days. Next: {{if $.D.Why}}when the agent can run{{else if $.D.PlanNext}}{{ts $.D.PlanNext}}{{else}}in a few seconds{{end}}.</p>
+  <p class="hint">{{if .Combine}}Combines waiting issues with the same cause.{{else}}Only suggests which issues to combine.{{end}} {{if .Raise}}Moves issues misjudged as not a code bug back to Needs review.{{end}}</p>
+  {{else}}<p>Off. It can run by itself every day, week or month, and combine related issues for you.</p>{{end}}{{end}}
+  <p><a href="/settings#analysis_every">{{if .D.Plan.Every}}Change the schedule{{else}}Set up a schedule{{end}}</a></p>
+</div>
+{{if .D.All}}
+<div class="panel">
+  <h2>Earlier analyses</h2>
+  <ul class="past">{{range .D.All}}<li><a href="/analysis?id={{.ID}}" {{if eq .ID $.D.A.ID}}aria-current="true"{{end}}>{{ts .At}}</a> <span class="hint">{{with index $.D.Names .SourceID}}{{.}}{{else}}deleted source{{end}}, {{.Days}} days: {{if eq .State "done"}}{{len .Findings}} findings{{else}}{{.State}}{{end}}</span></li>{{end}}</ul>
+</div>
+{{end}}
+</div>
+</div>
+
+<h2>Seen on the most days</h2>
+<p class="hint">Open issues seen on at least two of the last {{.D.Form.Days}} days (UTC), counted without an agent. Daily counts are kept for 90 days.</p>
+{{if .D.Trends}}
+<div class="scroll" tabindex="0"><table>
+<tr><th>Issue</th><th>In</th><th>By day</th><th class="num">Days seen</th><th class="num">In period</th></tr>
+{{range .D.Trends}}<tr class="row-{{.Level}}">
+  <td><a href="/incident/{{.ID}}" class="headline">{{headline .Title (index $.D.Says .ID)}}</a><div class="sub">#{{.ID}} · {{.SourceName}}{{if .Service}} · {{.Service}}{{end}}</div></td>
+  <td>{{state .State}}{{if .Regression}} <span class="chip bad">regression</span>{{end}}</td>
+  <td class="trend">{{sparkdays .Days}}</td>
+  <td class="num">{{.SeenDays}} / {{len .Days}}</td>
+  <td class="num">{{.InPeriod}}</td>
+</tr>{{end}}
+</table></div>
+{{else}}<div class="empty">No open issues have been seen on more than one day.</div>{{end}}
+{{if .D.Busy}}<script>
+setInterval(function () { if (!document.hidden) location.reload(); }, 5000);
+</script>{{end}}
+{{end}}
