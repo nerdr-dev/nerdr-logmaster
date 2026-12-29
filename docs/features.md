@@ -82,6 +82,8 @@ log lines, but the filter does not catch everything. Descriptions are not includ
 notifications or sent to an agent.
 
 You can move an issue between **Needs review** and **Needs manual action** on its page.
+An issue under **Fixed** that was not fixed in the code can be moved to **Handled
+manually** in the same way, with a description of what you did.
 
 ## Analysis
 

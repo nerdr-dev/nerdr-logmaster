@@ -311,6 +311,11 @@ func Open(path string) (*Store, error) {
 		`incidents ADD COLUMN raised INTEGER NOT NULL DEFAULT 0`,
 		`dispatches ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
 		`incidents ADD COLUMN similar_id INTEGER NOT NULL DEFAULT 0`,
+		// When an error that was called fixed, and then moved to those
+		// handled by hand, was fixed; 0 for one handled in the first place.
+		`resolutions ADD COLUMN fixed_at INTEGER NOT NULL DEFAULT 0`,
+		// The regression of one joined to another was before that was fixed.
+		`incidents ADD COLUMN settled INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.Exec(`ALTER TABLE ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
@@ -705,8 +710,9 @@ func (s *Store) RecordRead(src Source, occs []Occurrence, cursor *string, cooldo
 
 // regressed says whether an incident, or one it stands for, came back after
 // a fix. What those it stands for did before counts no more once it is
-// itself fixed: when it comes back, it is a regression of its own.
-const regressed = `(i.regression<>0 OR (i.state NOT IN ('` + StateMerged + `','` + StateWatching + `') AND EXISTS(SELECT 1 FROM incidents j WHERE j.joined_to=i.id AND j.regression<>0)))`
+// itself fixed: when it comes back, it is a regression of its own. Those
+// are settled when it is moved from there to those handled by hand.
+const regressed = `(i.regression<>0 OR (i.state NOT IN ('` + StateMerged + `','` + StateWatching + `') AND EXISTS(SELECT 1 FROM incidents j WHERE j.joined_to=i.id AND j.regression<>0 AND j.settled=0)))`
 
 const incidentCols = `i.id,i.source_id,coalesce(s.name,''),i.fingerprint,i.service,i.level,i.template,i.title,i.state,i.verdict,i.reason,
 	i.suggested_rule_id,i.rule_id,i.count,i.first_seen,i.last_seen,` + regressed + `,i.auto_would,i.merged_at,i.repo,i.triage_repo,i.triage_branch,i.dismissed_at,i.gen,i.similar_id,i.joined_to,
@@ -896,13 +902,15 @@ func seenAgain(tx *sql.Tx, id, sourceID int64, o Occurrence, cooldown time.Durat
 	}
 	// One handled by hand comes back as it was judged, with what
 	// was done about it before: there is nothing to judge anew. The
-	// time is looked at as for one put away, below.
+	// time is looked at as for one put away, below. One that was called
+	// fixed first may have been seen between that and the move, in lines
+	// not read until now: they bring it back as they would have then.
 	if state == StateHandled {
-		var handledAt int64
-		if err := tx.QueryRow(`SELECT coalesce(max(at),0) FROM resolutions WHERE incident_id=?`, id).Scan(&handledAt); err != nil {
+		var handledAt, fixedAt int64
+		if err := tx.QueryRow(`SELECT at,fixed_at FROM resolutions WHERE incident_id=? ORDER BY id DESC LIMIT 1`, id).Scan(&handledAt, &fixedAt); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if o.Last >= handledAt {
+		if o.Last >= handledAt || fixedAt != 0 && o.Last > fixedAt+int64(cooldown.Seconds()) {
 			back, ruleID := StateManual, matchRule(tx, sourceID, fingerprint)
 			if ruleID != 0 {
 				back = StateSuppressed
