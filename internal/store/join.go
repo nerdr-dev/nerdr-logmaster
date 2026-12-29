@@ -246,7 +246,7 @@ func (s *Store) Part(id int64) (lead int64, err error) {
 		if _, err := tx.Exec(`UPDATE incidents SET auto_would=0, held=1, gen=gen+1 WHERE id=?`, lead); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE incidents SET state=?, joined_state='', joined_to=0, rule_id=?, held=1, notified=1, apart=1, gen=gen+1 WHERE id=?`, back, rule, id); err != nil {
+		if _, err := tx.Exec(`UPDATE incidents SET state=?, joined_state='', joined_to=0, settled=0, rule_id=?, held=1, notified=1, apart=1, gen=gen+1 WHERE id=?`, back, rule, id); err != nil {
 			return err
 		}
 		return sumUp(tx, lead)

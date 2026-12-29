@@ -561,6 +561,28 @@ func TestCombinedRegressionIsKept(t *testing.T) {
 	if auto(1); b.get(a).Regression || !b.get(x).Regression {
 		t.Error("separated, the mark is not where it was")
 	}
+	// Fixed, then moved to those handled by hand: what the other did before
+	// the fix counts no more, but is the other's still when separated.
+	if err := b.st.Join(a, []int64{x}); err != nil || !b.get(a).Regression {
+		t.Fatal("not a regression again", err)
+	}
+	if err := b.st.Resolve(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.st.Handle(a, "n"); err != nil || b.get(a).Regression {
+		t.Fatal("handled, and a regression", err)
+	}
+	b.clock += 60
+	b.see("x", "error", 1)
+	if got := b.get(a); got.State != StateManual || got.Regression {
+		t.Errorf("back as %s, regression %v", got.State, got.Regression)
+	}
+	if _, err := b.st.Part(x); err != nil || !b.get(x).Regression {
+		t.Error("separated, the mark is lost", err)
+	}
+	if err := b.st.Join(a, []int64{x}); err != nil || !b.get(a).Regression {
+		t.Error("combined anew, the mark does not count", err)
+	}
 }
 
 func TestRaiseOnce(t *testing.T) {

@@ -106,6 +106,100 @@ func TestHandledByHandComesBackWithWhatWasDone(t *testing.T) {
 	}
 }
 
+// One called fixed that was handled by hand comes back as such, and not as
+// a regression; and auto mode does not take it from there.
+func TestFixedMovedToHandled(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clock := time.Now().Unix()
+	now = func() int64 { return clock }
+	defer func() { now = func() int64 { return time.Now().Unix() } }()
+	id, _ := st.SaveSource(Source{Name: "prod", Kind: "file", URL: "/nowhere", MinLevel: "error"})
+	src, _ := st.Source(id)
+	seen := func() Incident {
+		t.Helper()
+		if err := st.RecordPoll(src, []Occurrence{{Fingerprint: "f", Level: "error", Template: "disk full", Count: 1, First: clock, Last: clock}}, nil, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		inc, err := st.Incident(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inc
+	}
+	inc := seen()
+	if err := st.Triaged(inc.ID, inc.Gen, StateProposed, "code_bug", "Disk full", "r", "", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Handle(inc.ID, "x"); err != ErrState {
+		t.Fatalf("handled while it needs review: %v", err)
+	}
+	if err := st.Resolve(inc.ID); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := st.Incident(inc.ID)
+	if err := st.HandleSeen(inc.ID, old.Gen, "Cleared the disk"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.HandleSeen(inc.ID, old.Gen, "again"); err != ErrState {
+		t.Fatalf("handled twice from one page: %v", err)
+	}
+	clock += 2 * 3600 // past the rollout cooldown
+	if inc = seen(); inc.State != StateManual || inc.Regression {
+		t.Fatalf("back as %+v", inc)
+	}
+	if done, err := st.Resolutions(inc.ID); err != nil || len(done) != 1 || done[0].Note != "Cleared the disk" {
+		t.Fatalf("%+v, %v", done, err)
+	}
+	if err := st.SetState(inc.ID, StateProposed, StateManual); err != nil {
+		t.Fatal(err)
+	}
+	var held bool
+	if err := st.db.QueryRow(`SELECT held FROM incidents WHERE id=?`, inc.ID).Scan(&held); err != nil || !held {
+		t.Fatalf("left to auto mode: held %v, %v", held, err)
+	}
+}
+
+// Lines from between the fix and the move, read after it, bring it back;
+// those from before the fix, or while it was rolled out, do not.
+func TestFixedMovedToHandledReadLate(t *testing.T) {
+	b := newJoinBed(t)
+	id := b.see("a", "error", 1).ID
+	b.st.db.Exec(`UPDATE incidents SET state=?`, StateProposed)
+	fixed := b.clock + 100
+	b.clock = fixed
+	if err := b.st.Resolve(id); err != nil {
+		t.Fatal(err)
+	}
+	b.clock = fixed + 3*3600
+	if err := b.st.Handle(id, "Cleared the disk"); err != nil {
+		t.Fatal(err)
+	}
+	b.clock += 60
+	for _, c := range []struct {
+		at   int64
+		want string
+	}{{fixed - 50, StateHandled}, {fixed + 1800, StateHandled}, {fixed + 2*3600, StateManual}} {
+		if err := b.st.RecordPoll(b.src, []Occurrence{{Fingerprint: "a", Level: "error", Template: "broken a", Count: 1, First: c.at, Last: c.at}}, nil, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if got := b.get(id); got.State != c.want || got.Regression {
+			t.Errorf("a line from %d s after the fix: %s, regression %v", c.at-fixed, got.State, got.Regression)
+		}
+	}
+	// Handled anew, when it was once fixed counts no more.
+	if err := b.st.Handle(id, "Bought a larger one"); err != nil {
+		t.Fatal(err)
+	}
+	b.st.RecordPoll(b.src, []Occurrence{{Fingerprint: "a", Level: "error", Template: "broken a", Count: 1, First: b.clock - 30, Last: b.clock - 30}}, nil, time.Hour)
+	if got := b.get(id); got.State != StateHandled {
+		t.Errorf("an older line brought it back: %s", got.State)
+	}
+}
+
 // One who chose to hear of what needs review hears of what needs manual
 // action too: before version 5 the unsure ones were among those.
 func TestNoticesChosenBeforeManual(t *testing.T) {

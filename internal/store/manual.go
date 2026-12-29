@@ -18,6 +18,9 @@ type Resolution struct {
 
 // Handle marks an incident that waits for something to be done by hand as
 // done, and keeps what was done: it is shown when the error comes back.
+// One called fixed can be moved here too, when it was not the code that was
+// changed. That one is held: should it come back and be moved on to those
+// that need review, it is for a person to send, not for auto mode.
 func (s *Store) Handle(id int64, note string) error { return s.HandleSeen(id, GenAny, note) }
 
 // HandleSeen is Handle of an incident as a page showed it, at gen.
@@ -29,14 +32,26 @@ func (s *Store) HandleSeen(id, gen int64, note string) error {
 		} else if err != nil {
 			return err
 		}
-		r, err := tx.Exec(`UPDATE incidents SET state=?, auto_would=0, suggested_rule_id=0, gen=gen+1 WHERE id=? AND state=?`, StateHandled, id, StateManual)
+		var fixedAt int64 // 0 for one that was not called fixed
+		if err := tx.QueryRow(`SELECT CASE WHEN state=? THEN merged_at ELSE 0 END FROM incidents WHERE id=?`, StateMerged, id).Scan(&fixedAt); errors.Is(err, sql.ErrNoRows) {
+			return ErrState
+		} else if err != nil {
+			return err
+		}
+		r, err := tx.Exec(`UPDATE incidents SET state=?, auto_would=0, suggested_rule_id=0, held=CASE WHEN state=? THEN 1 ELSE held END, gen=gen+1 WHERE id=? AND state IN (?,?)`,
+			StateHandled, StateMerged, id, StateManual, StateMerged)
 		if err != nil {
 			return err
 		}
 		if n, _ := r.RowsAffected(); n == 0 {
 			return ErrState
 		}
-		_, err = tx.Exec(`INSERT INTO resolutions(incident_id,at,note) VALUES(?,?,?)`, id, now(), note)
+		if fixedAt != 0 {
+			if _, err := tx.Exec(`UPDATE incidents SET settled=1 WHERE joined_to=?`, id); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`INSERT INTO resolutions(incident_id,at,note,fixed_at) VALUES(?,?,?,?)`, id, now(), note, fixedAt)
 		return err
 	})
 }

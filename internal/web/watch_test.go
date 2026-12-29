@@ -59,6 +59,17 @@ func TestWatchedPages(t *testing.T) {
 	if !strings.Contains(get("/?view=fixed"), page) {
 		t.Error("not fixed")
 	}
+	// Fixed, but not in the code: moved to those handled by hand.
+	if body := get(page); !strings.Contains(body, "Move to Handled manually") || !strings.Contains(body, "What fixed it?") {
+		t.Error("the page of a fixed one does not offer to move it")
+	}
+	fixed, _ := st.Incident(incs[0].ID)
+	if loc := location(postForm(h, page+"/handled", url.Values{"gen": {strconv.FormatInt(fixed.Gen, 10)}, "note": {"Restarted it"}})); strings.Contains(loc, "err=") {
+		t.Fatal(loc)
+	}
+	if body := get("/?view=handled"); !strings.Contains(body, page) || !strings.Contains(body, "Restarted it") {
+		t.Error("not among those handled by hand")
+	}
 	if body := get("/settings"); !strings.Contains(body, `value="quiet" selected`) {
 		t.Error("watching is not what is chosen from the start")
 	}
