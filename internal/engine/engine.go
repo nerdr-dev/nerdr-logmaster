@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1348,6 +1349,10 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 	if err != nil {
 		return err
 	}
+	open, err := e.Store.OpenBeside(inc.ID)
+	if err != nil {
+		return err
+	}
 	in := triage.Input{Source: inc.SourceName, Service: inc.Service, Level: inc.Level, Template: inc.Template, Sample: sample, Context: before, Count: inc.Count,
 		Seen:  "first " + fmtTime(inc.FirstSeen) + ", last " + fmtTime(inc.LastSeen),
 		Rules: nearestRules(rules, inc.Template), Handled: nearestHandled(handled, inc.Template)}
@@ -1356,18 +1361,31 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 	// in, the agent chooses among those nerdr has.
 	src, srcErr := e.Store.Source(inc.SourceID)
 	reposOf := "" // the folder of the nerdr in.Repos are of
+	var known []string
+	knownNow := func() []string { return known }
 	choose := func() {
-		in.Repos, reposOf = nil, e.folderNow()
+		in.Repos, in.Open, reposOf = nil, nil, e.folderNow()
 		if srcErr != nil {
 			return
 		}
 		e.AwaitReceiver(ctx) // just started, or changed, nerdr is not reached yet
 		blank := inc
 		blank.TriageRepo = "" // what triage said before is no answer
-		known, said := e.reposNow(ctx)
-		if repos, _ := reposAmong(blank, src, func() []string { return known }); len(repos) == 0 && said && e.folderNow() == reposOf {
+		var said bool
+		known, said = e.reposNow(ctx)
+		repos, _ := reposAmong(blank, src, knownNow)
+		if len(repos) == 0 && said && e.folderNow() == reposOf {
 			in.Repos = known
 		}
+		// Those that are fixed elsewhere are not shown. Where the agent is
+		// to say the repo, that is looked at when it has.
+		var beside []store.Incident
+		for _, o := range open {
+			if len(in.Repos) > 0 || e.fixedTogether(blank, o, src, knownNow) {
+				beside = append(beside, o)
+			}
+		}
+		in.Open = nearestHandled(beside, inc.Template)
 	}
 	choose()
 	if srcErr == nil {
@@ -1439,7 +1457,43 @@ func (e *Engine) triageOne(ctx context.Context, inc store.Incident) error {
 	case res.Verdict == triage.Operational:
 		state = store.StateManual
 	}
+	// One with the same cause as an open issue is put under that one. The
+	// state is where it would go by itself: there it is when it is separated.
+	// One like an error handled by hand is to be seen by a person, and goes
+	// only under one that waits for something to be done by hand too. Both
+	// are read anew: the repos they are fixed in may have changed since.
+	if res.Same != 0 && res.RuleID == 0 {
+		lead, err := e.Store.Incident(res.Same)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		src, srcErr := e.Store.Source(inc.SourceID)
+		judged := inc
+		judged.TriageRepo = res.Repo
+		if err == nil && srcErr == nil && (like == 0 || lead.State == store.StateManual) && e.fixedTogether(judged, lead, src, knownNow) {
+			return e.Store.TriagedSame(inc.ID, inc.Gen, state, res.Verdict, res.Title, res.Reason, res.Repo, res.Branch, like, lead, src.Version)
+		}
+	}
 	return e.Store.TriagedLike(inc.ID, inc.Gen, state, res.Verdict, res.Title, res.Reason, res.Repo, res.Branch, res.RuleID, like)
+}
+
+// fixedTogether says whether inc is fixed in the same repos as lead: those
+// lead was sent to, when it was, else those it would be. Where one of them
+// has none, they are when they are of one service.
+func (e *Engine) fixedTogether(inc, lead store.Incident, src store.Source, known func() []string) bool {
+	a, _ := reposAmong(inc, src, known)
+	b, _ := reposAmong(lead, src, known)
+	if lead.State == store.StateSent {
+		ds, err := e.Store.Dispatches(lead.ID)
+		if err != nil || len(ds) == 0 {
+			return false
+		}
+		b, _ = SplitRepos(ds[len(ds)-1].Repo)
+	}
+	if len(a) == 0 || len(b) == 0 {
+		return inc.Service == lead.Service
+	}
+	return sameRepos(a, b)
 }
 
 // errNotRun is triageOne's when the agent may no longer be run on the error.
@@ -1545,7 +1599,7 @@ func sharedWith(template string) func(text string) int {
 }
 
 // nearestHandled picks, as nearestRules does, of the errors handled by
-// hand before. What people wrote of them stays here.
+// hand before, or of those that are open. What people wrote of them stays here.
 func nearestHandled(incs []store.Incident, template string) (out []triage.Handled) {
 	shared := sharedWith(template)
 	score := make(map[int64]int, len(incs))
@@ -1677,14 +1731,45 @@ const fromTriage = "triage agent"
 // which others may write. And none count when nerdr says it lacks one of
 // them: it would refuse the task.
 func (e *Engine) autoRepos(inc store.Incident, src store.Source) []string {
-	repos, from := e.ReposFor(inc, src)
-	if from == fromTriage && e.Store.Setting(KeyAutoGuessed, "0") != "1" {
+	repos, _ := e.ReposFor(inc, src)
+	if guessed, apart := e.combinedRepos(inc, src, e.knownRepos); apart || guessed && e.Store.Setting(KeyAutoGuessed, "0") != "1" {
 		return nil
 	}
 	if known, said := e.lastRepos(); said && missingRepo(repos, known) != "" {
 		return nil
 	}
 	return repos
+}
+
+// combinedRepos looks at the repos of inc and of the errors combined into
+// it, whose log text the task has too. guessed: only triage says that one of
+// them is fixed where it is, or nothing does. apart: one of them is fixed in
+// other repos than inc, as when the source's map was changed since.
+func (e *Engine) combinedRepos(inc store.Incident, src store.Source, known func() []string) (guessed, apart bool) {
+	repos, from := reposAmong(inc, src, known)
+	guessed = from == fromTriage
+	if inc.Joined == 0 {
+		return guessed, false
+	}
+	under, err := e.Store.JoinedTo(inc.ID)
+	if err != nil {
+		e.Log.Warn("the combined errors could not be read", "incident", inc.ID, "err", err)
+		return true, true
+	}
+	for _, u := range under {
+		theirs, from := reposAmong(u, src, known)
+		guessed = guessed || len(theirs) == 0 || from == fromTriage
+		apart = apart || len(theirs) > 0 && !sameRepos(repos, theirs)
+	}
+	return guessed, apart
+}
+
+// sameRepos says whether a and b name the same repos, in any order.
+func sameRepos(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }
 
 // ReposFor is ReposFor with two more places to find a repo, when nothing
@@ -1966,10 +2051,13 @@ func (e *Engine) approveIn(incidentID, gen int64, actor, task, asked, branch str
 	known, said := e.reposNow(context.Background())
 	guessed := false
 	if len(repos) == 0 {
-		var from string
-		repos, from = reposAmong(inc, src, func() []string { return known })
-		if guessed = auto != nil && from == fromTriage; guessed && e.Store.Setting(KeyAutoGuessed, "0") != "1" {
-			repos = nil
+		now := func() []string { return known }
+		repos, _ = reposAmong(inc, src, now)
+		if auto != nil {
+			var apart bool
+			if guessed, apart = e.combinedRepos(inc, src, now); apart || guessed && e.Store.Setting(KeyAutoGuessed, "0") != "1" {
+				repos = nil
+			}
 		}
 	}
 	// All of them are to be there, whoever named them: nerdr would only
@@ -2882,8 +2970,10 @@ func (e *Engine) AutoWhy(inc store.Incident, src store.Source) (mode string, why
 		say("no target repo configured")
 	} else if known, said := e.lastRepos(); said && missingRepo(repos, known) != "" {
 		say("nerdr has no repo named %s", missingRepo(repos, known))
+	} else if _, apart := e.combinedRepos(inc, src, e.knownRepos); apart {
+		say("an issue combined into it is fixed in another repo than %s (separate it, or approve this one yourself)", strings.Join(repos, ", "))
 	} else if len(e.autoRepos(inc, src)) == 0 {
-		say("target repo %s was chosen by the triage agent (map the service to a repo on the source, or let auto mode use such repos in Settings)", repos[0])
+		say("target repo %s was chosen by the triage agent, for this issue or one combined into it (map the service to a repo on the source, or let auto mode use such repos in Settings)", repos[0])
 	}
 	// The two limits, counted as auto mode counts them when it approves:
 	// every error approved and not yet done, and every approval of the

@@ -82,7 +82,11 @@ const handledBefore = `i.state IN (?,?) AND EXISTS (SELECT 1 FROM resolutions r 
 // hand and that are not taken for anything else since, the latest first:
 // those a new error may be the same as. except is not among them.
 func (s *Store) HandledBefore(sourceID, except int64) ([]Incident, error) {
-	rows, err := s.db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE i.source_id=? AND i.id<>? AND `+handledBefore+` ORDER BY i.id DESC`, sourceID, except, StateHandled, StateManual)
+	return s.incidentsWhere(`i.source_id=? AND i.id<>? AND `+handledBefore+` ORDER BY i.id DESC`, sourceID, except, StateHandled, StateManual)
+}
+
+func (s *Store) incidentsWhere(where string, args ...any) ([]Incident, error) {
+	rows, err := s.db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}

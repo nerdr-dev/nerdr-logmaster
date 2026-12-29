@@ -438,3 +438,31 @@ func TestLikeOneHandledByHand(t *testing.T) {
 		t.Error("the example is no valid answer")
 	}
 }
+
+func TestSameAsOneOpen(t *testing.T) {
+	answer := func(same string) string {
+		return `{"verdict":"code_bug","needs_action":false,"matching_rule_id":0,"title":"t","branch":"b","reason":"r"` + same + `}`
+	}
+	if text := prompt(input, "m") + form(input, false); strings.Contains(text, "matching_open_id") {
+		t.Error("asked with none to name")
+	}
+	if r := judgement(answer(`,"matching_open_id":4`), input); !r.Invalid {
+		t.Error("a field not asked for was taken")
+	}
+	in := input
+	in.Open = []Handled{{ID: 4, Title: "Registry returns 410", Reason: "not handled", Template: "got 410"}}
+	p := prompt(in, "m")
+	if at := strings.Index(p, "Registry returns 410"); at < strings.Index(p, "=== LOG DATA m") {
+		t.Errorf("the open issue does not stand with the log data: %s", p)
+	}
+	for same, want := range map[string]int64{``: 0, `,"matching_open_id":0`: 0, `,"matching_open_id":4`: 4, `,"matching_open_id":9`: 0} {
+		if r := judgement(answer(same), in); r.Invalid || r.Same != want {
+			t.Errorf("%s: %+v", same, r)
+		}
+	}
+	in.Handled = in.Open // both fields at once
+	text := form(in, false)
+	if r := judgement(text[strings.LastIndex(text, "\n{")+1:], in); r.Invalid {
+		t.Error("the example is no valid answer")
+	}
+}

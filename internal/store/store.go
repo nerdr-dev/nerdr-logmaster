@@ -1007,15 +1007,29 @@ func (s *Store) Triaged(id, gen int64, state, verdict, title, reason, repo, bran
 // handled by hand before; 0 for none. Such a one is held: moved on to
 // those that need review it is for a person to send, whatever its verdict.
 func (s *Store) TriagedLike(id, gen int64, state, verdict, title, reason, repo, branch string, suggestedRule, similar int64) error {
+	_, err := triaged(s.db, id, gen, state, verdict, title, reason, repo, branch, suggestedRule, similar)
+	return err
+}
+
+type execer interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+// triaged writes a judgement, and says whether it was: see TriagedLike.
+func triaged(x execer, id, gen int64, state, verdict, title, reason, repo, branch string, suggestedRule, similar int64) (bool, error) {
 	// A rule deleted, or run out, while the agent judged is not written
 	// back: the error then stays new, and is judged again without it. So
 	// with one handled by hand that is taken for something else meanwhile.
-	_, err := s.db.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, triage_repo=?, triage_branch=?, suggested_rule_id=?, similar_id=?, notified=0, held=(?<>0) WHERE id=? AND state=? AND gen=?
+	r, err := x.Exec(`UPDATE incidents SET state=?, verdict=?, title=?, reason=?, triage_repo=?, triage_branch=?, suggested_rule_id=?, similar_id=?, notified=0, held=(?<>0) WHERE id=? AND state=? AND gen=?
 		AND (?=0 OR EXISTS(SELECT 1 FROM rules WHERE id=? AND (expires_at=0 OR expires_at>?)))
 		AND (?=0 OR EXISTS(SELECT 1 FROM incidents i WHERE i.id=? AND i.source_id=incidents.source_id AND `+handledBefore+`))`,
 		state, verdict, title, reason, repo, branch, suggestedRule, similar, similar, id, StateNew, gen, suggestedRule, suggestedRule, now(),
 		similar, similar, StateHandled, StateManual)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n > 0, err
 }
 
 // SetState moves an incident from one of the states in from. Back to

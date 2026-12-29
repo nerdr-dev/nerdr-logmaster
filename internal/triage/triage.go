@@ -93,6 +93,9 @@ type Input struct {
 	// Handled are errors handled by hand before that this may be the same
 	// as; with none, it is not asked.
 	Handled []Handled
+	// Open are the open issues of the same source that this may be another
+	// form of, described as those handled are; with none, it is not asked.
+	Open []Handled
 	// Guide is what the user has written on how to judge the logs, "" for
 	// nothing. It is the user's own word, not text of the logs.
 	Guide string
@@ -109,6 +112,7 @@ type Result struct {
 	Reason  string
 	RuleID  int64  // the rule that covers it, or 0
 	Like    int64  // the one of Input.Handled it is the same as, or 0
+	Same    int64  // the one of Input.Open it has the same cause as, or 0
 	Repo    string // the one of Input.Repos it is to be fixed in, or ""
 	Passes  bool   // an operational error that is over by itself: nobody has to do anything
 	Branch  string // what the agent would call the branch of the fix, as it wrote it, or ""
@@ -158,6 +162,9 @@ func fields(in Input) []string {
 	if len(in.Handled) > 0 {
 		f = append(f, "matching_handled_id")
 	}
+	if len(in.Open) > 0 {
+		f = append(f, "matching_open_id")
+	}
 	if len(in.Repos) > 0 {
 		f = append(f, "repo")
 	}
@@ -176,6 +183,9 @@ func schema(in Input) map[string]any {
 	}
 	if len(in.Handled) > 0 {
 		props["matching_handled_id"] = map[string]any{"type": "integer"}
+	}
+	if len(in.Open) > 0 {
+		props["matching_open_id"] = map[string]any{"type": "integer"}
 	}
 	if len(in.Repos) > 0 {
 		props["repo"] = map[string]any{"type": "string", "enum": append([]string{""}, in.Repos...)}
@@ -202,6 +212,9 @@ func prompt(in Input, mark string) string {
 	if len(in.Handled) > 0 {
 		b.WriteString("Also give the field matching_handled_id: people have handled some errors by hand before, and those are listed in the log data. Give the id of the one that is this same underlying problem, so that what was done by hand then would most likely be what this one needs too, even if the wording, IDs or names differ; 0 when none is. Not one that merely looks alike. When in doubt, 0. The verdict is judged as if they were not there.\n\n")
 	}
+	if len(in.Open) > 0 {
+		b.WriteString("Also give the field matching_open_id: the issues that are open now are listed in the log data. Give the id of the one that has the same cause as this error, so that the one fix or action would end both; 0 when none has. The two are then combined into one issue. The same failure in the same place is the same cause, also when the wording, the values, the caller or the length of the stack trace differ, or when one event was logged twice. Different failures logged under the same general message, or in the same place, are not. When in doubt, 0. When you give one, say in the reason why it is the same. The verdict is judged as if they were not there.\n\n")
+	}
 	fmt.Fprintf(&b, "The log data stands between the two lines marked LOG DATA %s.\n\nSeen: %d times%s\nLevel: %s\n\n=== LOG DATA %s ===\n", mark, in.Count, seen, oneLine(in.Level), mark)
 	fmt.Fprintf(&b, "Source: %s\nService: %s\n\nDo-not-fix rules:\n", oneLine(in.Source), oneLine(in.Service))
 	if len(in.Rules) == 0 {
@@ -217,6 +230,12 @@ func prompt(in Input, mark string) string {
 		b.WriteString("\nErrors handled by hand before:\n")
 		for _, h := range in.Handled {
 			fmt.Fprintf(&b, "- id %d: %s\n  what triage said: %s\n  message: %s\n", h.ID, oneLine(h.Title), oneLine(h.Reason), oneLine(h.Template))
+		}
+	}
+	if len(in.Open) > 0 {
+		b.WriteString("\nOpen issues:\n")
+		for _, o := range in.Open {
+			fmt.Fprintf(&b, "- id %d: %s\n  what triage said: %s\n  message: %s\n", o.ID, oneLine(o.Title), oneLine(o.Reason), oneLine(o.Template))
 		}
 	}
 	fmt.Fprintf(&b, "\nThe error to judge:\nNormalized message: %s\n", in.Template)
@@ -279,6 +298,14 @@ func form(in Input, told bool) string {
 		}
 		fmt.Fprintf(&b, "- \"matching_handled_id\": a number without quotation marks: 0 when none of the errors handled by hand is the same, else one of %s.\n", strings.Join(ids, ", "))
 		like = `,"matching_handled_id":0`
+	}
+	if len(in.Open) > 0 {
+		ids := make([]string, len(in.Open))
+		for i, o := range in.Open {
+			ids[i] = strconv.FormatInt(o.ID, 10)
+		}
+		fmt.Fprintf(&b, "- \"matching_open_id\": a number without quotation marks: 0 when none of the open issues has the same cause, else one of %s.\n", strings.Join(ids, ", "))
+		like += `,"matching_open_id":0`
 	}
 	if len(in.Repos) > 0 {
 		b.WriteString("- \"repo\": a string: one of the repositories listed above, spelled as there, or \"\" when the log does not show which.\n")
@@ -492,6 +519,7 @@ func judgement(text string, in Input) Result {
 		Branch  *string `json:"branch"`
 		Reason  *string `json:"reason"`
 		Like    *int64  `json:"matching_handled_id"`
+		Same    *int64  `json:"matching_open_id"`
 		Repo    *string `json:"repo"`
 	}
 	bad := func(why string) Result {
@@ -545,6 +573,9 @@ func judgement(text string, in Input) Result {
 	}
 	if out.Like != nil && slices.ContainsFunc(in.Handled, func(h Handled) bool { return h.ID == *out.Like }) {
 		res.Like = *out.Like
+	}
+	if out.Same != nil && slices.ContainsFunc(in.Open, func(o Handled) bool { return o.ID == *out.Same }) {
+		res.Same = *out.Same
 	}
 	res.Passes = res.Verdict == Operational && out.Needs != nil && !*out.Needs
 	if out.Branch != nil {
@@ -681,8 +712,8 @@ func wholeAnswer(msg string) string {
 }
 
 // exactFields says whether text starts with a JSON object whose fields
-// are those of names, each once; only branch, needs_action and
-// matching_handled_id may be left out.
+// are those of names, each once; only branch, needs_action,
+// matching_handled_id and matching_open_id may be left out.
 func exactFields(text string, names ...string) bool {
 	dec := json.NewDecoder(strings.NewReader(text))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
@@ -701,7 +732,7 @@ func exactFields(text string, names ...string) bool {
 		}
 	}
 	want := len(names)
-	for _, name := range []string{"branch", "needs_action", "matching_handled_id"} {
+	for _, name := range []string{"branch", "needs_action", "matching_handled_id", "matching_open_id"} {
 		if slices.Contains(names, name) && !seen[name] {
 			want--
 		}
