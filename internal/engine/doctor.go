@@ -183,6 +183,13 @@ func (e *Engine) Doctor(ctx context.Context, nerdrBin string, sandbox []string) 
 			add("analysis agent allowed", false, "%v", err)
 		}
 	}
+	// So with the closer look.
+	if other := e.Store.Setting(KeyDigAgent, ""); e.Digger != nil && other != "" {
+		have("dig deeper agent ("+other+")", other)
+		if _, _, err := e.DigAgent(); err != nil {
+			add("dig deeper agent allowed", false, "%v", err)
+		}
+	}
 	// The sources.
 	sources, err := e.Store.Sources()
 	if err != nil {

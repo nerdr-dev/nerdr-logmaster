@@ -144,6 +144,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /analysis", s.analysisPage)
 	mux.HandleFunc("POST /analysis", s.analysisStart)
 	mux.HandleFunc("POST /analysis/{id}/stop", s.analysisStop)
+	mux.HandleFunc("POST /analysis/{id}/findings/{n}/dig", s.findingDig)
+	mux.HandleFunc("POST /analysis/{id}/findings/{n}/send", s.findingSend)
+	mux.HandleFunc("POST /digs/{id}/stop", s.digStop)
 	mux.HandleFunc("GET /logs", s.logs)
 	mux.HandleFunc("GET /triage", s.triagePage)
 	mux.HandleFunc("GET /rules", s.rules)
@@ -388,7 +391,8 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, inc.ID)
 		}
 	}
-	d["Dispatch"] = s.Store.LatestDispatches(ids)
+	latest := s.Store.LatestDispatches(ids)
+	d["Dispatch"], d["From"] = latest, s.origins(slices.Collect(maps.Values(latest)))
 	ids = nil
 	if view.Key == "manual" || view.Key == "handled" { // what was done about it last
 		for _, inc := range incs {
@@ -403,6 +407,18 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	said := messages(incs, kept)
 	d["Says"] = said
 	d["Highlight"], d["Hits"] = s.highlights(incs, kept, said)
+	// An error can be looked into from the list, and which were is seen in it.
+	digs, err := s.Store.Digs()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	dug := map[int64]store.Dug{}
+	for _, inc := range incs {
+		dug[inc.ID] = store.DigFor(digs, inc.ID)
+	}
+	_, _, why := s.Engine.DigAgent()
+	d["Digs"], d["CanDig"] = dug, why == nil
 	s.render(w, r, "incidents", "errors", d)
 }
 
@@ -535,7 +551,7 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 	src, _ := s.Store.Source(inc.SourceID)
 	samples, _ := s.Store.Samples(inc.ID)
 	dispatches, _ := s.Store.Dispatches(inc.ID)
-	d := map[string]any{"I": inc, "Src": src, "Samples": samples, "Dispatches": dispatches, "Hours": s.Store.Hours(inc.ID, 48),
+	d := map[string]any{"I": inc, "Src": src, "Samples": samples, "Dispatches": dispatches, "From": s.origins(dispatches), "Hours": s.Store.Hours(inc.ID, 48),
 		"To": s.Engine.ReceiverName()}
 	if d["At"], err = s.placeOf(inc, r.URL.Query()); err != nil {
 		http.Error(w, err.Error(), 500)
@@ -593,6 +609,13 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 			d["Rule"] = rule
 		}
 	}
+	digs, err := s.Store.Digs()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	dig := s.digViewOf(store.DigFor(digs, inc.ID))
+	d["Dig"], d["DigFrom"] = dig, s.originOf(dig.Done.AnalysisID, dig.Done.Finding)
 	s.render(w, r, "incident", "errors", d)
 }
 
@@ -672,6 +695,9 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 			s.Store.ClearTriageWait(n) // asked for by a person: not behind an earlier failure
 		}
 		msg = "Queued for retriage."
+	case "dig":
+		err = s.Engine.DigIssue(n)
+		msg = "Digging deeper. The result is shown on this page."
 	case "promote":
 		err = s.Store.SetState(n, store.StateProposed, store.StateOther, store.StateManual)
 		msg = "Moved to Needs review."
@@ -1166,7 +1192,7 @@ func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
 // ---- settings ----
 
 var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview, engine.KeyAutoMode,
-	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyAnalysisAgent, engine.KeyAnalysisModel, engine.KeyAnalysisEvery, engine.KeyAnalysisDays, engine.KeyAnalysisLists, engine.KeyAnalysisCombine, engine.KeyAnalysisRaise, engine.KeyFixedWhen, engine.KeyCooldownHours,
+	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyAnalysisAgent, engine.KeyAnalysisModel, engine.KeyDigAgent, engine.KeyDigModel, engine.KeyAnalysisEvery, engine.KeyAnalysisDays, engine.KeyAnalysisLists, engine.KeyAnalysisCombine, engine.KeyAnalysisRaise, engine.KeyFixedWhen, engine.KeyCooldownHours,
 	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyAutoGuessed, engine.KeyHighlight, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
 
 var settingDefaults = map[string]string{
@@ -1333,7 +1359,7 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 			if err := triage.Permitted(v, s.Engine.AllowTriageAgents); err != nil && v != s.Store.Setting(k, triage.DefaultAgent) {
 				return nil, at(k, err)
 			}
-		case engine.KeyAnalysisAgent: // "": as triage
+		case engine.KeyAnalysisAgent, engine.KeyDigAgent: // "": as triage, or as the analysis
 			if v != "" && !slices.Contains(triage.Agents, v) {
 				v = ""
 			}

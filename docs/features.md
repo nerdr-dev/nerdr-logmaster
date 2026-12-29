@@ -114,6 +114,17 @@ off in **Settings**.
 The page also lists the open issues seen on the most days, without using an agent.
 Daily counts are kept for 90 days.
 
+### Acting on a finding
+
+- **Dig deeper** has an agent [look closely](#dig-deeper) at the issues of the finding.
+- **Send to nerdr for investigation** creates a task with the finding, its issues (the
+  main one and up to five others with samples), and the latest closer look at that finding. The agent in nerdr is told to check in the code
+  whether the finding holds before it changes anything. For issues with the same cause,
+  the ones you select are combined first. Otherwise the task follows one issue, and the
+  others are only mentioned in it. From then on it works as any other fix task,
+  marked **From analysis** in the issue list with a link back to the finding.
+- **Combine selected** combines issues with the same cause without sending them.
+
 ### Scheduled analysis
 
 Under **Settings**, an analysis can run by itself every day, every week, or every 30
@@ -130,6 +141,22 @@ and only suggests unless you turn on one or both of these:
 
 The **Analysis** page shows when it runs next and what each run changed. An issue is
 included only if it was seen during the period.
+
+## Dig deeper
+
+**Dig deeper** has an agent look closely at one issue, or at all the issues of a finding,
+with full samples and the lines logged before them. You find it under each issue in the
+list, on an issue's page, and at each finding under **Analysis**. The result gives the
+likely cause, the evidence, a next step, and how sure the agent is.
+
+It changes nothing by itself, and it reads the logs only, not your code: send the issue
+or finding to nerdr for that. The result is included in the fix task.
+
+Choose **Agent for Dig deeper** and **Model for Dig deeper** under **Settings**. By default
+it uses the agent and model for analysis. One closer look runs at a time, the rest wait,
+and you can stop them. They do not count towards the daily triage limit. The last 200 are
+kept, and those of a deleted issue are deleted with it. A closer look at a finding covers up to
+20 issues; the page says when some were left out.
 
 ## Combining issues
 

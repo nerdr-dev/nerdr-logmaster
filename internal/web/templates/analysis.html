@@ -3,6 +3,7 @@
 <div class="heading"><h1>Analysis</h1></div>
 <p class="lead">Triage judges one issue at a time. An analysis looks at many together, over time: which have the same cause, which keep failing, and which may have been misjudged. It suggests, and you decide, unless you let a <a href="/settings#analysis_every">scheduled analysis</a> act on what it finds.</p>
 
+{{with .D.To}}<datalist id="known-repos"{{if .Said}} data-said{{end}}>{{range .Known}}<option value="{{.}}"></option>{{end}}</datalist>{{end}}
 <div class="analysis">
 <div>
 {{with .D.A}}
@@ -19,27 +20,49 @@
   {{end}}
 </div>
 {{range $n, $f := $.D.Findings}}
-<div class="panel finding">
+<div class="panel finding" id="finding-{{$n}}">
   <h2>{{.Title}}</h2>
   <p><span class="chip {{if eq .Severity "high"}}bad{{else if eq .Severity "medium"}}warn{{end}}">{{.Severity}} severity</span> <span class="chip">{{.Label}}</span></p>
   <p class="summary">{{.Reason}}</p>
   {{if .Action}}<p class="summary"><b>Next step:</b> {{.Action}}</p>{{end}}
   {{if .Combined}}<p class="summary"><b>Done automatically:</b> {{range $i, $id := .Combined}}{{if $i}}, {{end}}#{{$id}}{{end}} combined into <a href="/incident/{{.Into}}">#{{.Into}}</a>. Use Separate on that page to undo it.</p>{{end}}
   {{if .Raised}}<p class="summary"><b>Done automatically:</b> {{range $i, $id := .Raised}}{{if $i}}, {{end}}<a href="/incident/{{$id}}">#{{$id}}</a>{{end}} moved to Needs review.</p>{{end}}
-  {{if .Lead}}<form method="post" action="/incidents/combine" data-form><input type="hidden" name="analysis" value="{{$.D.A.ID}}">{{end}}
+  <div class="dug">
+    {{if .Dig.Done.ID}}<h3>Closer look</h3>{{end}}
+    {{template "dug" .Dig}}
+    {{if and .Dig.Done.ID .LeftOut}}<p class="hint">{{.LeftOut}} of the issues below were not looked at: there is a limit to how many can be looked at together. Dig deeper into them on their own pages.</p>{{end}}
+    {{if not .Dig.Active}}{{if .Errors}}<form method="post" action="/analysis/{{$.D.A.ID}}/findings/{{$n}}/dig" class="actions"><button {{if .Dig.Why}}disabled title="Cannot run: {{.Dig.Why}}"{{else}}title="Have {{.Dig.Agent}} look closely at these issues, with their full samples"{{end}}>{{if .Dig.Done.ID}}Dig deeper again{{else}}Dig deeper{{end}}</button></form>{{end}}{{end}}
+  </div>
+  {{if or .Lead .Send}}<form method="post" action="{{if .Lead}}/incidents/combine{{else}}/analysis/{{$.D.A.ID}}/findings/{{$n}}/send{{end}}" data-form><input type="hidden" name="analysis" value="{{$.D.A.ID}}">{{end}}
   <div class="scroll" tabindex="0"><table>
-    <tr>{{if .Lead}}<th>Combine</th><th>Into</th>{{end}}<th>Issue</th><th>Now in</th><th class="num">Total</th></tr>
+    <tr>{{if .Lead}}<th>Combine</th><th>Into</th>{{else if .Choose}}<th>Send as</th>{{end}}<th>Issue</th><th>Now in</th><th class="num">Total</th></tr>
     {{range .Errors}}<tr class="row-{{.Level}}">
-      {{if $f.Lead}}<td><input type="hidden" name="gen" value="{{.ID}}:{{.Gen}}">{{if canjoin .State}}<input type="checkbox" name="id" value="{{.ID}}" checked aria-label="Combine issue {{.ID}}">{{end}}</td>
-      <td>{{if canlead .State}}<input type="radio" name="lead" value="{{.ID}}" {{if eq .ID $f.Lead}}checked{{end}} aria-label="Combine into issue {{.ID}}">{{end}}</td>{{end}}
-      <td><a href="/incident/{{.ID}}" class="headline">{{headline .Title (tidy .Template)}}</a><div class="sub">#{{.ID}} · {{.SourceName}}{{if .Service}} · {{.Service}}{{end}}{{if .Joined}} · +{{.Joined}} combined{{end}}</div></td>
+      {{if $f.Lead}}<td>{{if canjoin .State}}<input type="checkbox" name="id" value="{{.ID}}" checked aria-label="Combine issue {{.ID}}">{{end}}</td>
+      <td>{{if canlead .State}}<input type="radio" name="lead" value="{{.ID}}" {{if eq .ID $f.Lead}}checked{{end}} {{if canjoin .State}}data-lead-repos="{{index $f.Repos .ID}}"{{end}} aria-label="Combine into issue {{.ID}}">{{end}}</td>
+      {{else if $f.Choose}}<td>{{if canjoin .State}}<input type="radio" name="lead" value="{{.ID}}" {{if eq .ID $f.Send}}checked{{end}} data-lead-repos="{{index $f.Repos .ID}}" aria-label="Send as issue {{.ID}}">{{end}}</td>{{end}}
+      <td>{{if or $f.Lead $f.Send}}<input type="hidden" name="gen" value="{{.ID}}:{{.Gen}}">{{end}}<a href="/incident/{{.ID}}" class="headline">{{headline .Title (tidy .Template)}}</a><div class="sub">#{{.ID}} · {{.SourceName}}{{if .Service}} · {{.Service}}{{end}}{{if .Joined}} · +{{.Joined}} combined{{end}}</div></td>
       <td>{{if .JoinedTo}}<a href="/incident/{{.JoinedTo}}">Combined into #{{.JoinedTo}}</a>{{else}}{{state .State}}{{end}}</td>
       <td class="num">{{.Count}}</td>
     </tr>{{end}}
   </table></div>
   {{if .Gone}}<p class="hint">{{.Gone}} of these issues have been deleted since.</p>{{end}}
   {{if .Lead}}<div class="actions"><button class="primary">Combine selected</button></div>
-  <p class="hint">Combined issues are handled as one, and you can separate them again.</p></form>{{end}}
+  <p class="hint">Combined issues are handled as one, and you can separate them again.</p>{{end}}
+  {{if .Send}}
+  {{if not $.D.To.CanSend}}<p class="hint">To send findings to nerdr, <a href="/settings#receiver">configure a task receiver in Settings</a>.</p>
+  {{else}}
+  {{if and (not .Lead) (not .Choose)}}<input type="hidden" name="lead" value="{{.Send}}">{{end}}
+  <input type="hidden" name="folder" value="{{$.D.To.Folder}}">
+  <input type="hidden" name="repos_of" value="{{.Send}}">
+  {{if .Lead}}<p class="hint" data-under-way {{if eq .Lead .Send}}hidden{{end}}>The issue selected under Into is already being handled. To send this finding, select one that still needs a decision.</p>{{end}}
+  <details class="send" {{if and .Lead (ne .Lead .Send)}}hidden{{end}}><summary>Send to {{$.D.To.To}} for investigation…</summary>
+    <label for="repos-{{$n}}">Repos</label>
+    <input type="text" id="repos-{{$n}}" name="repos" data-repos value="{{index .Repos .Send}}" placeholder="api, shared" onkeydown="if (event.key === 'Enter') event.preventDefault()">
+    <p class="hint">An agent there gets the finding, all the issues, samples from the main one and up to {{$.D.Samples}} others, and what digging deeper found, and looks into it in the code. {{if .Lead}}The selected issues are combined, and followed as the one they are combined into.{{else if .Choose}}It is followed as the issue you choose above; the others stay where they are.{{else}}It is followed as issue #{{.Send}}.{{end}} To edit the instructions first, approve the issue on its own page instead.</p>
+    <div class="actions"><button class="primary" formaction="/analysis/{{$.D.A.ID}}/findings/{{$n}}/send">Send to {{$.D.To.To}}</button></div>
+  </details>
+  {{end}}{{end}}
+  {{if or .Lead .Send}}</form>{{end}}
 </div>
 {{else}}{{if eq .State "done"}}<div class="empty">Nothing found that needs attention beyond the single issues.</div>{{end}}
 {{end}}
@@ -100,7 +123,5 @@
 </tr>{{end}}
 </table></div>
 {{else}}<div class="empty">No open issues have been seen on more than one day.</div>{{end}}
-{{if .D.Busy}}<script>
-setInterval(function () { if (!document.hidden) location.reload(); }, 5000);
-</script>{{end}}
+{{if or .D.Busy .D.Digging}}{{template "refresh"}}{{end}}
 {{end}}

@@ -94,7 +94,10 @@ time. In shadow mode, it only shows what it would have sent.
 
 An analysis looks at many issues together and suggests which have the same cause, which
 keep failing, and which may have been misjudged. You can combine issues with the same
-cause into one. It can use its own, larger model, and run by itself on a schedule.
+cause into one, or send a finding to nerdr to be investigated. It can use its own, larger
+model, and run by itself on a schedule.
+
+**Dig deeper** has an agent of your choice look closely at a single issue or a finding.
 
 ### Search the logs
 
@@ -134,7 +137,7 @@ control what gets merged.
 Log excerpts leave logmaster in two ways: triage and analysis send them to their
 agent's provider, and each fix task includes them, so the agent that makes the fix may
 send them to its provider. If your logs must not leave your network, start logmaster
-with `-no-triage`, which turns off both triage and analysis, and control what receives
+with `-no-triage`, which turns off triage, analysis, and **Dig deeper**, and control what receives
 and handles the fix tasks.
 
 Read [Security](docs/security.md) before using logmaster on logs that matter. To

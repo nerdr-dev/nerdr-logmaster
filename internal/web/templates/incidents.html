@@ -58,6 +58,8 @@
 </form>
 {{end}}
 {{if .D.Incidents}}
+{{/* A form of its own for the buttons in the rows: one inside the other cannot be. */}}
+{{if .D.CanDig}}<form method="post" id="dig"></form>{{end}}
 {{if .D.Bulk}}<form method="post" action="/incidents/bulk" data-form><input type="hidden" name="here" value="{{.D.Here}}">{{end}}
 <table>
 <tr>{{if .D.Bulk}}<th class="tick"><input type="checkbox" aria-label="Select all" onclick="for (const b of this.form.querySelectorAll('input[name=id]')) b.checked = this.checked"></th>{{end}}<th>Last seen</th><th>Issue</th><th>Source</th><th>Triage</th><th class="num" title="Current hour plus the previous 23 hours">Last 24h</th><th class="num">Total</th></tr>
@@ -74,10 +76,12 @@
     {{if .SuggestedRuleID}}<span class="chip warn">matches rejected issue</span>{{end}}
     {{if and .SimilarID (eq $.D.View "manual")}}<span class="chip warn">similar to #{{.SimilarID}}, handled before</span>{{end}}
     {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
-    {{with index $.D.Dispatch .ID}}{{if .PRURL}}<a class="chip" href="{{.PRURL}}">PR{{if .PRState}}: {{.PRState}}{{end}}</a>{{end}}{{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}{{if and .AgentState (eq .State "open")}}<span class="chip">agent: {{.AgentState}}</span>{{end}}{{if eq .State "no_fix"}}<div class="sub done">Finding: {{.Status}}</div>{{end}}{{end}}
+    {{with index $.D.Dispatch .ID}}{{if .AnalysisID}}{{template "origin" index $.D.From .ID}}{{end}}{{if .PRURL}}<a class="chip" href="{{.PRURL}}">PR{{if .PRState}}: {{.PRState}}{{end}}</a>{{end}}{{if .CI}}<span class="chip">CI: {{.CI}}</span>{{end}}{{if and .AgentState (eq .State "open")}}<span class="chip">agent: {{.AgentState}}</span>{{end}}{{if eq .State "no_fix"}}<div class="sub done">Finding: {{.Status}}</div>{{end}}{{end}}
     {{if ne .State "proposed"}}{{if eq $.D.View "errors"}}<span class="chip bad">{{state .State}}</span>{{end}}{{end}}
     {{with index $.D.Done .ID}}{{if .ID}}<div class="sub done">{{if eq $.D.View "manual"}}<span class="chip warn">returned</span> {{end}}Handled {{ts .At}}: {{if .Note}}{{.Note}}{{else}}no description{{end}}</div>{{end}}{{end}}
-    <div class="sub pattern" title="{{$says}}">#{{.ID}}{{with pattern .Title $says $.D.Highlight}} · {{.}}{{end}}</div></div></div></td>
+    <div class="sub pattern" title="{{$says}}">#{{.ID}}{{with pattern .Title $says $.D.Highlight}} · {{.}}{{end}}</div>
+    {{$dig := index $.D.Digs .ID}}<div class="sub looked">{{if $dig.Active}}<a href="/incident/{{.ID}}?view={{$.D.View}}{{$.D.Filter}}#dug">Digging deeper…</a>
+    {{else}}{{if eq $dig.Last.State "done"}}<a href="/incident/{{.ID}}?view={{$.D.View}}{{$.D.Filter}}#dug" title="{{$dig.Last.Found.Summary}}">Closer look: {{$dig.Last.Found.Confidence}} confidence</a> · {{end}}{{if $.D.CanDig}}<button class="plain" form="dig" formaction="/incident/{{.ID}}/dig?view={{$.D.View}}{{$.D.Filter}}" aria-label="Dig deeper into issue {{.ID}}" title="Have an agent look closely at this issue">Dig deeper</button>{{end}}{{end}}</div></div></div></td>
   <td class="origin">{{.SourceName}}{{if .Service}}<div class="sub">{{.Service}}</div>{{end}}</td>
   <td class="verdict">{{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}</td>
   <td class="num">{{if .Recent}}{{.Recent}}{{else}}<span class="hint">–</span>{{end}}</td>

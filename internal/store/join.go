@@ -42,17 +42,19 @@ func (s *Store) Join(lead int64, others []int64) error {
 // has come to stand for others since would bring those along unseen, so
 // nothing is combined then.
 func (s *Store) JoinSeen(lead int64, others []int64, gens map[int64]int64) error {
-	return s.tx(func(tx *sql.Tx) error {
-		for _, id := range append([]int64{lead}, others...) {
-			// One that is gone join names.
-			if err := asSeen(tx, id, GenOf(gens, id)); errors.Is(err, ErrState) {
-				return ErrJoinState
-			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
+	return s.tx(func(tx *sql.Tx) error { return joinSeen(tx, lead, others, gens) })
+}
+
+func joinSeen(tx *sql.Tx, lead int64, others []int64, gens map[int64]int64) error {
+	for _, id := range append([]int64{lead}, others...) {
+		// One that is gone join names.
+		if err := asSeen(tx, id, GenOf(gens, id)); errors.Is(err, ErrState) {
+			return ErrJoinState
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
-		return join(tx, lead, others)
-	})
+	}
+	return join(tx, lead, others)
 }
 
 // joinFound combines those of ids that can be with no person looking: they

@@ -128,7 +128,7 @@ func main() {
 	dbPath := flag.String("db", env("LOGMASTER_DB", ""), "database file path (default ~/.local/share/logmaster/logmaster.db)")
 	folder := flag.String("nerdr-folder", env("LOGMASTER_NERDR_FOLDER", ""), "nerdr workspace folder (defaults to the value in Settings)")
 	bin := flag.String("nerdr-bin", env("LOGMASTER_NERDR_BIN", "nerdr"), "path to the nerdr binary")
-	noTriage := flag.Bool("no-triage", false, "never run an agent, for triage or analysis; send all new issues straight to Needs review")
+	noTriage := flag.Bool("no-triage", false, "never run an agent, for triage, analysis, or Dig deeper; send all new issues straight to Needs review")
 	sandbox := flag.String("triage-sandbox", env("LOGMASTER_TRIAGE_SANDBOX", ""), "command prefix to sandbox the triage agent (e.g. \"my-sandbox --\")")
 	fileDirs := flag.String("allow-file-dir", env("LOGMASTER_ALLOW_FILE_DIR", ""), "comma-separated folders file sources may read from (default "+strings.Join(web.DefaultFileDirs, ",")+"); use * for any")
 	tokenEnvs := flag.String("allow-token-env", env("LOGMASTER_ALLOW_TOKEN_ENV", ""), "comma-separated environment variables allowed as source tokens: NAME or NAME=host (default: "+web.DefaultTokenPrefix+"*); use * for any")
@@ -211,7 +211,7 @@ func doctor(dbPath, folder, bin string, sandbox []string, noTriage bool, fileDir
 	defer st.Close()
 	eng := &engine.Engine{Store: st, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)), FixedNerdrFolder: folder, FileDirs: fileDirs, AllowTriageAgents: triageAgents}
 	if !noTriage {
-		eng.Triager, eng.Analyst = &triage.CLI{}, &triage.CLI{}
+		eng.Triager, eng.Analyst, eng.Digger = &triage.CLI{}, &triage.CLI{}, &triage.CLI{}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -256,9 +256,13 @@ func run(log *slog.Logger, listen, dbPath, folder, bin string, sandbox []string,
 		eng.Triager = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "triage"), Sandbox: sandbox, Allow: triageAgents}
 		// A folder of its own: it runs beside triage.
 		eng.Analyst = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "analysis"), Sandbox: sandbox, Allow: triageAgents}
+		eng.Digger = &triage.CLI{Dir: filepath.Join(filepath.Dir(dbPath), "dig"), Sandbox: sandbox, Allow: triageAgents}
 	}
 	if err := st.InterruptAnalyses(); err != nil {
 		log.Error("analyses", "err", err)
+	}
+	if err := st.InterruptDigs(); err != nil {
+		log.Error("closer looks", "err", err)
 	}
 	if on, why := eng.TriageOn(); !on {
 		log.Warn("triage does not run", "why", why)
