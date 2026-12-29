@@ -128,6 +128,52 @@ func joinFound(tx *sql.Tx, ids []int64, was map[int64]Incident) (lead int64, oth
 	return 0, nil, nil
 }
 
+// openBeside is what an incident i has to be for triage to put another, n,
+// under it: open, judged, and of the same source. Whether they are fixed in
+// the same repositories is for the engine to say. Neither is one that a person has separated, and n stands for
+// none itself. One approved and not yet sent is left out: its task would
+// be sent without n in it. Of one that was sent n is a new form: seen
+// after the fix, it brings that one back.
+const openBeside = `i.id<>n.id AND i.source_id=n.source_id AND i.apart=0 AND n.apart=0
+	AND i.state IN ('` + StateProposed + `','` + StateManual + `','` + StateFailed + `','` + StateClosed + `','` + StateSent + `')
+	AND NOT EXISTS (SELECT 1 FROM incidents j WHERE j.joined_to=n.id)`
+
+// OpenBeside lists the open issues that the one with id may be another
+// form of, the latest first.
+func (s *Store) OpenBeside(id int64) ([]Incident, error) {
+	return s.incidentsWhere(`EXISTS (SELECT 1 FROM incidents n WHERE n.id=? AND `+openBeside+`) ORDER BY i.id DESC`, id)
+}
+
+// TriagedSame is TriagedLike of an error that has the same cause as the
+// open issue lead: it is judged, and put under that one. When lead, or the
+// source, is no longer as it was read, nothing is written, and it is judged
+// again. Unlike when a person combines them, lead is told of as it was, and
+// stays with auto mode: a repeated error is to need no more of a person
+// than one. But one that is not itself a bug auto mode could send does not
+// go along unseen, nor add to the count lead is sent by: lead is held.
+func (s *Store) TriagedSame(id, gen int64, state, verdict, title, reason, repo, branch string, similar int64, lead Incident, sourceVersion int64) error {
+	return s.tx(func(tx *sql.Tx) error {
+		var held, notified int64
+		if err := tx.QueryRow(`SELECT i.held,i.notified FROM incidents i, incidents n, sources s WHERE i.id=? AND i.gen=? AND n.id=? AND s.id=i.source_id AND s.version=? AND `+openBeside,
+			lead.ID, lead.Gen, id, sourceVersion).Scan(&held, &notified); errors.Is(err, sql.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if done, err := triaged(tx, id, gen, state, verdict, title, reason, repo, branch, 0, similar); err != nil || !done {
+			return err
+		}
+		if err := join(tx, lead.ID, []int64{id}); err != nil {
+			return err
+		}
+		if verdict != "code_bug" || similar != 0 {
+			held = 1
+		}
+		_, err := tx.Exec(`UPDATE incidents SET held=?, notified=? WHERE id=?`, held, notified, lead.ID)
+		return err
+	})
+}
+
 // raise brings an error that triage set aside as no bug back for a person
 // to look at, and says why, if it is as it was when the analysis read it.
 // It is done once for each error: where a person then puts it, it stays.
@@ -256,20 +302,7 @@ func (s *Store) Part(id int64) (lead int64, err error) {
 
 // JoinedTo gives the incidents that lead stands for.
 func (s *Store) JoinedTo(lead int64) ([]Incident, error) {
-	rows, err := s.db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE i.joined_to=? ORDER BY i.count DESC, i.id`, lead)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Incident
-	for rows.Next() {
-		x, err := scanIncident(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, x)
-	}
-	return out, rows.Err()
+	return s.incidentsWhere(`i.joined_to=? ORDER BY i.count DESC, i.id`, lead)
 }
 
 func joinedIDs(tx *sql.Tx, lead int64) ([]int64, error) {

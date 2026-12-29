@@ -25,6 +25,12 @@ names in its text vary. In a JSON line, both the message and the `error` or `err
 field count, so two different errors both logged as "request failed" are kept
 separate.
 
+The same error can still arrive in forms that text alone does not match, such as with
+and without a stack trace. Triage [combines](#combining-issues) those: the agent sees
+up to 15 open issues from the same source that are fixed in the same repos, and if a new issue has the same
+cause as one of them, it is combined into that one. If the agent is unsure, the issue
+stays separate.
+
 ## Triage
 
 An agent (`claude`, `copilot`, `codex`, or `opencode`) triages each new kind of
@@ -127,7 +133,8 @@ included only if it was seen during the period.
 
 ## Combining issues
 
-Issues with the same cause can be combined into one: from a finding, by selecting them
+Triage combines a new issue into an open one with the same cause. You can also combine
+issues yourself: from a finding, by selecting them
 in a list, or by number on an issue's page. They must be from the same source.
 
 - The combined issues leave the lists. Their occurrences count towards the remaining
@@ -137,13 +144,15 @@ in a list, or by number on an issue's page. They must be from the same source.
   you combine after you approved it are not added to it, and those you separate after
   that are not taken out of it.
 - Rejecting the remaining issue adds all of them to the rule.
-- Auto mode does not send a combined issue, unless it is triaged again. One it had
+- Auto mode can send an issue that triage combined others into, if all of them are code
+  bugs. It does not send one that you or an analysis combined, unless it is triaged again. One it had
   approved but not yet sent goes back to **Needs review** when another issue is combined
   into it or separated from it.
 - A page opened before issues were combined cannot approve, reject, dismiss, close,
   retriage, or combine the ones it did not show: reload it first.
 
-**Separate** on an issue's page undoes it.
+**Separate** on an issue's page undoes it. Triage and scheduled analyses do not combine
+an issue you have separated again.
 
 ## The issue list
 
@@ -256,7 +265,9 @@ Auto mode never sends:
   until they are triaged again
 - issues you combined or separated, until they are triaged again
 - issues that resemble one you handled manually
-- issues whose repo was chosen only by the triage agent, unless you allow it
+- issues whose repo was chosen only by the triage agent, or that have such an issue
+  combined into them, unless you allow it
+- issues with one combined into them that is now fixed in another repo
 
 An issue's page explains what is preventing auto mode from sending it.
 

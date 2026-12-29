@@ -52,6 +52,10 @@ issues wait for triage, and every page says why.
 agent. `opencode` receives no provider keys from the environment, but it uses
 the providers you have configured in it, including any keys stored there.
 
+**Combining issues:** Triage can combine a new issue into an open one. A log line that
+tricks the agent can hide the new issue there, just as it can get a wrong verdict. Its
+occurrences are still counted, the open issue's page lists it, and you can separate it.
+
 ## Analysis
 
 An [analysis](features.md#analysis) sends messages from many issues to an agent at once.
