@@ -10,23 +10,23 @@
     {{end}}
   </nav>
   <div class="quick" role="group" aria-label="Quick actions">
-    {{if .D.Suggested}}<a class="button warn" href="#act-match">Possible match</a>{{end}}
-    {{if eq .D.I.State "manual"}}<a class="button" href="#act-done">Done</a>{{end}}
+    {{if .D.Suggested}}<a class="button warn" href="#act-match" title="The triage agent thinks you rejected this issue before: compare it with that do-not-fix rule">Possible match</a>{{end}}
+    {{if eq .D.I.State "manual"}}<a class="button" href="#act-done" title="You did what was needed: move to Handled manually, with a note on what fixed it">Done</a>{{end}}
     {{if eq .D.I.State "merged"}}<a class="button" href="#act-done" title="Move to Handled manually">To handled manually</a>{{end}}
     {{if .D.Decidable}}
-    <a class="button" href="#act-approve">Approve</a>
-    <a class="button" href="#act-reject">Reject</a>
-    <a class="button" href="#act-resolve">Resolve</a>
-    {{if .D.CanJoin}}<a class="button" href="#act-combine">Combine</a>{{end}}
+    <a class="button" href="#act-approve" title="Fix it: {{if .D.CanSend}}send this issue to {{if eq .D.To "nerdr"}}nerdr{{else}}the task folder{{end}}, for an agent to fix in the code{{else}}have an agent fix it in the code. Needs a task receiver, set up in Settings{{end}}">Approve</a>
+    <a class="button" href="#act-reject" title="Do not fix it: add a do-not-fix rule, so this issue is ignored even when it is seen again, until the rule expires (never, unless you set a time)">Reject</a>
+    <a class="button" href="#act-resolve" title="{{if eq .D.I.State "manual"}}Put it away for now: dismiss this issue without a rule. It comes back if it is seen again{{else}}Nothing more to do now, and no rule: dismiss this issue until it is seen again, or mark it as fixed, and it comes back if seen after the rollout cooldown{{end}}">Resolve</a>
+    {{if .D.CanJoin}}<a class="button" href="#act-combine" title="Same cause as another issue: handle the two as one">Combine</a>{{end}}
     {{end}}
     {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button title="Move to Needs manual action">To manual action</button></form>{{end}}
     {{if or (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/promote?{{.D.At.Query}}" class="inline"><button title="Move to Needs review">To review</button></form>{{end}}
     {{if or (eq .D.I.State "proposed") (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage?{{.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Have the triage agent judge this issue again">Retriage</button></form>{{end}}
     {{if not .D.Dig.Active}}<form method="post" action="/incident/{{.D.I.ID}}/dig?{{.D.At.Query}}" class="inline"><button {{if .D.Dig.Why}}disabled title="Cannot run: {{.D.Dig.Why}}"{{else}}title="Have {{.D.Dig.Agent}} look closely at this issue, with its full samples"{{end}}>Dig deeper</button></form>{{end}}
-    {{if eq .D.I.State "watching"}}<form method="post" action="/incident/{{.D.I.ID}}/confirm?{{.D.At.Query}}" class="inline"><input type="hidden" name="merged" value="{{.D.I.MergedAt}}"><button>Mark as fixed now</button></form>{{end}}
+    {{if eq .D.I.State "watching"}}<form method="post" action="/incident/{{.D.I.ID}}/confirm?{{.D.At.Query}}" class="inline"><input type="hidden" name="merged" value="{{.D.I.MergedAt}}"><button title="Move to Fixed without waiting to see if the issue stays away">Mark as fixed now</button></form>{{end}}
     {{if .D.I.JoinedTo}}<form method="post" action="/incident/{{.D.I.ID}}/separate?{{.D.At.Query}}" class="inline"><button title="Handle this issue by itself again">Separate</button></form>{{end}}
-    {{if eq .D.I.State "handled"}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button>Reopen</button></form>{{end}}
-    {{if eq .D.I.State "dismissed"}}<form method="post" action="/incident/{{.D.I.ID}}/reopen?{{.D.At.Query}}" class="inline"><button>Reopen</button></form>{{end}}
+    {{if eq .D.I.State "handled"}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button title="Move back to Needs manual action">Reopen</button></form>{{end}}
+    {{if eq .D.I.State "dismissed"}}<form method="post" action="/incident/{{.D.I.ID}}/reopen?{{.D.At.Query}}" class="inline"><button title="Send back to triage, to be judged again, unless a do-not-fix rule now covers it">Reopen</button></form>{{end}}
   </div>
 </div></div>
 {{end}}
