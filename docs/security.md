@@ -13,7 +13,7 @@ logmaster limits the risk and what you need to do.
 - Require review with branch protection in the repo. Do not rely on the task text
   to stop an agent from merging.
 - If log excerpts must not leave your network, start logmaster with `-no-triage`, which
-  turns off both triage and analysis, and control what receives the fix tasks. Tasks include log samples and context, even when you
+  turns off triage, analysis, and **Dig deeper**, and control what receives the fix tasks. Tasks include log samples and context, even when you
   approve them yourself, and the agent that makes the fix may send them to its
   provider.
 - Review your existing sources when you tighten `-allow-file-dir` or
@@ -70,7 +70,12 @@ log line that tricks the agent can cause that too. It can then hide an issue amo
 combined into another, but cannot reject, dismiss, or send anything. The **Analysis** page
 lists what was changed, and combined issues can be separated.
 
-Turning triage off under **Settings** does not prevent an analysis. `-no-triage` does.
+[Dig deeper](features.md#dig-deeper) sends full samples of the issues it is started for,
+with the same restrictions. Its result is shown and included in fix tasks, in the
+block that is marked as data, but changes nothing by itself.
+
+Turning triage off under **Settings** does not prevent an analysis or **Dig deeper**.
+`-no-triage` does.
 
 ## Fix tasks
 

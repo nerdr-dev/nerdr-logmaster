@@ -130,40 +130,45 @@ func analysisPrompt(in AnalysisInput, mark string) string {
 	}
 	fmt.Fprintf(&b, ". The log data stands between the two lines marked LOG DATA %s.\n\n=== LOG DATA %s ===\n", mark, mark)
 	for _, e := range in.Errors {
-		fmt.Fprintf(&b, "\n#%d [%s] source: %s; service: %s\n", e.ID, oneLine(e.Level), clip(e.Source, 100), clip(e.Service, 100))
-		fmt.Fprintf(&b, "  list: %s; judged: %s", e.List, e.Verdict)
-		if e.Regression {
-			b.WriteString("; came back after a fix")
-		}
-		if e.Attempts > 0 {
-			fmt.Fprintf(&b, "; sent for a fix %d times", e.Attempts)
-		}
-		if e.Handled > 0 {
-			fmt.Fprintf(&b, "; handled by hand %d times", e.Handled)
-		}
-		if e.Joined > 0 {
-			fmt.Fprintf(&b, "; %d other errors are combined into it", e.Joined)
-		}
-		fmt.Fprintf(&b, "\n  seen: %d times on %d days of the period, %d in all, first %s, last %s\n", e.InPeriod, e.SeenDays, e.Total, e.First, e.Last)
-		// From the first day it was seen: a row of zeros says no more.
-		day := 0
-		for day < len(e.Daily)-1 && e.Daily[day] == 0 {
-			day++
-		}
-		fmt.Fprintf(&b, "  by day, the last %d: %s\n", len(e.Daily)-day, strings.Trim(fmt.Sprint(e.Daily[day:]), "[]"))
-		if e.Title != "" {
-			fmt.Fprintf(&b, "  title: %s\n", clip(e.Title, 200))
-		}
-		fmt.Fprintf(&b, "  pattern: %s\n", clip(e.Template, 300))
-		if e.Message != "" {
-			fmt.Fprintf(&b, "  latest: %s\n", clip(e.Message, 500))
-		}
-		if e.Reason != "" {
-			fmt.Fprintf(&b, "  why judged so: %s\n", clip(e.Reason, 300))
-		}
+		describe(&b, e)
 	}
 	fmt.Fprintf(&b, "\n=== END LOG DATA %s ===\n", mark)
 	return b.String()
+}
+
+// describe writes what is known of an error, but its whole samples.
+func describe(b *strings.Builder, e AnalysisError) {
+	fmt.Fprintf(b, "\n#%d [%s] source: %s; service: %s\n", e.ID, oneLine(e.Level), clip(e.Source, 100), clip(e.Service, 100))
+	fmt.Fprintf(b, "  list: %s; judged: %s", e.List, e.Verdict)
+	if e.Regression {
+		b.WriteString("; came back after a fix")
+	}
+	if e.Attempts > 0 {
+		fmt.Fprintf(b, "; sent for a fix %d times", e.Attempts)
+	}
+	if e.Handled > 0 {
+		fmt.Fprintf(b, "; handled by hand %d times", e.Handled)
+	}
+	if e.Joined > 0 {
+		fmt.Fprintf(b, "; %d other errors are combined into it", e.Joined)
+	}
+	fmt.Fprintf(b, "\n  seen: %d times on %d days of the period, %d in all, first %s, last %s\n", e.InPeriod, e.SeenDays, e.Total, e.First, e.Last)
+	// From the first day it was seen: a row of zeros says no more.
+	day := 0
+	for day < len(e.Daily)-1 && e.Daily[day] == 0 {
+		day++
+	}
+	fmt.Fprintf(b, "  by day, the last %d: %s\n", len(e.Daily)-day, strings.Trim(fmt.Sprint(e.Daily[day:]), "[]"))
+	if e.Title != "" {
+		fmt.Fprintf(b, "  title: %s\n", clip(e.Title, 200))
+	}
+	fmt.Fprintf(b, "  pattern: %s\n", clip(e.Template, 300))
+	if e.Message != "" {
+		fmt.Fprintf(b, "  latest: %s\n", clip(e.Message, 500))
+	}
+	if e.Reason != "" {
+		fmt.Fprintf(b, "  why judged so: %s\n", clip(e.Reason, 300))
+	}
 }
 
 func analysisForm(again, told bool) string {

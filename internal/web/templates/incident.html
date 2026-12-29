@@ -22,6 +22,7 @@
     {{if or (eq .D.I.State "proposed") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button title="Move to Needs manual action">To manual action</button></form>{{end}}
     {{if or (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/promote?{{.D.At.Query}}" class="inline"><button title="Move to Needs review">To review</button></form>{{end}}
     {{if or (eq .D.I.State "proposed") (eq .D.I.State "manual") (eq .D.I.State "other")}}<form method="post" action="/incident/{{.D.I.ID}}/retriage?{{.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Have the triage agent judge this issue again">Retriage</button></form>{{end}}
+    {{if not .D.Dig.Active}}<form method="post" action="/incident/{{.D.I.ID}}/dig?{{.D.At.Query}}" class="inline"><button {{if .D.Dig.Why}}disabled title="Cannot run: {{.D.Dig.Why}}"{{else}}title="Have {{.D.Dig.Agent}} look closely at this issue, with its full samples"{{end}}>Dig deeper</button></form>{{end}}
     {{if eq .D.I.State "watching"}}<form method="post" action="/incident/{{.D.I.ID}}/confirm?{{.D.At.Query}}" class="inline"><input type="hidden" name="merged" value="{{.D.I.MergedAt}}"><button>Mark as fixed now</button></form>{{end}}
     {{if .D.I.JoinedTo}}<form method="post" action="/incident/{{.D.I.ID}}/separate?{{.D.At.Query}}" class="inline"><button title="Handle this issue by itself again">Separate</button></form>{{end}}
     {{if eq .D.I.State "handled"}}<form method="post" action="/incident/{{.D.I.ID}}/manual?{{.D.At.Query}}" class="inline"><button>Reopen</button></form>{{end}}
@@ -166,6 +167,14 @@
   </div>
   {{end}}
 
+  {{if or .D.Dig.Active .D.Dig.Last.ID}}
+  <div class="panel dug" id="dug">
+    <h2>Closer look</h2>
+    {{template "dug" .D.Dig}}
+    {{with .D.Dig.Done}}{{if .AnalysisID}}<p class="hint">Made for {{with $.D.DigFrom}}{{if .URL}}<a href="{{.URL}}">a finding of an analysis</a>{{else}}a finding of an analysis that is deleted{{end}}{{end}}, together with the other issues it names.</p>{{end}}{{end}}
+  </div>
+  {{end}}
+
   <div class="panel">
     <h2>Details</h2>
     <dl class="facts">
@@ -230,7 +239,7 @@
     <h2>Fix attempts</h2>
     {{range .D.Dispatches}}
     <dl class="facts" style="margin-bottom:12px">
-      <dt>Attempt {{.Attempt}}</dt><dd><span class="chip">{{state .State}}</span> {{if eq .Actor "auto"}}<span class="chip warn">auto mode</span>{{end}} · {{ts .CreatedAt}}</dd>
+      <dt>Attempt {{.Attempt}}</dt><dd><span class="chip">{{state .State}}</span> {{if eq .Actor "auto"}}<span class="chip warn">auto mode</span>{{end}}{{if .AnalysisID}}{{template "origin" index $.D.From .ID}}{{end}} · {{ts .CreatedAt}}</dd>
       <dt>Branch</dt><dd><code>{{.Branch}}</code> in {{.Repo}}</dd>
       {{if .AgentState}}<dt>Agent</dt><dd>{{.AgentState}}</dd>{{end}}
       {{if .PRs}}<dt>Pull requests</dt><dd>{{range prs .PRs}}<div>{{index . 0}}: <a href="{{index . 1}}">{{index . 1}}</a> {{if index . 2}}<span class="chip">{{index . 2}}</span>{{end}} {{if index . 3}}<span class="chip">CI: {{index . 3}}</span>{{end}}</div>{{end}}</dd>
@@ -250,4 +259,5 @@
     {{if .Context}}<pre class="log before" tabindex="0" title="Preceding log lines from the same stream">{{.Context}}</pre>{{end}}<pre class="log" tabindex="0">{{logview .Text}}</pre>{{if reshaped .Text}}<details class="raw"><summary>As logged</summary><pre>{{.Text}}</pre></details>{{end}}{{else}}<p class="hint">No log samples stored.</p>{{end}}
     <p class="hint">Dimmed lines show preceding logs from the same stream when available. Secrets and email addresses are redacted before storage.</p>
   </div>
+  {{if .D.Dig.Active}}{{template "refresh"}}{{end}}
 {{end}}

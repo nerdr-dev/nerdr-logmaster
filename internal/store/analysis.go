@@ -39,6 +39,27 @@ func (s *Store) Trends(states []string, sourceID int64, days int) ([]Trend, erro
 	if sourceID != 0 {
 		where, args = where+` AND i.source_id=?`, append(args, sourceID)
 	}
+	return s.trends(where, args, days)
+}
+
+// TrendsOf is Trends of the incidents named, whatever their state and
+// whenever they were seen, in the order of ids. Those that are gone are left out.
+func (s *Store) TrendsOf(ids []int64, days int) ([]Trend, error) {
+	if len(ids) == 0 || days < 1 {
+		return nil, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	out, err := s.trends(`i.id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args, days)
+	slices.SortFunc(out, func(x, y Trend) int { return slices.Index(ids, x.ID) - slices.Index(ids, y.ID) })
+	return out, err
+}
+
+func (s *Store) trends(where string, args []any, days int) ([]Trend, error) {
+	today := now() / 86400
+	since := (today - int64(days) + 1) * 86400
 	// All of it as it stood at one time: errors combined between two of the
 	// reads would be counted twice, or not at all.
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})

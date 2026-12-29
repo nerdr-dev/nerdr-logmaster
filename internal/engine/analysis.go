@@ -179,8 +179,8 @@ func (e *Engine) StopAnalysis(id int64) error {
 	return nil
 }
 
-// DeleteSource deletes a source, and with it the analyses that had errors
-// of it: one that runs is stopped, since no one could stop it after.
+// DeleteSource deletes a source, and with it the analyses and closer looks
+// that had errors of it: one that runs is stopped, since no one could stop it after.
 func (e *Engine) DeleteSource(id int64) error {
 	e.analystMu.Lock()
 	defer e.analystMu.Unlock()
@@ -192,6 +192,7 @@ func (e *Engine) DeleteSource(id int64) error {
 			e.stopAnalyst()
 		}
 	}
+	e.stopGoneDig()
 	return nil
 }
 
@@ -321,9 +322,7 @@ func (e *Engine) analyzeOne(ctx context.Context, a *store.Analysis, agent, model
 	}
 	samples := e.Store.SamplesOf(ids)
 	for _, t := range trends {
-		x := triage.AnalysisError{ID: t.ID, Source: t.SourceName, Service: t.Service, Level: t.Level, List: list[t.State], Verdict: cmp.Or(t.Verdict, "not yet"),
-			Title: t.Title, Reason: t.Reason, Template: t.Template, First: fmtTime(t.FirstSeen), Last: fmtTime(t.LastSeen), Total: t.Count,
-			Daily: t.Days, SeenDays: t.SeenDays, InPeriod: t.InPeriod, Regression: t.Regression, Attempts: t.Attempts, Handled: t.Handled, Joined: t.Joined}
+		x := errorOf(t, list[t.State])
 		if s := samples[t.ID]; len(s) > 0 {
 			x.Message = cmp.Or(s[0].Message, s[0].Text)
 		}
@@ -368,28 +367,55 @@ func rank(t store.Trend) int {
 }
 
 const (
-	maxJoinedShown  = 5
+	MaxJoinedShown  = 5
 	maxJoinedSample = 2000
+	maxJoinedLine   = 200 // of one listed without a sample
 )
 
-// joined is what a task says of the errors combined with inc. All
-// of it is from the logs, and stands with the rest of them.
-func (e *Engine) joined(inc store.Incident) string {
-	if inc.Joined == 0 {
-		return ""
-	}
-	others, err := e.Store.JoinedTo(inc.ID)
-	if err != nil {
-		e.Log.Warn("the combined errors could not be read", "incident", inc.ID, "err", err)
-		return ""
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "\n%d other errors were found to have the same cause. The fix should end them too:\n", len(others))
-	for i, o := range others {
-		if i == maxJoinedShown {
-			fmt.Fprintf(&b, "\n(and %d more)\n", len(others)-i)
-			break
+// joined is what a task says of the errors combined with inc, and of more,
+// which are being combined with it. All of it is from the logs, and stands
+// with the rest of them.
+func (e *Engine) joined(inc store.Incident, more []store.Incident, room *int) string {
+	var others []store.Incident
+	for _, x := range append([]store.Incident{inc}, more...) {
+		if x.ID != inc.ID {
+			others = append(others, x)
 		}
+		if x.Joined == 0 {
+			continue
+		}
+		under, err := e.Store.JoinedTo(x.ID)
+		if err != nil {
+			e.Log.Warn("the combined errors could not be read", "incident", x.ID, "err", err)
+			continue
+		}
+		others = append(others, under...)
+	}
+	if len(others) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n%d other errors were found to have the same cause. The fix should end them too:\n", len(others)) + e.alsoSeen(others, room)
+}
+
+// alsoSeen lists errors in a task, as many of them with a sample each as
+// room says the task has left, which it takes them from.
+func (e *Engine) alsoSeen(others []store.Incident, room *int) string {
+	var b strings.Builder
+	short := false
+	for _, o := range others {
+		if *room == 0 {
+			if !short {
+				b.WriteString("\nWithout samples:\n")
+				short = true
+			}
+			line := []rune(strings.Join(strings.Fields(o.Template), " "))
+			if len(line) > maxJoinedLine {
+				line = append(line[:maxJoinedLine], '…')
+			}
+			fmt.Fprintf(&b, "- error #%d, service %s, %d times: %s\n", o.ID, o.Service, o.Count, string(line))
+			continue
+		}
+		*room--
 		fmt.Fprintf(&b, "\nAlso seen as (error #%d, service %s, %d times): %s\n", o.ID, o.Service, o.Count, o.Template)
 		if s, _ := e.Store.Samples(o.ID); len(s) > 0 {
 			text := []rune(s[0].Text)

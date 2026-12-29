@@ -41,6 +41,7 @@
     field.type = "hidden";
     field._box = box; field._focus = text; box._field = field;
 
+    field._set = function (v) { values = split(v); store(); };
     function store() { field.value = values.join(", "); draw(); changed(field); }
     function toggle(name) {
       var i = values.indexOf(name);
@@ -197,6 +198,26 @@
     document.querySelectorAll("textarea[data-repo-map]").forEach(mapEditor);
   }
 
+  // The repos a finding is sent with are those of the issue it is sent as:
+  // they are proposed anew when another is chosen.
+  document.querySelectorAll("input[name=repos_of]").forEach(function (of) {
+    var form = of.form;
+    function follow() {
+      var lead = form.querySelector("input[type=radio][name=lead]:checked");
+      if (!lead) return;
+      // One already under way can have others combined into it, but not be sent.
+      var can = lead.dataset.leadRepos !== undefined, note = form.querySelector("[data-under-way]");
+      form.querySelector("details.send").hidden = !can;
+      if (note) note.hidden = can;
+      if (!can || lead.value === of.value) return;
+      var field = form.querySelector("input[name=repos]"), names = lead.dataset.leadRepos;
+      if (field._set) field._set(names); else field.value = names;
+      of.value = lead.value;
+    }
+    form.addEventListener("change", function (e) { if (e.target.name === "lead") follow(); });
+    window.addEventListener("pageshow", follow); // a browser can bring back the choice made before
+  });
+
   // ---- the task, for the repositories chosen ----
 
   // A task that names its repositories is written anew when others are
@@ -295,13 +316,15 @@
     return box ? box._field : el;
   }
 
-  // sayForm says what is wrong with all of a form, by its buttons.
-  function sayForm(form, text) {
+  // sayForm says what is wrong with all of a form, by the button it was sent
+  // with, or its last ones: not in a part of it that is folded away.
+  function sayForm(form, text, button) {
     if (form._error) form._error.remove();
     form._error = null;
     if (!text) return;
     form._error = make("div", { class: "flash err", role: "alert", text: text });
-    var foot = Array.from(form.querySelectorAll(".actions, .bulk")).pop();
+    var foot = button && button.closest(".actions, .bulk") ||
+      Array.from(form.querySelectorAll(".actions, .bulk")).filter(function (a) { return !a.closest("details:not([open]), [hidden]"); }).pop();
     if (foot) foot.before(form._error); else form.appendChild(form._error);
     form._error.scrollIntoView({ block: "nearest" });
   }
@@ -322,12 +345,12 @@
       if (answer.to) { location.assign(answer.to); return; }
       busy(false);
       var field = answer.field && byName(form, answer.field);
-      if (!field || !there(field)) { sayForm(form, answer.error); return; }
+      if (!field || !there(field)) { sayForm(form, answer.error, button); return; }
       say(field, answer.error);
       (field._focus || field).focus();
     }).catch(function () {
       busy(false);
-      sayForm(form, "No answer from logmaster. Check that it is running, and reload the page to see whether the change was made.");
+      sayForm(form, "No answer from logmaster. Check that it is running, and reload the page to see whether the change was made.", button);
     });
   }
 

@@ -98,6 +98,13 @@
     </div>
     <p class="hint">Used on the <a href="/analysis">Analysis</a> page, which looks at up to 200 issues together. That takes more reasoning than triage and runs far less often, so a larger model fits (e.g. opus for claude). Leave the model empty for the agent default; the triage model is not used. Not counted towards the daily triage limit.</p>
     <div class="row">
+      <div><label for="dig_agent">Agent for Dig deeper</label><select id="dig_agent" name="dig_agent">
+        <option value="">Same as analysis</option>
+        {{range .D.TriageAgents}}<option value="{{.}}" {{if eq (index $.D.V "dig_agent") .}}selected{{else if index $.D.Blocked .}}disabled{{end}}>{{.}}{{if index $.D.WithTools .}} (has tools{{if index $.D.Blocked .}}, not allowed{{end}}){{end}}</option>{{end}}</select></div>
+      <div><label for="dig_model">Model for Dig deeper</label><input type="text" id="dig_model" name="dig_model" value="{{index .D.V "dig_model"}}" placeholder="agent default"></div>
+    </div>
+    <p class="hint">Used when you choose <b>Dig deeper</b> at an issue or a finding. It reads a few issues closely, with full samples, so use the best model you have. Leave both empty to use the agent and model for analysis. Not counted towards the daily triage limit.</p>
+    <div class="row">
       <div><label for="analysis_every">Scheduled analysis</label><select id="analysis_every" name="analysis_every">
         <option value="0">Off</option>
         <option value="1" {{if eq (index .D.V "analysis_every") "1"}}selected{{end}}>Every day</option>

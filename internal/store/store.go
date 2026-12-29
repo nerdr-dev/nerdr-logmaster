@@ -153,6 +153,8 @@ type Dispatch struct {
 	Seen        string // the repositories its tab was seen to have the branch in, comma separated
 	Guessed     bool   // only triage named its repository, and no person has looked at it
 	Status      string // what its agent last said of where the work stands; with DispatchNoFix, why there is nothing to fix
+	AnalysisID  int64  // the analysis whose finding it was sent from; 0 when from none
+	Finding     int    // and which of its findings, from 0
 }
 
 type Store struct {
@@ -216,6 +218,11 @@ CREATE TABLE IF NOT EXISTS analyses(
   agent TEXT NOT NULL DEFAULT '', errors INTEGER NOT NULL DEFAULT 0, left_out INTEGER NOT NULL DEFAULT 0,
   input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
   summary TEXT NOT NULL DEFAULT '', findings TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS digs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
+  issues TEXT NOT NULL, analysis_id INTEGER NOT NULL DEFAULT 0, finding INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+  agent TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+  found TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS triage_wait(
   incident_id INTEGER PRIMARY KEY, tries INTEGER NOT NULL, retry_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS archive_pending(
@@ -316,6 +323,8 @@ func Open(path string) (*Store, error) {
 		`resolutions ADD COLUMN fixed_at INTEGER NOT NULL DEFAULT 0`,
 		// The regression of one joined to another was before that was fixed.
 		`incidents ADD COLUMN settled INTEGER NOT NULL DEFAULT 0`,
+		`dispatches ADD COLUMN analysis_id INTEGER NOT NULL DEFAULT 0`,
+		`dispatches ADD COLUMN finding INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.Exec(`ALTER TABLE ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
@@ -604,6 +613,7 @@ func (s *Store) DeleteSource(id int64) error {
 			`DELETE FROM incident_days` + own,
 			// What was said of its errors goes too, also among others'.
 			`DELETE FROM analyses WHERE source_id=?1 OR instr(sources, ','||?1||',')>0`,
+			`DELETE FROM digs WHERE EXISTS (SELECT 1 FROM incidents i WHERE i.source_id=? AND instr(digs.issues, ','||i.id||',')>0)`,
 			`DELETE FROM outbox` + own,
 			`DELETE FROM resolutions` + own,
 			`DELETE FROM dispatches` + own,
@@ -1560,7 +1570,7 @@ func releaseRules(tx *sql.Tx, where string, args ...any) error {
 
 // ---- dispatches ----
 
-const dispatchCols = `id,incident_id,attempt,branch,repo,agent,model,task,review,actor,state,tab_id,pr_url,pr_state,ci,agent_state,review_sent,error,created_at,requested_at,prs,folder,guessed,seen,status`
+const dispatchCols = `id,incident_id,attempt,branch,repo,agent,model,task,review,actor,state,tab_id,pr_url,pr_state,ci,agent_state,review_sent,error,created_at,requested_at,prs,folder,guessed,seen,status,analysis_id,finding`
 
 // ErrBusy is a setting not changed for what is under way.
 var ErrBusy = errors.New("busy")
@@ -1668,7 +1678,7 @@ func (s *Store) ClearAutoWould(id int64) error {
 func scanDispatch(r scanner) (Dispatch, error) {
 	var x Dispatch
 	err := r.Scan(&x.ID, &x.IncidentID, &x.Attempt, &x.Branch, &x.Repo, &x.Agent, &x.Model, &x.Task, &x.Review, &x.Actor, &x.State,
-		&x.TabID, &x.PRURL, &x.PRState, &x.CI, &x.AgentState, &x.ReviewSent, &x.Error, &x.CreatedAt, &x.RequestedAt, &x.PRs, &x.Folder, &x.Guessed, &x.Seen, &x.Status)
+		&x.TabID, &x.PRURL, &x.PRState, &x.CI, &x.AgentState, &x.ReviewSent, &x.Error, &x.CreatedAt, &x.RequestedAt, &x.PRs, &x.Folder, &x.Guessed, &x.Seen, &x.Status, &x.AnalysisID, &x.Finding)
 	return x, err
 }
 
@@ -1844,7 +1854,28 @@ func (s *Store) Approve(incidentID int64, d Dispatch, auto *Auto) (Dispatch, err
 
 // ApproveSeen is Approve of an incident as a page showed it, at gen.
 func (s *Store) ApproveSeen(incidentID, gen int64, d Dispatch, auto *Auto) (Dispatch, error) {
-	err := s.tx(func(tx *sql.Tx) error {
+	err := s.tx(func(tx *sql.Tx) (err error) {
+		d, err = approve(tx, incidentID, gen, d, auto)
+		return err
+	})
+	return d, err
+}
+
+// ApproveJoining combines others into an incident and approves it, both or
+// neither, by a person who saw all of them on a page, at gens.
+func (s *Store) ApproveJoining(lead int64, others []int64, gens map[int64]int64, d Dispatch) (Dispatch, error) {
+	err := s.tx(func(tx *sql.Tx) (err error) {
+		if err := joinSeen(tx, lead, others, gens); err != nil {
+			return err
+		}
+		d, err = approve(tx, lead, GenAny, d, nil)
+		return err
+	})
+	return d, err
+}
+
+func approve(tx *sql.Tx, incidentID, gen int64, d Dispatch, auto *Auto) (Dispatch, error) {
+	err := func() error {
 		if err := asSeen(tx, incidentID, gen); err != nil {
 			return err
 		}
@@ -1902,8 +1933,8 @@ func (s *Store) ApproveSeen(incidentID, gen int64, d Dispatch, auto *Auto) (Disp
 		tx.QueryRow(`SELECT coalesce(max(attempt),0)+1 FROM dispatches WHERE incident_id=?`, incidentID).Scan(&d.Attempt)
 		d.IncidentID, d.State, d.CreatedAt = incidentID, DispatchPending, now()
 		d.Branch = BranchName(d.Branch, incidentID, d.Attempt, branchCode())
-		r, err := tx.Exec(`INSERT INTO dispatches(incident_id,attempt,branch,repo,agent,model,task,review,actor,state,created_at,folder,guessed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			d.IncidentID, d.Attempt, d.Branch, d.Repo, d.Agent, d.Model, d.Task, d.Review, d.Actor, d.State, d.CreatedAt, d.Folder, d.Guessed)
+		r, err := tx.Exec(`INSERT INTO dispatches(incident_id,attempt,branch,repo,agent,model,task,review,actor,state,created_at,folder,guessed,analysis_id,finding) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			d.IncidentID, d.Attempt, d.Branch, d.Repo, d.Agent, d.Model, d.Task, d.Review, d.Actor, d.State, d.CreatedAt, d.Folder, d.Guessed, d.AnalysisID, d.Finding)
 		if err != nil {
 			return err
 		}
@@ -1911,7 +1942,7 @@ func (s *Store) ApproveSeen(incidentID, gen int64, d Dispatch, auto *Auto) (Disp
 		// Taken back, it is in the state it was in, and yet not as it was.
 		_, err = tx.Exec(`UPDATE incidents SET state=?, auto_would=0, suggested_rule_id=0, held=0, gen=gen+1 WHERE id=?`, StateApproved, incidentID)
 		return err
-	})
+	}()
 	return d, err
 }
 
@@ -2612,6 +2643,7 @@ func (s *Store) prune(days func(*sql.Tx) int) (gone int64, err error) {
 			`DELETE FROM dispatches WHERE incident_id` + old,
 			`DELETE FROM triage_runs WHERE incident_id` + old + ` AND at<?1`,
 			`DELETE FROM outbox WHERE incident_id` + old,
+			`DELETE FROM digs WHERE EXISTS (SELECT 1 FROM incidents i WHERE instr(digs.issues, ','||i.id||',')>0 AND i.id` + old + `)`,
 		} {
 			if _, err := tx.Exec(q, before); err != nil {
 				return err

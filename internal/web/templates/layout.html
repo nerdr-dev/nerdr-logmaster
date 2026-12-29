@@ -40,3 +40,30 @@
 </main>
 </body>
 </html>{{end}}
+{{/* A closer look at an error or a finding: how it goes, and what it found. */}}
+{{define "origin"}}{{if .URL}}<a class="chip" href="{{.URL}}" title="Sent from the finding: {{.Title}}">From analysis</a>{{else}}<span class="chip" title="Sent from a finding of an analysis that is deleted">From analysis</span>{{end}}{{end}}
+{{define "dug"}}
+{{range .Active}}
+<div class="working"><span class="pulse" aria-hidden="true"></span><div>{{if eq .State "running"}}Digging deeper with {{.Agent}}, started {{ago .Started}}. This can take several minutes.{{else}}Waiting to dig deeper. One runs at a time.{{end}}{{if .AnalysisID}} It looks at the issues of a finding together.{{end}} The page refreshes by itself unless you are filling something in, and you can leave it.</div></div>
+<form method="post" action="/digs/{{.ID}}/stop" class="actions"><button>Stop</button></form>
+{{end}}
+{{if not .Active}}{{with .Last}}{{if eq .State "failed"}}<p class="lvl-plain bad">Digging deeper did not finish: {{.Error}}</p>{{end}}{{end}}{{end}}
+{{with .Done}}{{if .ID}}
+<p class="summary">{{.Found.Summary}}</p>
+<dl class="facts">
+  <dt>Verdict</dt><dd><span class="chip v-{{.Found.Verdict}}">{{verdict .Found.Verdict}}</span> <span class="chip">{{.Found.Confidence}} confidence</span></dd>
+  <dt>Likely cause</dt><dd class="note">{{.Found.Cause}}</dd>
+  <dt>Evidence</dt><dd class="note">{{.Found.Evidence}}</dd>
+  <dt>Next step</dt><dd class="note">{{.Found.Action}}</dd>
+</dl>
+<p class="hint">{{ts .Ended}} · {{.Agent}}{{if .In}} · {{.In}} input and {{.Out}} output tokens{{end}}. Based on the logs only, not the code. Included in the task when you send this to be fixed.</p>
+{{end}}{{end}}
+{{end}}
+{{/* Loads the page anew while an agent works, but not away from something typed or opened. */}}
+{{define "refresh"}}<script>
+(function () {
+  var touched = false;
+  document.addEventListener("input", function () { touched = true; });
+  setInterval(function () { if (!document.hidden && !touched && !document.querySelector(".act.open, details.send[open]")) location.reload(); }, 5000);
+})();
+</script>{{end}}
