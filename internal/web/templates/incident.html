@@ -87,7 +87,7 @@
 
   <div class="panel act" id="act-resolve">
     <h2>Resolve without a rule</h2>
-    <p class="hint">{{if ne .D.I.State "manual"}}<b>Mark as fixed:</b> for an issue you fixed yourself. Returns as a regression if seen after the rollout cooldown.<br>{{end}}<b>Dismiss:</b> for a one-off. Hidden until seen again, then goes back to triage.</p>
+    <p class="hint">{{if ne .D.I.State "manual"}}<b>Mark as fixed:</b> for an issue you fixed yourself. Returns as a regression if seen after the rollout cooldown.<br>{{end}}<b>Dismiss:</b> for a one-off. Hidden until seen again, then goes back to triage, unless a do-not-fix rule now covers it.</p>
     <div class="actions">
       {{if ne .D.I.State "manual"}}<form method="post" action="/incident/{{.D.I.ID}}/resolve?{{$.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>{{end}}
       <form method="post" action="/incident/{{.D.I.ID}}/dismiss?{{$.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next issue">Dismiss &amp; next</button></form>

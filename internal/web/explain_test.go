@@ -40,11 +40,17 @@ func TestListsOfWhatIsNotFixedSayWhy(t *testing.T) {
 	for view, want := range map[string]string{
 		"other":      "An agent judged that nothing in the code needs fixing.",
 		"suppressed": "You decided not to fix these.",
-		"dismissed":  "Put away without a rule.",
+		"dismissed":  "goes back to triage, unless a do-not-fix rule now covers it.",
 		"errors":     "or choose Do not fix to ignore it from now on.",
 	} {
 		if !strings.Contains(get("/?view="+view), want) {
 			t.Errorf("the list %s does not say %q", view, want)
+		}
+	}
+	// Where neither can be chosen, neither is offered.
+	for _, view := range []string{"nerdr", "fixed"} {
+		if body := get("/?view=" + view); !strings.Contains(body, "grouped into one issue.") || strings.Contains(body, "choose Do not fix") {
+			t.Errorf("the list %s offers what cannot be done there, or says nothing", view)
 		}
 	}
 	const leave = "You can also leave this issue under Not a code bug"

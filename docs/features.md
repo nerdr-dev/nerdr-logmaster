@@ -189,8 +189,8 @@ an issue you have separated again.
 - **Dismiss** is for a one-off.
 
 The last two do not create a rule. A dismissed issue goes back to triage if it occurs
-again. One marked as fixed returns as a regression if it occurs after the **Rollout
-cooldown**.
+again, and one marked as fixed returns as a regression if it occurs after the **Rollout
+cooldown**, unless a do-not-fix rule now covers it.
 
 **Not a code bug** and **Do not fix** are different things. The first is an agent's
 judgment that nothing in the code needs fixing: there is no rule, and the issue stays
