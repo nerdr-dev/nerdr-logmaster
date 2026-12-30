@@ -103,7 +103,7 @@ var funcs = template.FuncMap{
 	},
 	"notice":   engine.NoticeLabel,
 	"pretty":   pretty,
-	"headline": headline, "pattern": pattern, "tidy": tidy,
+	"headline": headline, "pattern": pattern, "tidy": logs.Tidy,
 	"logview": logView, "reshaped": reshaped,
 	"has": func(list, item string) bool { return slices.Contains(strings.Split(list, ","), item) },
 }
@@ -313,6 +313,12 @@ type listView = engine.List
 
 var views = engine.Lists
 
+// openView is every error that is not done with, whichever list it is in:
+// what a highlighted text leads to. It is no list of its own, and has a tab
+// only while it is in use.
+var openView = listView{Key: "open", Label: "Open", States: []string{store.StateNew, store.StateProposed, store.StateFailed, store.StateClosed,
+	store.StateManual, store.StateOther, store.StateApproved, store.StateSent, store.StateWatching}}
+
 // listOf reads which list an address is of: the view, or with none said
 // that of an error in state, what is asked of the list, and the filter as
 // it is kept in addresses.
@@ -328,13 +334,24 @@ func listOf(q url.Values, state string) (view listView, f store.Filter, keep url
 			view = v
 		}
 	}
-	f = store.Filter{States: view.States, Verdict: q.Get("verdict"), Text: q.Get("q"), Sort: q.Get("sort")}
+	if q.Get("view") == openView.Key {
+		view = openView
+	}
+	f = store.Filter{States: view.States, Verdict: q.Get("verdict"), Text: q.Get("q"), Sort: q.Get("sort"),
+		Has: strings.TrimSpace(strings.ToValidUTF8(q.Get("has"), ""))}
+	// No text to highlight is longer, and it is looked for in every sample.
+	if has := []rune(f.Has); len(has) > maxHighlightLen {
+		f.Has = strings.TrimSpace(string(has[:maxHighlightLen]))
+	}
 	f.SourceID, _ = strconv.ParseInt(q.Get("source"), 10, 64)
 	keep = url.Values{}
 	for _, k := range []string{"q", "source", "verdict", "sort"} {
 		if v := strings.TrimSpace(q.Get(k)); v != "" && (k != "source" || v != "0") {
 			keep.Set(k, v)
 		}
+	}
+	if f.Has != "" {
+		keep.Set("has", f.Has)
 	}
 	return view, f, keep
 }
@@ -352,7 +369,11 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	view, f, keep := listOf(q, "")
 	counts := s.Store.StateCounts()
 	var tabs []tab
-	for _, v := range views {
+	shown := views
+	if view.Key == openView.Key || f.Has != "" { // also from another list, to get back
+		shown = append([]listView{openView}, views...)
+	}
+	for _, v := range shown {
 		n := 0
 		for _, st := range v.States {
 			n += counts[st]
@@ -386,7 +407,7 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	// Where a fix is or was under way, its pull request is shown in the
 	// list, or what its agent found when there was nothing to fix.
 	var ids []int64
-	if view.Key == "nerdr" || view.Key == "errors" || view.Key == "watching" || view.Key == "fixed" || view.Key == "manual" || view.Key == "other" {
+	if view.Key == "nerdr" || view.Key == "errors" || view.Key == "watching" || view.Key == "fixed" || view.Key == "manual" || view.Key == "other" || view.Key == openView.Key {
 		for _, inc := range incs {
 			ids = append(ids, inc.ID)
 		}

@@ -2283,6 +2283,7 @@ type Filter struct {
 	SourceID int64  // 0: every source
 	Verdict  string // "": any
 	Text     string // in the title, the message or the service; "": any
+	Has      string // anywhere in what is known of it, all its samples too, in letters of either case; "": any
 	Sort     string // "count", "recent" (the last 24 hours), "first"; else last seen
 }
 
@@ -2307,6 +2308,11 @@ func (f Filter) where() (where string, args []any) {
 		where += ` AND (i.title LIKE ? ESCAPE '\' OR i.template LIKE ? ESCAPE '\' OR i.service LIKE ? ESCAPE '\' OR
 			(SELECT coalesce(nullif(x.message,''),x.text) FROM samples x WHERE x.incident_id=i.id ORDER BY x.ts DESC, x.id DESC LIMIT 1) LIKE ? ESCAPE '\')`
 		args = append(args, like, like, like, like)
+	}
+	if f.Has != "" {
+		where += ` AND (has_text(i.title,?) OR has_text(i.template,?) OR has_text(tidy(i.template),?) OR has_text(i.service,?) OR
+			EXISTS (SELECT 1 FROM samples x WHERE x.incident_id=i.id AND (has_text(x.text,?) OR has_text(said(x.message,x.text,i.template),?))))`
+		args = append(args, f.Has, f.Has, f.Has, f.Has, f.Has, f.Has)
 	}
 	return where, args
 }

@@ -21,8 +21,6 @@ var (
 	// The package of an exception, which takes the room of what it says.
 	rePackage = regexp.MustCompile(`\b(?:[a-z_][\w$]*\.){2,}([A-Z][\w$]*(?:Exception|Error|Throwable))\b`)
 	reCode    = regexp.MustCompile("`[^`]+`") // set apart in a headline
-	// The marks logs.Normalize puts for what varies between occurrences.
-	reVaries = regexp.MustCompile(`<(?:uuid|email|ts|ip|hex|str|n|id)>`)
 )
 
 // headline gives the heading of an error's page: the title triage gave,
@@ -51,28 +49,16 @@ func headline(title, message string, mark ...*highlight) template.HTML {
 	return template.HTML(b.String())
 }
 
-// tidy gives a message as errors are grouped by it for a person to read:
-// an … for each thing that varies.
-func tidy(template string) string { return reVaries.ReplaceAllString(template, "…") }
-
 // says is what an error says, with the names and numbers it had the last
-// time: the message of the latest of its samples. One kept before their
-// messages were is read again; where it was cut, what is read may be a
-// piece of something else, and counts only if it is what the error is
-// grouped by. With none of them, it is that, with its marks made tidy.
+// time: what the latest of its samples that can be read says. With none of
+// them, it is what the error is grouped by, with its marks made tidy.
 func says(template string, samples []store.Sample) string {
 	for _, x := range samples {
-		if x.Message != "" {
-			return x.Message
-		}
-		en := logs.Entry{Line: x.Text}
-		logs.Parse(&en)
-		message := strings.Join(strings.Fields(en.Message), " ")
-		if message != "" && (!strings.Contains(x.Text, "\n… (cut)\n") || logs.Normalize(en.Message) == template) {
+		if message := logs.Said(x.Message, x.Text, template); message != "" {
 			return message
 		}
 	}
-	return tidy(template)
+	return logs.Tidy(template)
 }
 
 // messages gives what each of incs says.

@@ -192,7 +192,9 @@ The last two do not create a rule, so the issue returns if it occurs again.
 
 You can search the list, filter it by source and verdict, sort it by occurrences in
 the last 24 hours, and act on multiple issues at once. Issues containing text you
-specify under **Settings** are highlighted.
+specify under **Settings** are highlighted. Click a highlighted text on an issue to list
+all open issues that contain it, whichever view they are in. Fixed, handled, dismissed,
+and rejected issues are left out, and so are those combined into another issue.
 
 The bar at the top of an issue's page has arrows to the previous and next issue, and
 buttons for what you can do with it. A choice with more to fill in opens above the
