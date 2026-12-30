@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -231,6 +232,10 @@ type SetupFile struct {
 	Made     string            `json:"made"`
 	Settings map[string]string `json:"settings"`
 	Sources  []SetupSource     `json:"sources"`
+	// Only in a file of everything. The issues are there to be read: they
+	// are not taken in.
+	Rules  *store.RuleFile `json:"rules,omitempty"`
+	Issues []IssueFile     `json:"issues,omitempty"`
 }
 
 type SetupSource struct {
@@ -262,29 +267,111 @@ var portable = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.Key
 	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyAnalysisAgent, engine.KeyAnalysisModel, engine.KeyDigAgent, engine.KeyDigModel, engine.KeyHighlight,
 	engine.KeyFixedWhen, engine.KeyCooldownHours, engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyRetainDays, engine.KeyNotifyFormat, engine.KeyNotifyEvents}
 
+// setupExport gives the settings and the sources as a file.
 func (s *Server) setupExport(w http.ResponseWriter, r *http.Request) {
-	file := SetupFile{Setup: 1, Made: time.Now().UTC().Format(time.RFC3339), Settings: map[string]string{}}
+	s.exportSetup(w, "logmaster-setup", true, false)
+}
+
+// sourcesExport gives the sources alone, as a setup file that says
+// nothing of the settings: taken in, it leaves those as they are.
+func (s *Server) sourcesExport(w http.ResponseWriter, r *http.Request) {
+	s.exportSetup(w, "logmaster-sources", false, false)
+}
+
+// everythingExport gives the setup with the do-not-fix rules, and the
+// lists of issues that can be exported, in one file.
+func (s *Server) everythingExport(w http.ResponseWriter, r *http.Request) {
+	s.exportSetup(w, "logmaster-everything", true, true)
+}
+
+func (s *Server) exportSetup(w http.ResponseWriter, name string, withSettings, everything bool) {
+	defaults := map[string]string{}
 	for _, k := range portable {
-		file.Settings[k] = s.Store.Setting(k, settingDefaults[k])
+		defaults[k] = settingDefaults[k]
 	}
-	sources, err := s.Store.Sources()
+	// All as at one time: a rule names its source, and is for every source
+	// where there is none of that name, and an issue is in one list only.
+	var file SetupFile
+	err := s.Store.View(func(from store.Snapshot) error {
+		settings, err := from.Settings(defaults)
+		if err != nil {
+			return err
+		}
+		if !withSettings {
+			settings = map[string]string{}
+		}
+		sources, err := from.Sources()
+		if err != nil {
+			return err
+		}
+		if file, err = setupFile(settings, sources); err != nil || !everything {
+			return err
+		}
+		rules, err := from.ExportRules()
+		if err != nil {
+			return err
+		}
+		file.Rules = &rules
+		for _, view := range views {
+			if exported[view.Key] == "" {
+				continue
+			}
+			issues, err := issueFile(from, view, store.Filter{States: view.States})
+			if err != nil {
+				return err
+			}
+			file.Issues = append(file.Issues, issues)
+		}
+		return nil
+	})
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		exportFailed(w, err)
 		return
 	}
+	download(w, name, file)
+}
+
+// errSecret is a source that is not exported, for what its address may hold.
+type errSecret struct{ source string }
+
+func (e errSecret) Error() string {
+	return "Source " + e.source + " may include credentials in its URL (a username, a password, or text after ? or #) and cannot be exported. Edit the source so its URL is only the base URL, with the token in an environment variable, then export again."
+}
+
+func exportFailed(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	if errors.As(err, &errSecret{}) {
+		code = http.StatusConflict
+	}
+	http.Error(w, err.Error(), code)
+}
+
+// setupFile makes a setup file of settings and sources.
+func setupFile(settings map[string]string, sources []store.Source) (SetupFile, error) {
+	file := SetupFile{Setup: 1, Made: time.Now().UTC().Format(time.RFC3339), Settings: settings}
 	for _, x := range sources {
 		// The file is to hold no secret, and an address may: one stored
 		// before that was refused.
 		if u, err := url.Parse(x.URL); x.Kind == "loki" && (err != nil || u.User != nil || !source.Bare(x.URL)) {
-			http.Error(w, "Source "+x.Name+" may include credentials in its URL (a username, a password, or text after ? or #) and cannot be exported. Edit the source so its URL is only the base URL, with the token in an environment variable, then export again.", http.StatusConflict)
-			return
+			return file, errSecret{x.Name}
 		}
 		file.Sources = append(file.Sources, SetupSource{Name: x.Name, Kind: x.Kind, URL: x.URL, Query: x.Query, TokenEnv: x.TokenEnv, User: x.User, Tenant: x.Tenant,
 			ServiceLabel: x.ServiceLabel, Repo: x.Repo, RepoLabel: x.RepoLabel, RepoMap: x.RepoMap, MinLevel: x.MinLevel, PollSeconds: x.PollSeconds, Enabled: x.Enabled,
 			TaskTemplate: x.TaskTemplate, TriageGuide: x.TriageGuide, Ignore: x.Ignore, MaxBehindHours: x.MaxBehindHours})
 	}
-	body, _ := json.MarshalIndent(file, "", "  ")
+	return file, nil
+}
+
+// download gives v as a JSON file to save, named by name and the date.
+func download(w http.ResponseWriter, name string, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", `attachment; filename="logmaster-setup-`+time.Now().Format("2006-01-02")+`.json"`)
-	w.Write(append(body, '\n'))
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`-`+time.Now().Format("2006-01-02")+`.json"`)
+	out := bufio.NewWriter(w)
+	// What is written has only texts and numbers, which can all be
+	// written: what fails is the way to the browser, and it sees that.
+	if err := writeFile(out, v); err != nil {
+		return
+	}
+	out.WriteByte('\n')
+	out.Flush()
 }

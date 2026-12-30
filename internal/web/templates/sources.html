@@ -23,4 +23,17 @@
 {{else}}
 <div class="empty">No sources configured yet.</div>
 {{end}}
+<div class="panel share" style="margin-top:40px">
+  <h2>Import &amp; export</h2>
+  <p class="hint">Export all sources as JSON to back up or reuse in another logmaster instance. Tokens are referenced by environment variable name only, and auto mode stays local. Free text is exported as written (LogQL queries, lines to ignore, task templates, triage instructions), so check it for secrets before sharing the file. To include the settings as well, use Import &amp; export configuration under <a href="/settings">Settings</a>.</p>
+  <p class="hint">Import shows what the file would change before anything is stored. Sources with matching names are overwritten; new sources, and those that would read from another place, are saved disabled. If the file also has settings, they are imported too.</p>
+  <div class="actions">
+    {{if .D.Sources}}<a class="edit" href="/sources/export" download>Export sources</a>{{end}}
+    <form method="post" action="/settings/import" enctype="multipart/form-data" class="import">
+      <input type="hidden" name="from" value="sources">
+      <input type="file" name="file" accept=".json,application/json" required aria-label="Sources file">
+      <button>Import</button>
+    </form>
+  </div>
+</div>
 {{end}}

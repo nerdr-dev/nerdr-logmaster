@@ -228,6 +228,17 @@ another logmaster instance. Rules match where service names are the same. A
 source-specific rule applies to the source with the same name, or to all sources if
 no matching source exists.
 
+To save the issues themselves, open **Not a code bug** or **Do not fix** under
+**Issues** and choose **Export**. The JSON file has every issue in the list, on all
+pages, with the filter you have set. `verdict` is the current verdict, and
+`triage_reason` is what triage said. If the agent that was to fix the issue found nothing
+to fix, that is in `finding`, and the verdict can differ from what triage concluded. The
+do-not-fix rule that covers the issue is included with its reason.
+
+Log samples are left out, but the message of an issue is text from the logs and can be a
+whole log line. Reasons, findings, and rules are exported as written. Check the file for
+sensitive details before sharing it. It is for reading elsewhere and cannot be imported.
+
 ## When an issue is fixed
 
 When a fix is merged, the issue moves to **Merged, watching**. It moves to **Fixed**
@@ -349,8 +360,22 @@ their descriptions.
 ## Moving the setup
 
 Under **Settings**, you can export sources and settings as a JSON file and import it
-into another logmaster instance. The file contains no secrets. Before anything is
-saved, logmaster shows what will change and asks you to confirm.
+into another logmaster instance. Tokens are named by their environment variable only.
+The webhook URL, the public URL, the task receiver, the scheduled analysis, and auto
+mode are not exported.
+Free text such as queries and task templates is exported as written, so check it for
+secrets. Before anything is saved, logmaster shows what will change and asks you to
+confirm.
+
+**Export everything** puts the settings, the sources, the do-not-fix rules, and the
+issues under **Not a code bug** and **Do not fix** in one file. Import it in the same
+place: settings, sources, and rules are imported together or not at all, after you have
+confirmed them. The issues are for reading and are not imported. They contain text from
+the logs, so check the file before sharing it. For a full copy of one instance, use
+`logmaster backup`.
+
+Under **Sources**, you can export the sources alone. Importing that file leaves the
+settings as they are.
 
 An import cannot silently start anything new:
 

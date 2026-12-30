@@ -162,6 +162,7 @@ func TestSetupAsAFile(t *testing.T) {
 	s, st, _ := newServer(t)
 	s.FileDirs = []string{"/srv/logs"}
 	st.SetSettings(map[string]string{engine.KeyAutoMode: "on", engine.KeyNotifyURL: "https://hooks.example/secret", engine.KeyTriageDaily: "77", engine.KeyTaskTemplate: "Fix {{title}}"})
+	st.SetSettings(map[string]string{engine.KeyAnalysisEvery: "7", engine.KeyAnalysisDays: "90", engine.KeyAnalysisLists: "manual", engine.KeyAnalysisCombine: "1", engine.KeyAnalysisRaise: "1"})
 	st.SaveSource(store.Source{Name: "prod", Kind: "loki", URL: "http://loki:3100", Query: `{app="api"}`, TokenEnv: "LOGMASTER_LOKI", MinLevel: "warn", PollSeconds: 45, Enabled: true, Auto: true, Repo: "api", Ignore: "healthz", MaxBehindHours: 6})
 	st.SaveSource(store.Source{Name: "files", Kind: "file", URL: "/srv/logs/app.log", MinLevel: "error", PollSeconds: 30, Enabled: true})
 	w := httptest.NewRecorder()
@@ -176,6 +177,15 @@ func TestSetupAsAFile(t *testing.T) {
 	if json.Unmarshal(file, &parsed) != nil || len(parsed.Sources) != 2 || parsed.Settings[engine.KeyTriageDaily] != "77" {
 		t.Fatalf("the setup file is read as %+v", parsed)
 	}
+	// When an analysis runs by itself, and what it may do, is not in the
+	// file, and is not taken from one that says it.
+	for k := range engine.ScheduleDefaults {
+		if _, ok := parsed.Settings[k]; ok {
+			t.Errorf("%s is in the setup file", k)
+		}
+		parsed.Settings[k] = st.Setting(k, "")
+	}
+	file, _ = json.Marshal(parsed)
 
 	// A password in an address is not stored from a form, and one stored
 	// before that was refused does not go into a file.
@@ -282,6 +292,11 @@ func TestSetupAsAFile(t *testing.T) {
 	}
 	if st2.Setting(engine.KeyAutoMode, "") != "off" || st2.Setting(engine.KeyNotifyURL, "") != "" || st2.SettingInt(engine.KeyTriageDaily, 0) != 77 || st2.Setting(engine.KeyTaskTemplate, "") != "Fix {{title}}" {
 		t.Error("the settings taken in are not those of the file, or more than those")
+	}
+	for k := range engine.ScheduleDefaults {
+		if v := st2.Setting(k, ""); v != "" {
+			t.Errorf("a file set %s to %q", k, v)
+		}
 	}
 }
 

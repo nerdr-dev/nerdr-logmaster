@@ -2612,13 +2612,13 @@ func (e *Engine) SaveSettingsSeen(values map[string]string, seen store.Seen) err
 	return nil
 }
 
-// ImportSetup stores the settings and sources of a setup file, all or
+// ImportSetup stores the settings, sources and rules of a setup file, all or
 // none, if what is stored is still as the one who confirmed them saw it.
 // None of the settings are of what takes the tasks.
-func (e *Engine) ImportSetup(values map[string]string, sources []store.Source, seen store.Setup) error {
+func (e *Engine) ImportSetup(values map[string]string, sources []store.Source, rules *store.RuleFile, expect []store.FileRule, seen store.Setup) error {
 	e.nerdrMu.Lock() // nothing is sent meanwhile
 	defer e.nerdrMu.Unlock()
-	return e.Store.ApplySetup(values, sources, seen)
+	return e.Store.ApplySetup(values, sources, rules, expect, seen)
 }
 
 // AwaitReceiver waits, for a short while at most, until it is known
