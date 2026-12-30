@@ -1155,6 +1155,7 @@ func TestBranchIsCalledWhatItIsAbout(t *testing.T) {
 	}{
 		{store.Incident{TriageBranch: "日本", Title: "Nil order in Cart.total"}, "nil-order-in-cart-total"},
 		{store.Incident{Template: "user <n> not found"}, "user-not-found"},
+		{store.Incident{TriageBranch: "handle-missing-address-in-checkout"}, "handle-missing-address"},
 		{store.Incident{}, "fix-error"},
 	} {
 		if got := BranchFor(c.inc); got != c.want {

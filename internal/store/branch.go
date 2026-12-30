@@ -13,24 +13,47 @@ var (
 	unaccents = strings.NewReplacer("æ", "ae", "ø", "o", "å", "a", "ä", "a", "ö", "o", "ü", "u", "é", "e", "è", "e", "ß", "ss")
 )
 
-const maxSlug = 50
+const (
+	maxSlug  = 50 // of a name somebody chose
+	maxShort = 30 // of one logmaster suggests
+)
+
+// reDangling is what a name cut short is not to end with.
+var reDangling = regexp.MustCompile(`(-(a|an|and|as|at|by|for|from|in|is|of|on|or|the|to|when|with))+$`)
 
 // Slug makes words for a branch name of text: lowercase letters and
 // digits with a hyphen between the words, not more of them than one takes
 // in, and "" when there are none. The text may be a log's, or an agent's
 // that read one: nothing else of it gets into a branch name.
 func Slug(text string) string {
-	s := unaccents.Replace(reHolder.ReplaceAllString(strings.ToLower(text), " "))
-	s = strings.Trim(rePlain.ReplaceAllString(s, "-"), "-")
-	if len(s) > maxSlug {
-		// At the end of a word, when there is one.
-		if i := strings.LastIndexByte(s[:maxSlug+1], '-'); i > 0 {
-			s = s[:i]
-		} else {
-			s = s[:maxSlug]
-		}
+	s, _ := slug(text, maxSlug)
+	return s
+}
+
+// ShortSlug is Slug for a name nobody chose, of a title or an agent's
+// words: shorter, and with no "in" or "the" left last where it was cut.
+func ShortSlug(text string) string {
+	s, cut := slug(text, maxShort)
+	if cut {
+		s = reDangling.ReplaceAllString(s, "")
 	}
 	return s
+}
+
+// slug also says whether something was cut off.
+func slug(text string, most int) (string, bool) {
+	s := unaccents.Replace(reHolder.ReplaceAllString(strings.ToLower(text), " "))
+	s = strings.Trim(rePlain.ReplaceAllString(s, "-"), "-")
+	cut := len(s) > most
+	if cut {
+		// At the end of a word, when there is one.
+		if i := strings.LastIndexByte(s[:most+1], '-'); i > 0 {
+			s = s[:i]
+		} else {
+			s = s[:most]
+		}
+	}
+	return s, cut
 }
 
 // codeFirst and codeRest are what a branch's code is made of. No vowels:

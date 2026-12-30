@@ -353,7 +353,7 @@ func (e *Engine) SendFinding(analysisID int64, n int, lead int64, others []int64
 			with.related = append(with.related, inc)
 		}
 	}
-	return e.approveIn(lead, store.GenOf(gens, lead), "user", "", repos, f.Title, nil, &folder, &with, gens)
+	return e.approveIn(lead, store.GenOf(gens, lead), "user", "", repos, store.ShortSlug(f.Title), nil, &folder, &with, gens)
 }
 
 // FindingRepos gives what a page shows of where findings would be sent,

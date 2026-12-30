@@ -30,6 +30,21 @@ func TestBranchName(t *testing.T) {
 	}
 }
 
+func TestShortSlug(t *testing.T) {
+	for text, want := range map[string]string{
+		"handle-missing-address":                                    "handle-missing-address",
+		"Handle missing address in checkout":                        "handle-missing-address",
+		"handle-missing-address-in-deserializationexceptionhandler": "handle-missing-address",
+		"log in":                "log-in",
+		strings.Repeat("x", 80): strings.Repeat("x", 30),
+		"日本":                    "",
+	} {
+		if got := ShortSlug(text); got != want {
+			t.Errorf("%q: %s, want %s", text, got, want)
+		}
+	}
+}
+
 func TestBranchCode(t *testing.T) {
 	seen := map[string]bool{}
 	for range 1000 {
