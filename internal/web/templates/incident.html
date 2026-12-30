@@ -37,7 +37,7 @@
 <p class="lead">
   <span class="chip">{{state .State}}</span>
   {{if .Verdict}}<span class="chip v-{{.Verdict}}">{{verdict .Verdict}}</span>{{end}}
-  {{range $.D.Hits}}<span class="chip hit" title="Highlighted: contains this text">{{.}}</span>{{end}}
+  {{range $.D.Hits}}<a class="chip hit" href="/?view=open&has={{.}}" title="Highlighted: contains this text. Show all open issues that do">{{.}}</a>{{end}}
   {{if .Regression}}<span class="chip bad">regression</span>{{end}}
   {{if .AutoWould}}<span class="chip warn" title="Shadow mode: eligible for auto mode (concurrency and hourly limits not applied)">would auto-send</span>{{end}}
 </p>

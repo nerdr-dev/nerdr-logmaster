@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nerdr-dev/nerdr-logmaster/internal/engine"
+	"github.com/nerdr-dev/nerdr-logmaster/internal/logs"
 	"github.com/nerdr-dev/nerdr-logmaster/internal/store"
 )
 
@@ -95,7 +96,8 @@ func (h *highlight) write(b *strings.Builder, s string) {
 // highlights gives what is to stand out, and of incs which do and for
 // what. An error is looked for in what is known of it: its title,
 // message and service, and the lines of the log kept of it, where the
-// names and numbers are that its message leaves out.
+// names and numbers are that its message leaves out. The store looks in
+// the same for store.Filter.Has: a text found here is found there.
 func (s *Server) highlights(incs []store.Incident, samples map[int64][]store.Sample, says map[int64]string) (*highlight, map[int64][]string) {
 	h := newHighlight(s.Store.Setting(engine.KeyHighlight, ""))
 	hits := map[int64][]string{}
@@ -103,9 +105,9 @@ func (s *Server) highlights(incs []store.Incident, samples map[int64][]store.Sam
 		return nil, hits
 	}
 	for _, inc := range incs {
-		in := []string{says[inc.ID], inc.Title, inc.Template, inc.Service}
+		in := []string{says[inc.ID], inc.Title, inc.Template, logs.Tidy(inc.Template), inc.Service}
 		for _, x := range samples[inc.ID] {
-			in = append(in, x.Text, x.Message)
+			in = append(in, x.Text, logs.Said(x.Message, x.Text, inc.Template))
 		}
 		if texts := h.found(in...); len(texts) > 0 {
 			hits[inc.ID] = texts
