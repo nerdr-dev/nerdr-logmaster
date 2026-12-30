@@ -137,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /incident/{id}", s.incident)
 	mux.HandleFunc("POST /incident/{id}/{action}", s.incidentAction)
 	mux.HandleFunc("POST /incidents/bulk", s.bulk)
+	mux.HandleFunc("GET /incidents/export", s.issuesExport)
 	mux.HandleFunc("POST /rules/{id}/edit", s.ruleEdit)
 	mux.HandleFunc("POST /sources/test", s.sourceTest)
 	mux.HandleFunc("POST /settings/notice", s.noticeTest)
@@ -154,6 +155,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /rules/export", s.rulesExport)
 	mux.HandleFunc("POST /rules/import", s.rulesImport)
 	mux.HandleFunc("GET /sources", s.sources)
+	mux.HandleFunc("GET /sources/export", s.sourcesExport)
 	mux.HandleFunc("GET /sources/{id}", s.sourceEdit)
 	mux.HandleFunc("POST /sources", s.sourceSave)
 	mux.HandleFunc("POST /sources/{id}/delete", s.sourceDelete)
@@ -161,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sources/{id}/read", s.sourceRead)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /settings/export", s.setupExport)
+	mux.HandleFunc("GET /settings/export/all", s.everythingExport)
 	mux.HandleFunc("POST /settings/import", s.setupImport)
 	mux.HandleFunc("POST /settings/import/confirm", s.setupConfirm)
 	mux.HandleFunc("GET /settings", s.settings)
@@ -400,7 +403,8 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	}
 	sources, _ := s.Store.Sources()
 	d := map[string]any{"Tabs": tabs, "View": view.Key, "Incidents": incs, "NoSources": len(sources) == 0, "Sources": sources,
-		"Page": page, "Pages": pages, "Prev": page - 1, "Next": page + 1, "Total": total,
+		"CanExport": exported[view.Key] != "" && total > 0,
+		"Page":      page, "Pages": pages, "Prev": page - 1, "Next": page + 1, "Total": total,
 		"F": f, "Filter": template.URL(filter), "Filtered": len(keep) > 0, "Here": "view=" + view.Key + filter + "&page=" + strconv.Itoa(page),
 		// What a person can decide on can be decided on many at a time.
 		"Bulk": view.Key == "errors" || view.Key == "manual" || view.Key == "waiting" || view.Key == "other"}
@@ -889,14 +893,7 @@ func (s *Server) rulesExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	body, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", `attachment; filename="logmaster-do-not-fix-`+time.Now().Format("2006-01-02")+`.json"`)
-	w.Write(append(body, '\n'))
+	download(w, "logmaster-do-not-fix", file)
 }
 
 // maxRuleFile is how large a file of rules may be.
@@ -922,6 +919,11 @@ func (s *Server) rulesImport(w http.ResponseWriter, r *http.Request) {
 		back(w, r, "/rules", "", err)
 		return
 	}
+	back(w, r, "/rules", importedRules(res), nil)
+}
+
+// importedRules says what came of taking in rules.
+func importedRules(res store.Imported) string {
 	msg := fmt.Sprintf("Imported %d rules.", res.Added)
 	if res.Known > 0 {
 		msg += fmt.Sprintf(" %d already existed.", res.Known)
@@ -935,7 +937,7 @@ func (s *Server) rulesImport(w http.ResponseWriter, r *http.Request) {
 	if res.Suppress > 0 {
 		msg += fmt.Sprintf(" %d open issues are now suppressed.", res.Suppress)
 	}
-	back(w, r, "/rules", msg, nil)
+	return msg
 }
 
 func (s *Server) ruleEdit(w http.ResponseWriter, r *http.Request) {

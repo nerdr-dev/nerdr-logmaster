@@ -4,6 +4,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -394,6 +395,41 @@ func (s *Store) tx(fn func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// querier is what reads: the database as it is, or a transaction.
+type querier interface {
+	Query(string, ...any) (*sql.Rows, error)
+	QueryRow(string, ...any) *sql.Row
+}
+
+// Snapshot reads what is stored as it was at one time.
+type Snapshot struct{ tx *sql.Tx }
+
+// View has fn read what is stored, all of it as at one time, whatever is
+// changed meanwhile. It holds up no change.
+func (s *Store) View(fn func(Snapshot) error) error {
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return fn(Snapshot{tx})
+}
+
+// These are as those of Store, but each says when it could not read all.
+
+func (x Snapshot) Settings(defs map[string]string) (map[string]string, error) {
+	return settingsFrom(x.tx, defs)
+}
+func (x Snapshot) Sources() ([]Source, error)            { return sourcesFrom(x.tx) }
+func (x Snapshot) Rules(activeFor int64) ([]Rule, error) { return rulesFrom(x.tx, activeFor) }
+func (x Snapshot) ExportRules() (RuleFile, error)        { return exportRules(x.tx) }
+func (x Snapshot) Find(f Filter, limit, offset int) ([]Incident, int, error) {
+	return findFrom(x.tx, f, limit, offset)
+}
+func (x Snapshot) LatestDispatches(ids []int64) (map[int64]Dispatch, error) {
+	return latestFrom(x.tx, ids)
+}
+
 // ---- settings ----
 
 // Setting gives the value stored for key, or def.
@@ -426,9 +462,7 @@ func (s *Store) SettingsStrict(defs map[string]string) (map[string]string, error
 	return settingsFrom(s.db, defs)
 }
 
-func settingsFrom(q interface {
-	Query(string, ...any) (*sql.Rows, error)
-}, defs map[string]string) (map[string]string, error) {
+func settingsFrom(q querier, defs map[string]string) (map[string]string, error) {
 	keys, args := make([]string, 0, len(defs)), make([]any, 0, len(defs))
 	out := make(map[string]string, len(defs))
 	for k, def := range defs {
@@ -487,8 +521,10 @@ func scanSource(r scanner) (Source, error) {
 	return x, err
 }
 
-func (s *Store) Sources() ([]Source, error) {
-	rows, err := s.db.Query(`SELECT ` + sourceCols + ` FROM sources ORDER BY name`)
+func (s *Store) Sources() ([]Source, error) { return sourcesFrom(s.db) }
+
+func sourcesFrom(q querier) ([]Source, error) {
+	rows, err := q.Query(`SELECT ` + sourceCols + ` FROM sources ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -1338,7 +1374,9 @@ func contains(list []string, s string) bool {
 
 // Rules lists the do-not-fix rules, newest first; with activeFor only
 // those in force for that source.
-func (s *Store) Rules(activeFor int64) ([]Rule, error) {
+func (s *Store) Rules(activeFor int64) ([]Rule, error) { return rulesFrom(s.db, activeFor) }
+
+func rulesFrom(db querier, activeFor int64) ([]Rule, error) {
 	q := `SELECT r.id,r.title,r.reason,r.source_id,coalesce(s.name,''),r.template,r.expires_at,r.created_at,
 		(SELECT count(*) FROM rule_fingerprints f WHERE f.rule_id=r.id)
 		FROM rules r LEFT JOIN sources s ON s.id=r.source_id`
@@ -1347,7 +1385,7 @@ func (s *Store) Rules(activeFor int64) ([]Rule, error) {
 		q += ` WHERE r.source_id IN (0,?) AND (r.expires_at=0 OR r.expires_at>?)`
 		args = []any{activeFor, now()}
 	}
-	rows, err := s.db.Query(q+` ORDER BY r.id DESC`, args...)
+	rows, err := db.Query(q+` ORDER BY r.id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1364,16 +1402,16 @@ func (s *Store) Rules(activeFor int64) ([]Rule, error) {
 		return nil, err
 	}
 	rows.Close()
-	return out, s.variants(out)
+	return out, variants(db, out)
 }
 
 // variants fills in the Variants of rules.
-func (s *Store) variants(rules []Rule) error {
+func variants(db querier, rules []Rule) error {
 	at := make(map[int64]int, len(rules))
 	for i, r := range rules {
 		at[r.ID] = i
 	}
-	rows, err := s.db.Query(`SELECT f.rule_id,f.template FROM rule_fingerprints f JOIN rules r ON r.id=f.rule_id
+	rows, err := db.Query(`SELECT f.rule_id,f.template FROM rule_fingerprints f JOIN rules r ON r.id=f.rule_id
 		WHERE f.template<>'' AND f.template<>r.template GROUP BY f.rule_id,f.template ORDER BY max(f.rowid) DESC`)
 	if err != nil {
 		return err
@@ -2359,14 +2397,18 @@ func (s *Store) Around(f Filter, id int64) (ids []int64, in bool, err error) {
 // Find lists the incidents f picks, a page of them, and says how many
 // there are in all.
 func (s *Store) Find(f Filter, limit, offset int) (out []Incident, total int, err error) {
+	return findFrom(s.db, f, limit, offset)
+}
+
+func findFrom(db querier, f Filter, limit, offset int) (out []Incident, total int, err error) {
 	if len(f.States) == 0 {
 		return nil, 0, nil // of no state there are none
 	}
 	where, args := f.where()
-	if err := s.db.QueryRow(`SELECT count(*) FROM incidents i WHERE `+where, args...).Scan(&total); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM incidents i WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE `+where+` ORDER BY `+f.order()+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	rows, err := db.Query(`SELECT `+incidentCols+incidentFrom+`WHERE `+where+` ORDER BY `+f.order()+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -2430,26 +2472,36 @@ func (s *Store) SamplesOf(ids []int64) map[int64][]Sample {
 
 // LatestDispatches gives the last dispatch of each of the incidents that has one.
 func (s *Store) LatestDispatches(ids []int64) map[int64]Dispatch {
+	out, _ := latestFrom(s.db, ids) // those that could be read
+	return out
+}
+
+func latestFrom(db querier, ids []int64) (map[int64]Dispatch, error) {
 	out := map[int64]Dispatch{}
 	if len(ids) == 0 {
-		return out
+		return out, nil
 	}
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.Query(`SELECT `+dispatchCols+` FROM dispatches WHERE id IN
+	rows, err := db.Query(`SELECT `+dispatchCols+` FROM dispatches WHERE id IN
 		(SELECT max(id) FROM dispatches WHERE incident_id IN (?`+strings.Repeat(",?", len(ids)-1)+`) GROUP BY incident_id)`, args...)
 	if err != nil {
-		return out
+		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		if d, err := scanDispatch(rows); err == nil {
+		if d, scanErr := scanDispatch(rows); scanErr == nil {
 			out[d.IncidentID] = d
+		} else if err == nil {
+			err = scanErr
 		}
 	}
-	return out
+	if err == nil {
+		err = rows.Err()
+	}
+	return out, err
 }
 
 // ---- notices ----

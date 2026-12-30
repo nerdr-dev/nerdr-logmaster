@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 )
 
 // Setup is what a setup file is laid over, as it was when it was read:
@@ -18,11 +19,13 @@ type Setup struct {
 
 // ErrSetupChanged is a setup not stored: what it was to be laid over is
 // no longer what the one who confirmed it saw.
-var ErrSetupChanged = errors.New("the settings or sources were changed since the import was shown; nothing was imported, choose the file again")
+var ErrSetupChanged = errors.New("the settings, sources, or rules were changed since the import was shown; nothing was imported, choose the file again")
 
 // ApplySetup stores settings and sources, all of them or none, and only
-// while what is stored is as seen has it.
-func (s *Store) ApplySetup(values map[string]string, sources []Source, seen Setup) error {
+// while what is stored is as seen has it. With rules, those are taken in
+// along with them, as ImportRules does, for the sources as they then are.
+// The rules made must be those of expect, or nothing is stored.
+func (s *Store) ApplySetup(values map[string]string, sources []Source, rules *RuleFile, expect []FileRule, seen Setup) error {
 	return s.tx(func(tx *sql.Tx) error {
 		now, err := settingsFrom(tx, seen.Defaults)
 		if err != nil {
@@ -57,8 +60,36 @@ func (s *Store) ApplySetup(values map[string]string, sources []Source, seen Setu
 				return err
 			}
 		}
-		return nil
+		if rules == nil {
+			return nil
+		}
+		_, made, err := importRules(tx, *rules)
+		if err == nil && !reflect.DeepEqual(made, expect) {
+			err = ErrSetupChanged
+		}
+		return err
 	})
+}
+
+// PreviewRules says what would come of taking in rules once sources are
+// stored, and which rules would be made. Nothing is stored.
+func (s *Store) PreviewRules(sources []Source, rules RuleFile) (res Imported, made []FileRule, err error) {
+	undo := errors.New("only tried")
+	err = s.tx(func(tx *sql.Tx) error {
+		for _, x := range sources {
+			if _, err := saveSource(tx, x); err != nil {
+				return err
+			}
+		}
+		if res, made, err = importRules(tx, rules); err != nil {
+			return err
+		}
+		return undo
+	})
+	if err == undo {
+		err = nil
+	}
+	return res, made, err
 }
 
 // Seen is the settings a page was made from, by a mark of them: what is

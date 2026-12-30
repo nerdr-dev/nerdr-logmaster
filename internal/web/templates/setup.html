@@ -3,7 +3,7 @@
 {{range .}}<dt>{{.What}}</dt><dd>{{if .Was}}<div class="hint">was</div><pre>{{.Was}}</pre><div class="hint">will be</div>{{end}}<pre>{{if .Is}}{{.Is}}{{else}}(empty){{end}}</pre></dd>
 {{end}}</dl>{{end}}
 {{define "content"}}
-<p class="crumb"><a href="/settings">Settings</a> / Import</p>
+<p class="crumb">{{if .D.FromSources}}<a href="/sources">Sources</a>{{else}}<a href="/settings">Settings</a>{{end}} / Import</p>
 <h1>Confirm import</h1>
 <p class="lead">Nothing is imported yet. A configuration file decides where logs are read from, which tokens are sent there, and what the agents are told. Check every change below.</p>
 {{with .D.Plan}}
@@ -22,11 +22,24 @@
   {{if .Changes}}{{template "changes" .Changes}}{{end}}
 </div>
 {{end}}
+{{if .NewRules}}
+<div class="panel">
+  <h2>New do-not-fix rules: {{.Rules.Added}}</h2>
+  <p>Issues that match are hidden from Needs review, and the triage agent reads the rules. {{with .Rules.Suppress}}{{.}} open issues here will be suppressed.{{end}} {{with .Rules.Widened}}{{.}} rules match no source name here and will apply to all sources.{{end}}</p>
+  <div class="scroll" tabindex="0"><table>
+  <tr><th>Issue</th><th>Reason</th><th>Applies to</th><th>Variants</th><th>Expires</th></tr>
+  {{range .NewRules}}{{$rule := .}}<tr><td>{{.Title}}{{if ne .Title .Template}}<div class="sub">{{.Template}}</div>{{end}}</td><td>{{.Reason}}</td><td>{{if .Source}}{{.Source}}{{else}}All sources{{end}}</td><td><details{{if .Messages}} open{{end}}><summary>{{len .Fingerprints}}</summary>{{range .Fingerprints}}<div class="sub">{{with index $rule.Messages .}}{{.}} {{end}}<code>{{.}}</code></div>{{end}}</details></td><td>{{if .Expires}}{{.Expires}}{{else}}Never{{end}}</td></tr>
+  {{end}}</table></div>
+</div>
+{{end}}
+{{with .Rules.Known}}<p class="hint">{{.}} rules in the file already exist here.</p>{{end}}
+{{with .Rules.Expired}}<p class="hint">{{.}} rules in the file have expired and are skipped.</p>{{end}}
 {{if .Same}}<p class="hint">{{.Same}} sources in the file are already the same here.</p>{{end}}
 {{end}}
 <form method="post" action="/settings/import/confirm">
   <input type="hidden" name="setup" value="{{.D.Setup}}">
+  {{if .D.FromSources}}<input type="hidden" name="from" value="sources">{{end}}
   <input type="hidden" name="mark" value="{{.D.Mark}}">
-  <div class="actions"><button class="primary">Import these changes</button> <a href="/settings">Cancel</a></div>
+  <div class="actions"><button class="primary">Import these changes</button> <a href="{{if .D.FromSources}}/sources{{else}}/settings{{end}}">Cancel</a></div>
 </form>
 {{end}}

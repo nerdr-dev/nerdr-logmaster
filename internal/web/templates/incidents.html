@@ -25,8 +25,10 @@
 <section>
 <div class="heading">
   {{range .D.Tabs}}{{if .Active}}<h1>{{.Label}}</h1>{{end}}{{end}}
-  <a class="refresh" href=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>Refresh</a>
+  <div class="tools">{{if .D.CanExport}}<a class="button" href="/incidents/export?view={{.D.View}}{{.D.Filter}}" download title="Download every issue in this list as JSON, on all pages{{if .D.Filtered}}, with the current filter{{end}}">Export</a>{{end}}
+  <a class="refresh" href=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>Refresh</a></div>
 </div>
+{{if .D.CanExport}}<p class="hint">Export has text from the logs (the message of each issue) and what agents and people wrote. Check the file for sensitive details before sharing it.</p>{{end}}
 <p class="lead">{{if eq .D.View "open"}}Every issue that is not closed: not fixed, handled manually, dismissed, or rejected.
 {{else if eq .D.View "manual"}}These need something done outside the code. Fix each one by hand and describe what you did, or approve it if it is a code bug after all.
 {{else if eq .D.View "watching"}}The fix is merged. An issue moves to Fixed when it has not been seen for the rollout cooldown, and returns as a regression if it is seen after it.
