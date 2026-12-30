@@ -473,7 +473,7 @@ func TestAddToRuleAndNext(t *testing.T) {
 		return w
 	}
 	page := func(i int) string { return "/incident/" + strconv.FormatInt(incs[i].ID, 10) }
-	if body := do("GET", page(1), nil).Body.String(); !strings.Contains(body, "Same issue: add to existing rule") || !strings.Contains(body, "Add &amp; next") || !strings.Contains(body, "Reject as new rule") {
+	if body := do("GET", page(1), nil).Body.String(); !strings.Contains(body, "Same issue: add to existing rule") || !strings.Contains(body, "Add &amp; next") || !strings.Contains(body, "Do not fix &amp; next") {
 		t.Fatal("the error page does not offer both, or not the next")
 	}
 	next := url.Values{"rule": {strconv.FormatInt(rules[0].ID, 10)}, "then": {"next"}}

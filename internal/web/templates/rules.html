@@ -1,7 +1,7 @@
 {{define "title"}}Do not fix{{end}}
 {{define "content"}}
 <h1>Do not fix</h1>
-<p class="lead">Rejected issues. Matching fingerprints are hidden from Needs review. The triage agent checks these rules for new issues and suggests matches for you to confirm. Extending an expired rule reactivates it.</p>
+<p class="lead">Rules for issues you decided not to fix. Matching fingerprints are hidden from Needs review. The triage agent checks these rules for new issues and suggests matches for you to confirm. Extending an expired rule reactivates it.</p>
 <div class="panel share">
   <h2>Import &amp; export</h2>
   <p class="hint">Export your rules as JSON to reuse in another logmaster instance. Rules match by service name and issue fingerprint. Source-specific rules attach to a matching source name, or apply to all sources if none matches. Duplicate rules are skipped. Because the triage agent reads these rules, only import files from sources you trust.</p>
@@ -39,6 +39,6 @@
 {{end}}
 </table></div>
 {{else}}
-<div class="empty">No do-not-fix rules yet. Rejected issues appear here.</div>
+<div class="empty">No do-not-fix rules yet. Choose Do not fix on an issue to add one.</div>
 {{end}}
 {{end}}

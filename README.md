@@ -21,8 +21,8 @@ where a coding agent fixes them.
    even when IDs, numbers, and times differ.
 2. **Triage.** An agent (`claude`, `copilot`, `codex`, or `opencode`) classifies
    each new kind of issue as a code bug, operational, expected behavior, or unsure.
-3. **Decide.** You approve an issue to have it fixed, or reject it so it is
-   ignored. Auto mode can approve code bugs for you.
+3. **Decide.** You approve an issue to have it fixed, or choose **Do not fix**
+   so it is ignored. Auto mode can approve code bugs for you.
 4. **Fix.** nerdr opens a tab with the right repos and an agent that works on the
    fix. Logmaster tracks the pull request and tells you if the issue returns after
    the merge.
@@ -74,12 +74,12 @@ the repos, branch name, and task before sending it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/error-dark.png">
-  <img src="docs/images/error-light.png" alt="An issue page: a bar with arrows and buttons to approve, reject, or resolve the issue, above its details, the agent's reasoning, and log samples">
+  <img src="docs/images/error-light.png" alt="An issue page: a bar with arrows and buttons to approve, not fix, or resolve the issue, above its details, the agent's reasoning, and log samples">
 </picture>
 
 - **Approve** sends the issue to nerdr.
-- **Reject** adds it to the do-not-fix list. When a new issue looks like one you
-  rejected, the agent flags it.
+- **Do not fix** adds a rule, so the issue is ignored from now on. When a new issue
+  looks like one you chose not to fix, the agent flags it.
 - **Mark as fixed** and **Dismiss** clear the issue without creating a rule. It
   reappears if it is seen again.
 

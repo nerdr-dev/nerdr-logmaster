@@ -50,14 +50,14 @@ source.
 The **Triage** page shows what the agent is working on, what is waiting, failed runs
 and when they will be retried, and recent runs with their verdicts and token counts.
 If triage does not run, new issues stay under **Waiting for triage**, where you can
-still approve or reject them.
+still approve them or choose **Do not fix**.
 
 [Security](security.md#triage-agents) explains how each agent is run.
 
 Where an issue goes depends on the verdict:
 
 - Code bugs go to **Needs review**, and so do issues the agent is unsure about and
-  issues that resemble one you rejected.
+  issues that resemble one you chose not to fix.
 - Operational issues that someone has to act on go to **Needs manual action**, and
   so does any issue that resembles one you handled manually.
 - Operational issues that pass by themselves, such as a single timeout, and
@@ -136,8 +136,8 @@ and only suggests unless you turn on one or both of these:
   none leaves the list it is in. Issues you have separated are not combined
   automatically again, and issues you change while the analysis runs are left alone.
 - **Move misjudged issues back to Needs review.** This applies only to issues in **Not a
-  code bug**, and at most once for each issue. Issues you dismissed or rejected stay
-  where they are. You are notified as for other issues that need review.
+  code bug**, and at most once for each issue. Issues you dismissed or chose not to
+  fix stay where they are. You are notified as for other issues that need review.
 
 The **Analysis** page shows when it runs next and what each run changed. An issue is
 included only if it was seen during the period.
@@ -170,13 +170,13 @@ in a list, or by number on an issue's page. They must be from the same source.
 - A fix task includes the combined issues with a sample of each (up to five). Issues
   you combine after you approved it are not added to it, and those you separate after
   that are not taken out of it.
-- Rejecting the remaining issue adds all of them to the rule.
+- Choosing **Do not fix** on the remaining issue adds all of them to the rule.
 - Auto mode can send an issue that triage combined others into, if all of them are code
   bugs. It does not send one that you or an analysis combined, unless it is triaged again. One it had
   approved but not yet sent goes back to **Needs review** when another issue is combined
   into it or separated from it.
-- A page opened before issues were combined cannot approve, reject, dismiss, close,
-  retriage, or combine the ones it did not show: reload it first.
+- A page opened before issues were combined cannot approve, dismiss, close,
+  retriage, combine, or add do-not-fix rules for the ones it did not show: reload it first.
 
 **Separate** on an issue's page undoes it. Triage and scheduled analyses do not combine
 an issue you have separated again.
@@ -184,11 +184,19 @@ an issue you have separated again.
 ## The issue list
 
 - **Approve** sends the issue to be fixed.
-- **Reject** adds it to the do-not-fix list.
+- **Do not fix** adds a rule, so the issue is ignored from now on.
 - **Mark as fixed** is for an issue you fixed yourself.
 - **Dismiss** is for a one-off.
 
-The last two do not create a rule, so the issue returns if it occurs again.
+The last two do not create a rule. A dismissed issue goes back to triage if it occurs
+again. One marked as fixed returns as a regression if it occurs after the **Rollout
+cooldown**.
+
+**Not a code bug** and **Do not fix** are different things. The first is an agent's
+judgment that nothing in the code needs fixing: there is no rule, and the issue stays
+in that list if it occurs again. The second is your decision to ignore an issue, even
+if it is a code bug. You can leave an issue under **Not a code bug**, unless you want a
+rule that helps the agent recognize similar issues.
 
 You can search the list, filter it by source and verdict, sort it by occurrences in
 the last 24 hours, and act on multiple issues at once. Issues containing text you
@@ -206,9 +214,12 @@ links to the surrounding logs.
 
 ## Do not fix
 
-When a new issue resembles one you rejected, the agent flags it. If you confirm, the
-issue is added to the existing rule so the agent recognizes its wording from then
-on. If you reject it instead, it gets its own rule.
+Choosing **Do not fix** on an issue adds a rule. The issue is ignored until the rule
+expires or is deleted.
+
+When a new issue resembles one you chose not to fix, the agent flags it. If you
+confirm, the issue is added to the existing rule so the agent recognizes its wording
+from then on. If you choose **Do not fix** instead, it gets its own rule.
 
 Under **Do not fix**, you can export the list as a JSON file and import it into
 another logmaster instance. Rules match where service names are the same. A
@@ -287,7 +298,7 @@ Auto mode never sends:
 
 - issues that return after a fix
 - issues the agent is unsure about
-- issues that resemble something you rejected
+- issues that resemble something you chose not to fix
 - issues that you, or the agent working on a fix, moved to **Needs manual action**,
   until they are triaged again
 - issues you combined or separated, until they are triaged again

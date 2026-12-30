@@ -67,7 +67,7 @@ produce a misleading suggestion, but a person has to act on it.
 
 If you let a scheduled analysis combine issues or move them back to **Needs review**, a
 log line that tricks the agent can cause that too. It can then hide an issue among those
-combined into another, but cannot reject, dismiss, or send anything. The **Analysis** page
+combined into another, but cannot add do-not-fix rules, dismiss, or send anything. The **Analysis** page
 lists what was changed, and combined issues can be separated.
 
 [Dig deeper](features.md#dig-deeper) sends full samples of the issues it is started for,

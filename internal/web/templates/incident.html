@@ -10,12 +10,12 @@
     {{end}}
   </nav>
   <div class="quick" role="group" aria-label="Quick actions">
-    {{if .D.Suggested}}<a class="button warn" href="#act-match" title="The triage agent thinks you rejected this issue before: compare it with that do-not-fix rule">Possible match</a>{{end}}
+    {{if .D.Suggested}}<a class="button warn" href="#act-match" title="The triage agent thinks you chose Do not fix for this issue before: compare it with that rule">Possible match</a>{{end}}
     {{if eq .D.I.State "manual"}}<a class="button" href="#act-done" title="You did what was needed: move to Handled manually, with a note on what fixed it">Done</a>{{end}}
     {{if eq .D.I.State "merged"}}<a class="button" href="#act-done" title="Move to Handled manually">To handled manually</a>{{end}}
     {{if .D.Decidable}}
     <a class="button" href="#act-approve" title="Fix it: {{if .D.CanSend}}send this issue to {{if eq .D.To "nerdr"}}nerdr{{else}}the task folder{{end}}, for an agent to fix in the code{{else}}have an agent fix it in the code. Needs a task receiver, set up in Settings{{end}}">Approve</a>
-    <a class="button" href="#act-reject" title="Do not fix it: add a do-not-fix rule, so this issue is ignored even when it is seen again, until the rule expires (never, unless you set a time)">Reject</a>
+    <a class="button" href="#act-reject" title="Ignore from now on: add a rule, so this issue is ignored even when it is seen again, until the rule expires (never, unless you set a time)">Do not fix</a>
     <a class="button" href="#act-resolve" title="{{if eq .D.I.State "manual"}}Put it away for now: dismiss this issue without a rule. It comes back if it is seen again{{else}}Nothing more to do now, and no rule: dismiss this issue until it is seen again, or mark it as fixed, and it comes back if seen after the rollout cooldown{{end}}">Resolve</a>
     {{if .D.CanJoin}}<a class="button" href="#act-combine" title="Same cause as another issue: handle the two as one">Combine</a>{{end}}
     {{end}}
@@ -45,9 +45,9 @@
 <div class="acts">
   {{if .D.Suggested}}
   <div class="panel act open" id="act-match">
-    <h2>Possible match for a rejected issue</h2>
+    <h2>Possible match for a do-not-fix rule</h2>
     <p>{{.D.Suggested.Title}}<br><span class="hint">{{.D.Suggested.Reason}}</span></p>
-    <p class="hint">The triage agent thinks this is the same issue. Confirming adds this variant to the rule, and the agent will recognize its wording later. If it is a different issue, reject it as a new rule instead.</p>
+    <p class="hint">The triage agent thinks this is the same issue. Confirming adds this variant to the rule, and the agent will recognize its wording later. If it is a different issue that should not be fixed either, choose Do not fix to give it its own rule.</p>
     <form method="post" action="/incident/{{.D.I.ID}}/merge?{{$.D.At.Query}}" class="actions"><input type="hidden" name="gen" value="{{.D.I.Gen}}">
       <input type="hidden" name="rule" value="{{.D.Suggested.ID}}">
       <button class="primary">Same issue: add to existing rule</button> <button name="then" value="next" title="Add to the existing rule and open the next issue">Add &amp; next</button>
@@ -69,7 +69,8 @@
 
   {{if .D.Decidable}}
   <div class="panel act" id="act-reject">
-    <h2>Reject (do not fix)</h2>
+    <h2>Do not fix: ignore from now on</h2>
+    <p class="hint">Adds a rule. This issue is ignored even when it is seen again, until the rule expires or is deleted.{{if eq .D.I.State "other"}} You can also leave this issue under Not a code bug, where it stays if it is seen again. Choose Do not fix only if you want a rule.{{end}}</p>
     <form method="post" action="/incident/{{.D.I.ID}}/reject?{{$.D.At.Query}}" data-form><input type="hidden" name="gen" value="{{.D.I.Gen}}">
       <label for="reason">Reason (optional)</label>
       <input type="text" id="reason" name="reason" placeholder="e.g. Known upstream provider issue, not ours to fix">
@@ -80,13 +81,13 @@
         <div><label for="days">Expires after (days)</label>
           <input type="number" id="days" name="days" min="0" max="36500" placeholder="never"></div>
       </div>
-      <div class="actions"><button class="danger">Reject as new rule</button> <button name="then" value="next" title="Reject as a new rule and open the next issue">Reject &amp; next</button></div>
+      <div class="actions"><button class="danger">Do not fix</button> <button name="then" value="next" title="Add a do-not-fix rule and open the next issue">Do not fix &amp; next</button></div>
     </form>
   </div>
 
   <div class="panel act" id="act-resolve">
     <h2>Resolve without a rule</h2>
-    <p class="hint">{{if eq .D.I.State "manual"}}Use for one-off issues. This does not create a do-not-fix rule.{{else}}Use for issues you fixed manually or for one-offs. Neither option creates a do-not-fix rule.{{end}}</p>
+    <p class="hint">{{if ne .D.I.State "manual"}}<b>Mark as fixed:</b> for an issue you fixed yourself. Returns as a regression if seen after the rollout cooldown.<br>{{end}}<b>Dismiss:</b> for a one-off. Hidden until seen again, then goes back to triage.</p>
     <div class="actions">
       {{if ne .D.I.State "manual"}}<form method="post" action="/incident/{{.D.I.ID}}/resolve?{{$.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Like a merged fix: reopens as a regression if seen again after the rollout cooldown">Mark as fixed</button></form>{{end}}
       <form method="post" action="/incident/{{.D.I.ID}}/dismiss?{{$.D.At.Query}}" class="inline"><input type="hidden" name="gen" value="{{.D.I.Gen}}"><button title="Hide until seen again">Dismiss</button> <button name="then" value="next" title="Dismiss and open the next issue">Dismiss &amp; next</button></form>
