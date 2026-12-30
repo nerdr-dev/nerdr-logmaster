@@ -486,7 +486,7 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 	switch r.PostForm.Get("action") {
 	case "reject":
 		done, err = s.Store.RejectMany(ids, gens, r.PostForm.Get("reason"), false, 0)
-		what = "rejected and added to the do-not-fix list"
+		what = "added to the do-not-fix list"
 	case "combine":
 		lead, err := s.combineMost(ids, gens)
 		back(w, r, here, fmt.Sprintf("%d issues combined into #%d, the one seen most.", len(ids), lead), err)
@@ -706,7 +706,7 @@ func (s *Server) incidentAction(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		err = s.Store.RejectSeen(n, genOf(r), r.FormValue("reason"), r.FormValue("scope") == "all", expires)
-		msg = "Rejected and added to the do-not-fix list."
+		msg = "Added to the do-not-fix list."
 	case "merge":
 		ruleID, _ := strconv.ParseInt(r.FormValue("rule"), 10, 64)
 		err = s.Store.AddToRuleSeen(n, genOf(r), ruleID)

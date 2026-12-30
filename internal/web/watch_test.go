@@ -40,7 +40,7 @@ func TestWatchedPages(t *testing.T) {
 	if !strings.Contains(get("/?view=watching"), page) {
 		t.Error("not in the list of those watched")
 	}
-	if body := get(page); !strings.Contains(body, "Mark as fixed now") || strings.Contains(body, "Reject as new rule") {
+	if body := get(page); !strings.Contains(body, "Mark as fixed now") || strings.Contains(body, "Do not fix &amp; next") {
 		t.Error("the page does not offer to confirm it, or offers what cannot be done")
 	}
 	// The page was opened, and the error came back before it was sent.
