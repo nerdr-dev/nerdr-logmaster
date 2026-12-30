@@ -13,7 +13,7 @@ your client never sees a partial file.
 {
   "logmaster_task": 1,
   "id": "logmaster-inc-12-1-k7qd",
-  "branch": "handle-missing-address-in-checkout-12-k7qd",
+  "branch": "handle-missing-address-12-k7qd",
   "repos": ["api"],
   "task": "An error was found in the logs of prod …",
   "agent": "claude",
@@ -23,6 +23,7 @@ your client never sees a partial file.
 ```
 
 The branch name comes from the triage agent, or from you when you approve the issue.
+Suggested names are at most 30 characters, before what is added at the end.
 Logmaster appends the issue number, `-try2` for a second attempt, and a short random
 code so no other branch has the same name. File names use only the numbers and the
 code.

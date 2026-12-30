@@ -2043,10 +2043,10 @@ func (e *Engine) ApproveFor(incidentID, gen int64, actor, task, repos, branch, f
 
 // BranchFor is what the branch of a fix of inc is called when nobody says
 // otherwise, its number not with it: as triage would, or after its title,
-// or after what was logged.
+// or after what was logged, and short.
 func BranchFor(inc store.Incident) string {
 	for _, text := range []string{inc.TriageBranch, inc.Title, inc.Template} {
-		if s := store.Slug(text); s != "" {
+		if s := store.ShortSlug(text); s != "" {
 			return s
 		}
 	}
