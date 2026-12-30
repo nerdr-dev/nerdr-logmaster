@@ -33,8 +33,8 @@
 {{else if eq .D.View "handled"}}Fixed by hand. An issue that is seen again returns to Needs manual action, with the description of what fixed it before.
 {{else if eq .D.View "other"}}An agent judged that nothing in the code needs fixing. No rule is created, and issues stay here if seen again. If you disagree, move the issue to Needs review.
 {{else if eq .D.View "suppressed"}}You decided not to fix these. A <a href="/rules">rule</a> keeps them ignored until it expires or is deleted, and helps triage recognize similar issues.
-{{else if eq .D.View "dismissed"}}Put away without a rule. An issue that is seen again goes back to triage.
-{{else}}Matching log entries are grouped into one issue. Approve an issue to send a fix task, or choose Do not fix to ignore it from now on.{{end}}</p>
+{{else if eq .D.View "dismissed"}}Put away without a rule. An issue that is seen again goes back to triage, unless a do-not-fix rule now covers it.
+{{else}}Matching log entries are grouped into one issue.{{if or (eq .D.View "errors") (eq .D.View "waiting")}} Approve an issue to send a fix task, or choose Do not fix to ignore it from now on.{{end}}{{end}}</p>
 <div class="queue">
 {{if not .D.NoSources}}
 <form method="get" action="/" class="filter">
