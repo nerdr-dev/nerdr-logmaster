@@ -407,3 +407,21 @@ func TestListSearchBulkAndSourceTest(t *testing.T) {
 		t.Fatal("the error list does not offer to triage again")
 	}
 }
+
+// app.js keeps the list up to date by these parts of the page.
+func TestListHasLiveParts(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := &engine.Engine{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	h := (&Server{Engine: eng, Store: st, Hosts: []string{"example.com"}}).Handler()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/?q=x", nil))
+	for _, part := range []string{"nav", "status", "tabs", "export", "export-hint", "list"} {
+		if n := strings.Count(w.Body.String(), `data-live="`+part+`"`); n != 1 {
+			t.Errorf("part %q is in the page %d times, want once", part, n)
+		}
+	}
+}

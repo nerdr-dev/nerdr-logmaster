@@ -59,6 +59,7 @@ main { padding-block: 36px 72px; }
 .heading { justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .heading h1 { margin: 0; }
 .tools { display: flex; align-items: center; gap: 8px; }
+.tools [data-live]:empty { display: none; }
 .crumb { color: var(--muted); font-size: 13px; }
 /* ---- type ---- */
 h1 { font: 700 28px/1.25 var(--sans); letter-spacing: -.02em; margin: 0 0 12px; overflow-wrap: anywhere; }

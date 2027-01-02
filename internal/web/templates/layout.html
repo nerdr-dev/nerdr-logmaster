@@ -11,7 +11,7 @@
 <body>
 <header><div class="mast">
   <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#48dbc0" d="M2 5h28l-5 6H2zm0 9h21l-5 6H2zm0 9h14l-5 6H2z"/></svg>logmaster</a>
-  <nav aria-label="Main">
+  <nav aria-label="Main" data-live="nav">
     <a href="/" {{if eq .Nav "errors"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg><span>Issues</span>{{with index .Counts "proposed"}}<b class="count" title="Issues needing review">{{.}}</b>{{end}}{{with index .Counts "manual"}}<b class="count" title="Issues needing manual action">{{.}}</b>{{end}}</a>
     <a href="/triage" {{if eq .Nav "triage"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Triage</span>{{with index .Counts "new"}}<b class="count" title="Issues waiting for triage">{{.}}</b>{{end}}</a>
     <a href="/analysis" {{if eq .Nav "analysis"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M4 4v16h16M8 15l4-5 3 3 5-7"/></svg><span>Analysis</span></a>
@@ -20,7 +20,7 @@
     <a href="/sources" {{if eq .Nav "sources"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>Sources</span>{{if .Failing}}<b class="count bad" title="Enabled sources with read errors">{{.Failing}}</b>{{end}}</a>
     <a href="/settings" {{if eq .Nav "settings"}}class="on" aria-current="page"{{end}}><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></a>
   </nav>
-  <div class="status">
+  <div class="status" data-live="status">
     {{if not .NerdrSet}}<a href="/settings#nerdr_folder" class="chip warn" title="Configure a task receiver in Settings"><i>receiver</i>not configured</a>
     {{else if .NerdrOK}}<span class="chip ok"><i>{{.Receiver}}</i>{{if eq .Receiver "nerdr"}}connected{{else}}ready{{end}}</span>
     {{else}}<span class="chip bad" title="{{.NerdrWhy}}"><i>{{.Receiver}}</i>{{if eq .Receiver "nerdr"}}disconnected{{else}}not ready{{end}}</span>{{end}}
