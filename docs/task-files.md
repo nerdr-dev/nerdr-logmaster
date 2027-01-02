@@ -74,7 +74,7 @@ Each entry in `prs` requires:
 
 If any required field is missing, or if two pull requests name the same repo, the
 entire status file is ignored. The issue counts as fixed when a pull request is
-merged and none are open.
+merged and none are open, so list every pull request each time, with its current state.
 
 Logmaster reads the folder every 20 seconds.
 

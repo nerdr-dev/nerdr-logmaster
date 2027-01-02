@@ -1010,11 +1010,17 @@ func TestReadWhileWritten(t *testing.T) {
 // A task file says how its status is reported, and each example in it is
 // a status that is read, as what it is said to be.
 func TestTaskFileSaysHowToReport(t *testing.T) {
-	for _, repos := range [][]string{{"api"}, {"api", "acme/web"}} {
+	for _, c := range []struct {
+		repos []string
+		want  string
+	}{
+		{[]string{"api"}, ",open,merged,no bug,manual,given up"},
+		{[]string{"api", "acme/web"}, "+,open+open,merged+open,merged+merged,no bug,manual,given up"},
+	} {
 		dir := t.TempDir()
 		f := NewFiles(dir)
 		ctx := context.Background()
-		if err := f.Call(ctx, "new_tab", map[string]any{"repos": repos, "branch": "fix-it-7-k7qd", "task": "Fix it."}, nil); err != nil {
+		if err := f.Call(ctx, "new_tab", map[string]any{"repos": c.repos, "branch": "fix-it-7-k7qd", "task": "Fix it."}, nil); err != nil {
 			t.Fatal(err)
 		}
 		body, err := os.ReadFile(filepath.Join(dir, "logmaster-inc-7-1-k7qd.task.json"))
@@ -1049,15 +1055,14 @@ func TestTaskFileSaysHowToReport(t *testing.T) {
 				got = append(got, map[bool]string{true: "manual", false: "no bug"}[found.Manual])
 				continue
 			}
+			var states []string
 			for _, b := range st.Tabs[0].Branches {
-				if b.PRState != st.Tabs[0].Branches[0].PRState {
-					t.Fatalf("%s: %+v", line, st.Tabs[0].Branches)
-				}
+				states = append(states, b.PRState)
 			}
-			got = append(got, st.Tabs[0].Branches[0].PRState)
+			got = append(got, strings.Join(states, "+"))
 		}
-		if want := ",open,merged,no bug,manual,given up"; strings.Join(got, ",") != want {
-			t.Fatalf("the examples are read as %q, want %q", strings.Join(got, ","), want)
+		if strings.Join(got, ",") != c.want {
+			t.Fatalf("the examples are read as %q, want %q", strings.Join(got, ","), c.want)
 		}
 	}
 }
