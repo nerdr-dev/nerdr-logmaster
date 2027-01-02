@@ -18,9 +18,14 @@ your client never sees a partial file.
   "task": "An error was found in the logs of prod …",
   "agent": "claude",
   "created": "2026-12-21T17:42:00Z",
-  "status_file": "logmaster-inc-12-1-k7qd.status.json"
+  "status_file": "logmaster-inc-12-1-k7qd.status.json",
+  "how_to_report": "Report your progress to logmaster as JSON in the file …"
 }
 ```
+
+`how_to_report` explains the status file, with examples, so an agent that reads the
+task file directly knows how to respond. If your client passes only `task` to an
+agent, either pass `how_to_report` too or write the status file itself.
 
 The branch name comes from the triage agent, or from you when you approve the issue.
 Suggested names are at most 30 characters, before what is added at the end.

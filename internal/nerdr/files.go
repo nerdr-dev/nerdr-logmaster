@@ -36,6 +36,9 @@ type TaskFile struct {
 	Model      string   `json:"model,omitempty"`
 	Created    string   `json:"created"` // RFC 3339
 	StatusFile string   `json:"status_file"`
+	// HowToReport tells an agent that reads the file itself what to write
+	// in the status file: it does not have the documentation at hand.
+	HowToReport string `json:"how_to_report"`
 }
 
 // StatusFile is what a client says of a task it took.
@@ -310,6 +313,36 @@ func taskID(branch string) string {
 	return id
 }
 
+// howToReport says how the status of a task is reported, each form of it
+// with an example on a line of its own, which is a status as it is read.
+func howToReport(statusFile string, repos []string) string {
+	prs := func(state string) []StatusPull {
+		var out []StatusPull
+		for _, repo := range repos {
+			out = append(out, StatusPull{Repo: repo, URL: "https://github.com/OWNER/REPO/pull/NUMBER", State: state})
+		}
+		return out
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Report your progress to logmaster as JSON in the file %s, in the same folder as this task file. Write the whole file anew each time. Do not move, change or delete this task file.\n", statusFile)
+	for _, l := range []struct {
+		when string
+		st   StatusFile
+	}{
+		{"When you start", StatusFile{State: "taken"}},
+		{"When a pull request is opened, with one entry for each repo that has one", StatusFile{State: "open", PRs: prs("open")}},
+		{"When it is merged (state stays open; only the pull request's state changes)", StatusFile{State: "open", PRs: prs("merged")}},
+		{"When nothing has to be fixed", StatusFile{State: "not_a_bug", Note: "the cause, and why it is not a bug"}},
+		{"When a person has to do something outside the code", StatusFile{State: "manual_action", Note: "the cause, and what has to be done"}},
+		{"When you give up", StatusFile{State: "failed", Note: "what stopped you"}},
+	} {
+		example, _ := json.Marshal(l.st) // strings only: it cannot fail
+		fmt.Fprintf(&b, "%s: %s\n", l.when, example)
+	}
+	b.WriteString("The state of a pull request is open, merged or closed. Use failed, not_a_bug and manual_action only when no pull request is open or merged. Leave secrets and personal data out of the note.")
+	return b.String()
+}
+
 func (f *Files) write(p map[string]any) error {
 	branch, _ := p["branch"].(string)
 	task, _ := p["task"].(string)
@@ -329,6 +362,7 @@ func (f *Files) write(p map[string]any) error {
 	}
 	id := taskID(branch)
 	t := TaskFile{Format: 1, ID: id, Branch: branch, Repos: repos, Task: task, Created: time.Now().UTC().Format(time.RFC3339), StatusFile: id + ".status.json"}
+	t.HowToReport = howToReport(t.StatusFile, repos)
 	t.Agent, _ = p["agent"].(string)
 	t.Model, _ = p["model"].(string)
 	body, err := json.MarshalIndent(t, "", "  ")
