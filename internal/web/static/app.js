@@ -354,7 +354,7 @@
     });
   }
 
-  document.querySelectorAll("form[data-form]").forEach(function (form) {
+  function wire(form) {
     form.noValidate = true; // said here, at the field, and not by the browser
     form.addEventListener("submit", function (e) {
       if (form._busy) { e.preventDefault(); return; }
@@ -391,7 +391,10 @@
     form.addEventListener("change", function () { // what is asked for may hang on another field
       Array.from(form.elements).forEach(function (field) { if (field._error && !there(field)) say(field, ""); });
     });
-  });
+  }
+  // What the server made of the parts kept up to date, before it is changed here.
+  document.querySelectorAll("[data-live]").forEach(function (part) { part._was = part.innerHTML; });
+  document.querySelectorAll("form[data-form]").forEach(wire);
 
   // What the server said of a field on a page it made.
   document.querySelectorAll("[data-error-field]").forEach(function (el) {
@@ -446,6 +449,60 @@
     var to = document.querySelector(".steps a[rel=" + rel + "]");
     if (to) { e.preventDefault(); location.assign(to.href); }
   });
+
+  // ---- the list of issues, kept up to date ----
+
+  // The page is asked for again every few seconds, and the parts of it that
+  // have changed are put in place. The filter is no such part: what is typed
+  // there stays.
+  var every = 3000;
+  // What is pressed, until its click has come: that is lost if the element
+  // is replaced in between.
+  var pressed = null, letGo = null;
+  function release() {
+    if (!letGo) letGo = setTimeout(function () { pressed = letGo = null; }, 300);
+  }
+  document.addEventListener("pointerdown", function (e) { clearTimeout(letGo); letGo = null; pressed = e.target; }, true);
+  document.addEventListener("pointerup", release, true);
+  document.addEventListener("pointercancel", release, true);
+  // The release itself may not be told, as over the list of a select.
+  document.addEventListener("pointermove", function (e) { if (pressed && !e.buttons) release(); }, true);
+  // held says whether a part is in use, and must not change under the user:
+  // above all, issues ticked are acted on as they were when ticked.
+  function held(part) {
+    var selected = window.getSelection();
+    return part.querySelector("input[name=id]:checked, :focus-visible, [aria-busy=true]") ||
+      pressed && part.contains(pressed) ||
+      part.contains(document.activeElement) && document.activeElement.closest(".bulk") ||
+      selected && !selected.isCollapsed && selected.containsNode(part, true) ||
+      Array.from(part.querySelectorAll(".bulk select, .bulk input")).some(function (f) { return !f.hidden && f.value; });
+  }
+  function update(fresh) {
+    document.querySelectorAll("[data-live]").forEach(function (part) {
+      var now = fresh.querySelector("[data-live='" + part.dataset.live + "']");
+      if (!now || now.innerHTML === part._was || held(part)) return;
+      part.innerHTML = part._was = now.innerHTML;
+      part.querySelectorAll("form[data-form]").forEach(wire);
+    });
+  }
+  if (document.querySelector("[data-live=list]")) {
+    var timer = null, asking = false;
+    var refresh = function () {
+      clearTimeout(timer);
+      if (document.hidden || asking) return; // asked again when the page is seen
+      asking = true;
+      fetch(location.href, { cache: "no-store", signal: AbortSignal.timeout(30000) }).then(function (res) {
+        return res.ok ? res.text() : null;
+      }).then(function (text) {
+        if (text !== null) update(new DOMParser().parseFromString(text, "text/html"));
+      }).catch(function () { /* not reached: tried again */ }).then(function () {
+        asking = false;
+        timer = setTimeout(refresh, every);
+      });
+    };
+    document.addEventListener("visibilitychange", refresh);
+    timer = setTimeout(refresh, every);
+  }
 
   // A page gone back to is not still sending. Only one that was is loaded
   // anew: in any other, what is typed and not sent stays.

@@ -52,6 +52,10 @@ and when they will be retried, and recent runs with their verdicts and token cou
 If triage does not run, new issues stay under **Waiting for triage**, where you can
 still approve them or choose **Do not fix**.
 
+The issue list updates by itself every few seconds, so an issue moves to its new list
+shortly after triage finishes. While you have issues selected or a bulk action chosen,
+the list stays as it is and only the counts update.
+
 [Security](security.md#triage-agents) explains how each agent is run.
 
 Where an issue goes depends on the verdict:
