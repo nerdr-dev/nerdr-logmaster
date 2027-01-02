@@ -1006,3 +1006,58 @@ func TestReadWhileWritten(t *testing.T) {
 		t.Errorf("%q was given of a file written all the time", body)
 	}
 }
+
+// A task file says how its status is reported, and each example in it is
+// a status that is read, as what it is said to be.
+func TestTaskFileSaysHowToReport(t *testing.T) {
+	for _, repos := range [][]string{{"api"}, {"api", "acme/web"}} {
+		dir := t.TempDir()
+		f := NewFiles(dir)
+		ctx := context.Background()
+		if err := f.Call(ctx, "new_tab", map[string]any{"repos": repos, "branch": "fix-it-7-k7qd", "task": "Fix it."}, nil); err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(filepath.Join(dir, "logmaster-inc-7-1-k7qd.task.json"))
+		var task TaskFile
+		if err != nil || json.Unmarshal(body, &task) != nil {
+			t.Fatalf("the task file: %s, %v", body, err)
+		}
+		if task.Task != "Fix it." || !strings.Contains(task.HowToReport, task.StatusFile) {
+			t.Fatalf("the task file: %s", body)
+		}
+		var got []string
+		for _, line := range strings.Split(task.HowToReport, "\n") {
+			_, example, ok := strings.Cut(line, ": {")
+			if !ok {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, task.StatusFile), []byte("{"+example), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var st State
+			if err := f.Call(ctx, "state", nil, &st); err != nil {
+				t.Fatal(err)
+			}
+			if p := f.Problems(); len(p) != 0 {
+				t.Fatalf("%s: %v", line, p)
+			}
+			if len(st.Tabs) == 0 {
+				got = append(got, "given up")
+				continue
+			}
+			if found, ok := FindingOf(st.Tabs[0].Status); ok {
+				got = append(got, map[bool]string{true: "manual", false: "no bug"}[found.Manual])
+				continue
+			}
+			for _, b := range st.Tabs[0].Branches {
+				if b.PRState != st.Tabs[0].Branches[0].PRState {
+					t.Fatalf("%s: %+v", line, st.Tabs[0].Branches)
+				}
+			}
+			got = append(got, st.Tabs[0].Branches[0].PRState)
+		}
+		if want := ",open,merged,no bug,manual,given up"; strings.Join(got, ",") != want {
+			t.Fatalf("the examples are read as %q, want %q", strings.Join(got, ","), want)
+		}
+	}
+}
