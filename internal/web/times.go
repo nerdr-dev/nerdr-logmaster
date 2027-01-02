@@ -74,6 +74,7 @@ func (s *Server) layouts() layouts {
 	v, err := s.Store.SettingsStrict(map[string]string{engine.KeyDateFormat: "", engine.KeyTimeFormat: ""})
 	if err != nil {
 		s.Engine.Log.Error("read date and time format", "err", err)
+		return layoutsOf("", "") // v may have one of the two
 	}
 	return layoutsOf(v[engine.KeyDateFormat], v[engine.KeyTimeFormat])
 }
