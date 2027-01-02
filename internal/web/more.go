@@ -265,7 +265,7 @@ type SetupSource struct {
 // file taken in turns nothing on that sends work by itself.
 var portable = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview,
 	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyAnalysisAgent, engine.KeyAnalysisModel, engine.KeyDigAgent, engine.KeyDigModel, engine.KeyHighlight,
-	engine.KeyFixedWhen, engine.KeyCooldownHours, engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyRetainDays, engine.KeyNotifyFormat, engine.KeyNotifyEvents}
+	engine.KeyFixedWhen, engine.KeyCooldownHours, engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyDateFormat, engine.KeyTimeFormat, engine.KeyRetainDays, engine.KeyNotifyFormat, engine.KeyNotifyEvents}
 
 // setupExport gives the settings and the sources as a file.
 func (s *Server) setupExport(w http.ResponseWriter, r *http.Request) {
