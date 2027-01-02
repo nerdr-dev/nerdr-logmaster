@@ -54,6 +54,8 @@ const (
 	KeyAutoMinCount  = store.KeyAutoMinCount // and how often an error must have been seen
 	KeyAutoGuessed   = store.KeyAutoGuessed  // "1": auto mode also sends to a repo that only triage named
 	KeyHighlight     = "highlight"           // texts, one a line, whose errors stand out in the list
+	KeyDateFormat    = "date_format"         // how dates are written on the pages
+	KeyTimeFormat    = "time_format"         // and the time of day: "24" or "12" hours
 	KeyRetainDays    = "retain_days"         // errors done with are deleted this long after they were last seen; 0: never
 	KeyNotifyURL     = "notify_url"          // where notices are posted; "": nowhere
 	KeyNerdrFolder   = "nerdr_folder"        // the folder nerdr runs for, when the program was started with none

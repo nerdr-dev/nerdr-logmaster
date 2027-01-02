@@ -353,6 +353,13 @@ Under **Logs**, you can filter by time, text, and level, or write LogQL directly
 Loki. Buttons let you select a recent time range in minutes or hours, and JSON lines
 can be formatted for readability.
 
+## Date and time format
+
+Under **Settings**, you choose how dates are written and whether times use a 24-hour
+or a 12-hour (AM/PM) clock. The default is `2026-01-31 14:30`. This applies to the web
+client only: log lines, tasks, and exports are not changed. The **From** and **To**
+fields under **Logs** follow your browser's language.
+
 ## Deleting old issues
 
 Logmaster can delete issues a set number of days after they were last seen. This

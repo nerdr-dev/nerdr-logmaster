@@ -133,6 +133,20 @@
     <p class="hint">Expected time to deploy a merged fix. If the issue recurs after this window, it reopens as a regression. When watching, this is also how long the issue must stay away.</p>
   </div>
   <div class="panel">
+    <h2>Date and time</h2>
+    <div class="row">
+      <div><label for="date_format">Date format</label>
+        <select id="date_format" name="date_format">
+          {{range .D.DateFormats}}<option value="{{.Key}}"{{if eq .Key (index $.D.V "date_format")}} selected{{end}}>{{.Label}} ({{.Example}})</option>{{end}}
+        </select></div>
+      <div><label for="time_format">Time format</label>
+        <select id="time_format" name="time_format">
+          {{range .D.TimeFormats}}<option value="{{.Key}}"{{if eq .Key (index $.D.V "time_format")}} selected{{end}}>{{.Label}} ({{.Example}})</option>{{end}}
+        </select></div>
+    </div>
+    <p class="hint">How dates and times are shown on these pages. The From and To fields under Logs follow your browser's language instead. Log lines and the tasks sent are not changed.</p>
+  </div>
+  <div class="panel">
     <h2>Highlighting</h2>
     <label for="highlight">Highlight issues containing</label>
     <textarea id="highlight" name="highlight" rows="4" style="min-height:0" placeholder="payment&#10;OutOfMemory&#10;Acme Corp">{{index .D.V "highlight"}}</textarea>

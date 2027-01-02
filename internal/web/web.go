@@ -58,12 +58,6 @@ var verdictLabels = map[string]string{
 }
 
 var funcs = template.FuncMap{
-	"ts": func(t int64) string {
-		if t == 0 {
-			return "–"
-		}
-		return time.Unix(t, 0).Format("2006-01-02 15:04")
-	},
 	"ago": func(t int64) string {
 		d := time.Since(time.Unix(t, 0))
 		switch {
@@ -80,7 +74,6 @@ var funcs = template.FuncMap{
 	},
 	"state":   func(s string) string { return stateLabels[s] },
 	"verdict": func(s string) string { return verdictLabels[s] },
-	"clock":   func(t time.Time) string { return t.Format("01-02 15:04:05") },
 	// around gives the address of the logs of a source around a time.
 	"around": func(sourceID, ts int64) template.URL {
 		t := time.Unix(ts, 0)
@@ -129,7 +122,7 @@ func (s *Server) Handler() http.Handler {
 	s.pages = map[string]*template.Template{}
 	rand.Read(s.key[:])
 	for _, p := range []string{"incidents", "incident", "logs", "rules", "sources", "source", "settings", "setup", "triage", "analysis"} {
-		s.pages[p] = template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+p+".html"))
+		s.pages[p] = template.Must(template.New("").Funcs(funcs).Funcs(layouts{}.funcs()).ParseFS(files, "templates/layout.html", "templates/"+p+".html"))
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.FileServerFS(files))
@@ -241,8 +234,17 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name, nav string
 			p.TriageOK, p.TriageWhy = false, "last run failed: "+lastErr
 		}
 	}
+	// A copy for this page alone: its times are all written one way, also
+	// when another is chosen while it is being sent. What is in s.pages is
+	// never run itself, as it could not be copied after that.
+	t, err := s.pages[name].Clone()
+	if err != nil {
+		s.Engine.Log.Error("render", "page", name, "err", err)
+		http.Error(w, "could not show the page", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.pages[name].ExecuteTemplate(w, "layout", p); err != nil {
+	if err := t.Funcs(s.layouts().funcs()).ExecuteTemplate(w, "layout", p); err != nil {
 		s.Engine.Log.Error("render", "page", name, "err", err)
 	}
 }
@@ -1216,13 +1218,14 @@ func (s *Server) sourceDelete(w http.ResponseWriter, r *http.Request) {
 
 var settingKeys = []string{engine.KeyTaskTemplate, engine.KeyNerdrAgent, engine.KeyNerdrModel, engine.KeyNerdrReview, engine.KeyAutoMode,
 	engine.KeyAutoMaxOpen, engine.KeyAutoPerHour, engine.KeyTriageEnabled, engine.KeyTriageAgent, engine.KeyTriageModel, engine.KeyTriageGuide, engine.KeyTriageDaily, engine.KeyAnalysisAgent, engine.KeyAnalysisModel, engine.KeyDigAgent, engine.KeyDigModel, engine.KeyAnalysisEvery, engine.KeyAnalysisDays, engine.KeyAnalysisLists, engine.KeyAnalysisCombine, engine.KeyAnalysisRaise, engine.KeyFixedWhen, engine.KeyCooldownHours,
-	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyAutoGuessed, engine.KeyHighlight, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
+	engine.KeyAutoMinLevel, engine.KeyAutoMinCount, engine.KeyAutoGuessed, engine.KeyHighlight, engine.KeyDateFormat, engine.KeyTimeFormat, engine.KeyRetainDays, engine.KeyNotifyURL, engine.KeyNerdrFolder, engine.KeyReceiver, engine.KeyTaskDir, engine.KeyTaskLookup, engine.KeyNotifyFormat, engine.KeyNotifyEvents, engine.KeyPublicURL}
 
 var settingDefaults = map[string]string{
 	engine.KeyReceiver: "nerdr", engine.KeyTaskLookup: "0", engine.KeyAutoGuessed: "0",
 	engine.KeyTaskTemplate: engine.DefaultTaskTemplate, engine.KeyNerdrReview: "0", engine.KeyAutoMode: store.DefaultAutoMode, engine.KeyAutoMaxOpen: "3",
 	engine.KeyAutoPerHour: "3", engine.KeyTriageEnabled: "1", engine.KeyTriageAgent: triage.DefaultAgent, engine.KeyTriageDaily: "200",
 	engine.KeyFixedWhen: store.FixedWhenQuiet, engine.KeyCooldownHours: "24", engine.KeyAutoMinLevel: store.DefaultAutoMinLevel, engine.KeyAutoMinCount: "1", engine.KeyRetainDays: "0",
+	engine.KeyDateFormat: dateFormats[0].Key, engine.KeyTimeFormat: timeFormats[0].Key,
 	engine.KeyNotifyFormat: "json", engine.KeyNotifyEvents: engine.DefaultNotifyEvents,
 }
 
@@ -1255,7 +1258,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		blocked[a] = triage.Permitted(a, s.Engine.AllowTriageAgents) != nil
 	}
 	s.render(w, r, "settings", "settings", map[string]any{"V": v, "Seen": store.MarkOf(v), "Runs": runs, "In": in, "Out": out, "TriageAgents": triage.Agents, "WithTools": triage.WithTools, "Blocked": blocked,
-		"NoticeKinds": engine.NoticeKinds, "Lists": engine.Lists, "AnalysisDays": analysisDays, "FixedNerdrFolder": s.Engine.FixedNerdrFolder})
+		"NoticeKinds": engine.NoticeKinds, "Lists": engine.Lists, "AnalysisDays": analysisDays, "DateFormats": dateFormats, "TimeFormats": timeFormats, "FixedNerdrFolder": s.Engine.FixedNerdrFolder})
 }
 
 func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
@@ -1350,6 +1353,10 @@ func (s *Server) checkSettings(form url.Values) (map[string]string, error) {
 			if v != store.FixedAtMerge {
 				v = store.FixedWhenQuiet
 			}
+		case engine.KeyDateFormat:
+			v = formatOf(dateFormats, v).Key
+		case engine.KeyTimeFormat:
+			v = formatOf(timeFormats, v).Key
 		case engine.KeyNotifyFormat:
 			if v != "text" {
 				v = "json"
