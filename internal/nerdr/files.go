@@ -325,19 +325,34 @@ func howToReport(statusFile string, repos []string) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Report your progress to logmaster as JSON in the file %s, in the same folder as this task file. Write the whole file anew each time. Do not move, change or delete this task file.\n", statusFile)
-	for _, l := range []struct {
+	type line struct {
 		when string
 		st   StatusFile
-	}{
+	}
+	lines := []line{
 		{"When you start", StatusFile{State: "taken"}},
 		{"When a pull request is opened, with one entry for each repo that has one", StatusFile{State: "open", PRs: prs("open")}},
-		{"When it is merged (state stays open; only the pull request's state changes)", StatusFile{State: "open", PRs: prs("merged")}},
+	}
+	merged := "When it is merged (state stays open; only the pull request's state changes)"
+	if len(repos) > 1 {
+		// One merged and none said to be open is a task that is done:
+		// the others are to be listed for as long as they are open.
+		some := prs("open")
+		some[0].State = "merged"
+		lines = append(lines, line{"When one is merged and others are still open (state stays open; list every pull request each time, with the state it has)", StatusFile{State: "open", PRs: some}})
+		merged = "When all of them are merged"
+	}
+	for _, l := range append(lines, []line{
+		{merged, StatusFile{State: "open", PRs: prs("merged")}},
 		{"When nothing has to be fixed", StatusFile{State: "not_a_bug", Note: "the cause, and why it is not a bug"}},
 		{"When a person has to do something outside the code", StatusFile{State: "manual_action", Note: "the cause, and what has to be done"}},
 		{"When you give up", StatusFile{State: "failed", Note: "what stopped you"}},
-	} {
+	}...) {
 		example, _ := json.Marshal(l.st) // strings only: it cannot fail
 		fmt.Fprintf(&b, "%s: %s\n", l.when, example)
+	}
+	if len(repos) > 1 {
+		b.WriteString("The task counts as fixed when one pull request is merged and none is listed as open: open those of all repos that need a change before you report one as merged.\n")
 	}
 	b.WriteString("The state of a pull request is open, merged or closed. Use failed, not_a_bug and manual_action only when no pull request is open or merged. Leave secrets and personal data out of the note.")
 	return b.String()
